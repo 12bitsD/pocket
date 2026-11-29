@@ -10,6 +10,13 @@ import {
   waitForStore
 } from './helpers/store-test-kit.js';
 
+function mockSyncStatus(item, perms) {
+  if (item.onceDate === '2026-11-20') {
+    return 'EXPIRED';
+  }
+  return perms.exactAlarm ? 'EXECUTED' : 'FAILED';
+}
+
 function createFakeNativePlugin(initialPerms) {
   const syncCalls = [];
   const openedTargets = [];
@@ -29,9 +36,7 @@ function createFakeNativePlugin(initialPerms) {
           alarmKey: item.alarmKey,
           entityType: item.entityType,
           entityId: item.entityId,
-          status: item.onceDate === '2026-11-20'
-            ? 'EXPIRED'
-            : (perms.exactAlarm ? 'EXECUTED' : 'FAILED'),
+          status: mockSyncStatus(item, perms),
           nextTriggerMs: item.onceDate === '2026-11-20' ? null : 1795500000000
         }))
       };

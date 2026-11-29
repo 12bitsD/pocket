@@ -1,122 +1,39 @@
-import { Capacitor, registerPlugin } from '@capacitor/core';
-
+import { ALARM_QUEUED } from '../domain/calendar-model.js';
 import {
   isAlarmEvent,
   isSchedulableMeTodo
 } from '../domain/local-mutations.js';
+import { isRecurringTodo } from '../domain/todo-model.js';
 import {
-  formatTodoWhenLabel,
-  isRecurringTodo
-} from '../domain/todo-model.js';
+  buildDesiredNativeAlarms,
+  normalizePermissions,
+  resolveAlarmPlugin
+} from './native-alarm-mapper.js';
 
-function isCapacitorAndroidRuntime() {
-  if (typeof Capacitor === 'undefined') {
-    return false;
-  }
-  const isNative = Boolean(Capacitor.isNativePlatform?.());
-  return isNative && Capacitor.getPlatform?.() === 'android';
-}
-
-export function detectNativeAndroid(options) {
-  if (options?.nativeAlarmPlugin || options?.isNativeAndroid) {
-    return true;
-  }
-  return isCapacitorAndroidRuntime();
-}
-
-function resolveAlarmPlugin(options) {
-  if (options?.nativeAlarmPlugin) {
-    return options.nativeAlarmPlugin;
-  }
-  if (isCapacitorAndroidRuntime()) {
-    return registerPlugin('PocketAlarm');
-  }
-  return null;
-}
-
-function normalizePermissions(raw) {
-  return {
-    exactAlarm: Boolean(raw?.exactAlarm),
-    notifications: Boolean(raw?.notifications),
-    fullScreenIntent: Boolean(raw?.fullScreenIntent),
-    batteryOptimization: Boolean(raw?.batteryOptimization)
-  };
-}
-
-function mapTodoToNativeAlarm(todo, todayIso, defaultTz) {
-  const when = formatTodoWhenLabel(todo, todayIso);
-  return {
-    alarmKey: `todo:${todo.todo_id}`,
-    entityType: 'todo',
-    entityId: String(todo.todo_id),
-    title: String(todo.text || 'Pocket 闹钟'),
-    subtitle: `${when} ${todo.time_hhmm}`,
-    scheduleKind: todo.schedule_kind,
-    timeHhmm: todo.time_hhmm,
-    onceDate: todo.once_date || null,
-    weeklyDow: todo.weekly_dow ?? null,
-    repeatRule: null,
-    eventDate: null,
-    startHhmm: null,
-    reminderOffsetMinutes: 0,
-    timezone: todo.timezone || defaultTz,
-    skipNext: Boolean(todo.skip_next),
-    enabled: true
-  };
-}
-
-function mapEventToNativeAlarm(ev, defaultTz) {
-  return {
-    alarmKey: `event:${ev.event_id}`,
-    entityType: 'event',
-    entityId: String(ev.event_id),
-    title: String(ev.title || '日程强提醒'),
-    subtitle: `${ev.event_date} ${ev.start_hhmm}`,
-    scheduleKind: null,
-    timeHhmm: null,
-    onceDate: null,
-    weeklyDow: null,
-    repeatRule: ev.repeat_rule || 'none',
-    eventDate: ev.event_date,
-    startHhmm: ev.start_hhmm,
-    reminderOffsetMinutes: Number(ev.reminder_offset_minutes ?? 15),
-    timezone: defaultTz,
-    skipNext: false,
-    enabled: true
-  };
-}
-
-export function buildDesiredNativeAlarms(state, defaultTz) {
-  const todos = (state.todos || [])
-    .filter(isSchedulableMeTodo)
-    .map((td) => mapTodoToNativeAlarm(td, state.todayIso, defaultTz));
-  const events = (state.masterEvents || [])
-    .filter(isAlarmEvent)
-    .map((ev) => mapEventToNativeAlarm(ev, defaultTz));
-  return [...todos, ...events].sort(
-    (a, b) => a.alarmKey.localeCompare(b.alarmKey)
-  );
-}
+export {
+  buildDesiredNativeAlarms,
+  detectNativeAndroid
+} from './native-alarm-mapper.js';
 
 function hasPendingQueuedStatus(state) {
   const todoQueued = (state.todos || []).some(
-    (t) => isSchedulableMeTodo(t) && t.alarm_status === 'QUEUED'
+    (t) => isSchedulableMeTodo(t) && t.alarm_status === ALARM_QUEUED
   );
   if (todoQueued) {
     return true;
   }
   return (state.masterEvents || []).some(
-    (e) => isAlarmEvent(e) && e.alarm_status === 'QUEUED'
+    (e) => isAlarmEvent(e) && e.alarm_status === ALARM_QUEUED
   );
 }
 
 function lookupAlarmStatus(state, entityType, entityId) {
   if (entityType === 'todo') {
     const td = state.todos.find((t) => t.todo_id === entityId);
-    return isSchedulableMeTodo(td) ? (td.alarm_status || 'QUEUED') : null;
+    return isSchedulableMeTodo(td) ? (td.alarm_status || ALARM_QUEUED) : null;
   }
   const ev = state.masterEvents.find((e) => e.event_id === entityId);
-  return isAlarmEvent(ev) ? (ev.alarm_status || 'QUEUED') : null;
+  return isAlarmEvent(ev) ? (ev.alarm_status || ALARM_QUEUED) : null;
 }
 
 function shouldReportArmTransition(cur, next) {
@@ -124,7 +41,7 @@ function shouldReportArmTransition(cur, next) {
   if (!cur || !validNext) {
     return false;
   }
-  if (cur === 'QUEUED') {
+  if (cur === ALARM_QUEUED) {
     return true;
   }
   return cur !== next && (cur === 'FAILED' || next === 'FAILED');

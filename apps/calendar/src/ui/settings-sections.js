@@ -41,13 +41,22 @@ function formatSyncShortTime(iso) {
   return `上次同步 ${hh}:${mm}`;
 }
 
+function feishuStatusView(feishu) {
+  if (feishu?.connected) {
+    const when = formatSyncShortTime(feishu.last_synced_at);
+    const count = feishu.event_count || 0;
+    return { dotCls: 'ok', metaText: `${when} · ${count} 条日程` };
+  }
+  if (feishu?.last_error) {
+    return { dotCls: 'mark', metaText: feishu.last_error };
+  }
+  const fallback = '由服务端 OAuth 双向同步，客户端免维护';
+  return { dotCls: 'off', metaText: fallback };
+}
+
 function buildFeishuRowHtml(feishu, connectedCloud) {
   const bound = Boolean(feishu?.connected);
-  const dotCls = bound ? 'ok' : (feishu?.last_error ? 'mark' : 'off');
-  const metaText = bound
-    ? `${formatSyncShortTime(feishu.last_synced_at)} · ` +
-      `${feishu.event_count || 0} 条日程`
-    : (feishu?.last_error || '由服务端 OAuth 双向同步，客户端免维护');
+  const { dotCls, metaText } = feishuStatusView(feishu);
   const actions = bound
     ? '<button class="cmd-quiet outlined mini" type="button" ' +
         'data-feishu-sync>立即同步</button>' +

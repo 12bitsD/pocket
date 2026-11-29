@@ -24,6 +24,7 @@ HEX_COLOR_RE = re.compile(
     r"#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b"
 )
 ALLOW_PREFIX = "bits:"
+LOC_FORMAT = "%s:%d"
 ALLOW_RE = re.compile(
     ALLOW_PREFIX + r"(allow|prove|explain)\(([^)]*)\):\s*(.*)"
 )
@@ -34,81 +35,6 @@ class Finding:
     gate: str
     location: str
     message: str
-
-
-BITS_TARGETS = (
-    "apps",
-    "packages",
-    "cloud",
-    "scripts/check-apps.js",
-    "scripts/push-android-release.mjs",
-    "scripts/eval",
-)
-BITS_CHECKS = (
-    (
-        "bits-baseline",
-        (
-            "check",
-            *BITS_TARGETS,
-            "--config",
-            "bits.toml",
-            "--baseline",
-            "bits-baseline.json",
-        ),
-    ),
-    (
-        "bits-diff",
-        ("check", "--diff", "--commit", "origin/main", "--config", "bits.toml"),
-    ),
-)
-
-
-def run_bits_gate(root: Path) -> list[Finding]:
-    proc = subprocess.run(
-        ["bits", "style", "report", *BITS_TARGETS, "--config", "bits.toml"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        return [Finding("bits", ".", "bits report failed: " + proc.stderr)]
-    report = json.loads(proc.stdout)
-    summary = report.get("summary") or dict()
-    findings = check_bits_summary(summary)
-    for item in report.get("results", ()):
-        findings.append(classify_bits_item(item))
-    for cmd_tag, args in BITS_CHECKS:
-        sub = subprocess.run(
-            ["bits", "style", *args],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if sub.returncode != 0:
-            msg = sub.stdout.strip() or sub.stderr.strip()
-            findings.append(Finding(cmd_tag, ".", msg))
-    return findings
-
-
-def check_bits_summary(summary: dict) -> list[Finding]:
-    findings = []
-    for key in ("violations", "scan_errors", "unsupported_files"):
-        if summary.get(key, 0) != 0:
-            findings.append(Finding("bits", ".", "%s=%d" % (key, summary[key])))
-    return findings
-
-
-def classify_bits_item(item: dict) -> Finding:
-    file_path = item.get("file", "")
-    rule_id = item.get("rule_id", "")
-    severity = item.get("severity", "")
-    rng = item.get("range") or dict()
-    start = rng.get("start") or dict()
-    loc = "%s:%d" % (file_path, start.get("line", 1))
-    msg = "%s %s: %s" % (severity, rule_id, item.get("message", ""))
-    return Finding("bits", loc, msg)
 
 
 def iter_source_files(root: Path, suffixes: tuple[str, ...]) -> list[Path]:
@@ -154,7 +80,7 @@ def scan_file_suppressions(rel: str, text: str) -> tuple[int, list[Finding]]:
             and len(match.group(3).strip()) >= 6
         )
         if not valid:
-            loc = "%s:%d" % (rel, idx)
+            loc = LOC_FORMAT % (rel, idx)
             msg = "Invalid bits suppression format or missing reason"
             findings.append(Finding("suppression", loc, msg))
     return count, findings
@@ -200,7 +126,7 @@ def check_kotlin_line_lengths(rel: str, source: str) -> list[Finding]:
     for idx, line in enumerate(source.splitlines(), start=1):
         if len(line) > 80:
             msg = "Kotlin line exceeds 80 columns (%d)" % len(line)
-            findings.append(Finding("bits-kt", "%s:%d" % (rel, idx), msg))
+            findings.append(Finding("bits-kt", LOC_FORMAT % (rel, idx), msg))
     return findings
 
 
@@ -269,7 +195,7 @@ def scan_forbidden_colors(rel: str, text: str) -> list[Finding]:
             expanded = "".join(ch * 2 for ch in rgb) if len(rgb) == 3 else rgb
             if is_purple_or_blue_violet(expanded):
                 msg = "Forbidden purple/blue-violet color #" + raw
-                findings.append(Finding("design", "%s:%d" % (rel, idx), msg))
+                findings.append(Finding("design", LOC_FORMAT % (rel, idx), msg))
     return findings
 
 
@@ -313,8 +239,10 @@ def main() -> int:
     args = parser.parse_args()
     root = Path(args.root).resolve()
 
+    from bits_gate import run_bits_gate
+
     findings = [
-        *run_bits_gate(root),
+        *run_bits_gate(root, Finding),
         *check_suppressions(root),
         *check_duplication_and_size(root),
         *check_design_standard(root),

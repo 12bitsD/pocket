@@ -24,10 +24,7 @@ export function buildInitialUiState(doc, store) {
       path: '',
       stat: '',
       navPage: '',
-      uPage: '',
-      uDate: '',
-      uPool: null,
-      uTodos: null
+      underlay: null
     },
     prefs: {
       authTab: preferClaim ? 'claim' : 'login',

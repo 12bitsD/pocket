@@ -212,24 +212,27 @@ export function buildAsciiUnderlayHtml(state) {
   return lines.join('\n');
 }
 
+function sameUnderlaySnapshot(cached, next) {
+  return Boolean(cached) &&
+    cached.page === next.page &&
+    cached.date === next.date &&
+    cached.pool === next.pool &&
+    cached.todos === next.todos;
+}
+
 export function syncUnderlayDom(doc, cache, state) {
   const canvas = doc.querySelector('#ascii-canvas');
   if (!canvas) {
     return;
   }
-  const focusDate = state.page === 'month'
-    ? state.selectedDate
-    : state.todayIso;
-  const pool = state.page === 'month' ? state.monthEvents : state.todayEvents;
-  const same = cache.uPage === state.page &&
-    cache.uDate === focusDate &&
-    cache.uPool === pool &&
-    cache.uTodos === state.todos;
-  if (!same) {
-    cache.uPage = state.page;
-    cache.uDate = focusDate;
-    cache.uPool = pool;
-    cache.uTodos = state.todos;
+  const next = {
+    page: state.page,
+    date: state.page === 'month' ? state.selectedDate : state.todayIso,
+    pool: state.page === 'month' ? state.monthEvents : state.todayEvents,
+    todos: state.todos
+  };
+  if (!sameUnderlaySnapshot(cache.underlay, next)) {
+    cache.underlay = next;
     canvas.innerHTML = buildAsciiUnderlayHtml(state);
   }
 }

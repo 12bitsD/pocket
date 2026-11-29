@@ -1,11 +1,9 @@
-import {
-  DOW_LABELS,
-  addDaysIso,
-  escapeHtml,
-  minutesToHhmm,
-  toMinutes
-} from '../domain/date-time.js';
+import { addDaysIso, minutesToHhmm, toMinutes } from '../domain/date-time.js';
 import { normalizeTodoTags } from '../domain/todo-model.js';
+import {
+  syncEventEndOnStartEdit,
+  updateFormDialogDom
+} from './dialog-preview.js';
 import {
   runSafely,
   selectCalendarDate,
@@ -18,136 +16,7 @@ import {
 } from './extra-handlers.js';
 import { handlePickerClick, syncPickerDisplay } from './pickers.js';
 
-const EVENT_REMINDER_FLAGS = Object.freeze({
-  alarm: '--alarm -15m',
-  notify: '--notify -10m',
-  none: '--silent'
-});
-
-function syncTodoFieldVisibility(form, target, sched) {
-  const rules = [
-    ['[data-todo-when]', target === 'none'],
-    ['[data-todo-date]', target === 'none' || sched !== '指定日期'],
-    ['[data-todo-dow]', target === 'none' || sched !== '每周'],
-    ['[data-todo-lock]', target !== '@me']
-  ];
-  for (const [selector, hidden] of rules) {
-    const el = form.querySelector(selector);
-    if (el) {
-      el.hidden = hidden;
-    }
-  }
-}
-
-function updateTodoFormDom(form, box, fallbackDate) {
-  const target = form.querySelector(
-    'input[name="target"]:checked'
-  )?.value || 'none';
-  const sched = form.querySelector(
-    'input[name="schedule"]:checked'
-  )?.value || '今天';
-  syncTodoFieldVisibility(form, target, sched);
-  if (target === 'none') {
-    box.innerHTML = '<b>$</b> todo.set --plain (仅待办，不设唤醒)';
-    return;
-  }
-  const time = form.querySelector('#td-time')?.value || '09:00';
-  const locked = form.querySelector('#td-locked')?.checked ? ' --locked' : '';
-  let whenText = sched;
-  if (sched === '指定日期') {
-    whenText = form.querySelector('#td-date')?.value || fallbackDate;
-  } else if (sched === '每周') {
-    const dowEl = form.querySelector('input[name="weekly_dow"]:checked');
-    const dowIdx = Number(dowEl?.value ?? 5);
-    whenText = `每${DOW_LABELS[dowIdx] || '周五'}`;
-  }
-  box.innerHTML = `<b>$</b> todo.set --assign <b>${escapeHtml(target)}</b> ` +
-    `--at "${escapeHtml(whenText)} ${escapeHtml(time)}"${locked}`;
-}
-
-function updateEventPreviewDom(form, box, fallbackDate) {
-  const date = form.querySelector('#ev-date')?.value || fallbackDate;
-  const start = form.querySelector('#ev-start')?.value || '09:00';
-  const rawEnd = form.querySelector('#ev-end')?.value || '10:00';
-  const autoFixed = toMinutes(rawEnd) <= toMinutes(start);
-  const end = autoFixed ? minutesToHhmm(toMinutes(start) + 30) : rawEnd;
-  const rem = form.querySelector('input[name="reminder"]:checked')?.value;
-  const repeat = form.querySelector('input[name="repeat"]:checked')?.value;
-  const repTag = repeat && repeat !== '不重复'
-    ? ` --repeat ${escapeHtml(repeat)}`
-    : '';
-  const fixHint = autoFixed ? ' (自动顺延 +30m)' : '';
-  const flag = EVENT_REMINDER_FLAGS[rem || 'notify'] || '--silent';
-  box.innerHTML = `<b>$</b> event.set --date ${escapeHtml(date)} ` +
-    `--window ${escapeHtml(start)}..${escapeHtml(end)}${fixHint}` +
-    `${repTag} ${flag}`;
-}
-
-export function syncEventEndOnStartEdit(form, event) {
-  if (event?.target?.id !== 'ev-start') {
-    return;
-  }
-  const startEl = form.querySelector('#ev-start');
-  const endEl = form.querySelector('#ev-end');
-  if (startEl?.value && endEl?.value &&
-      toMinutes(endEl.value) <= toMinutes(startEl.value)) {
-    const nextEnd = minutesToHhmm(toMinutes(startEl.value) + 60);
-    endEl.value = nextEnd;
-    syncPickerDisplay(form, 'ev-end', nextEnd, 'time');
-  }
-}
-
-function syncDialogShortcutStates(form, todayIso) {
-  if (!form?.querySelectorAll) {
-    return;
-  }
-  const evDate = form.querySelector('#ev-date')?.value || '';
-  for (const btn of form.querySelectorAll('[data-date-offset]')) {
-    const iso = addDaysIso(todayIso, Number(btn.dataset.dateOffset));
-    btn.setAttribute('aria-pressed', String(evDate === iso));
-  }
-  const tdDate = form.querySelector('#td-date')?.value || '';
-  for (const btn of form.querySelectorAll('[data-todo-date-offset]')) {
-    const iso = addDaysIso(todayIso, Number(btn.dataset.todoDateOffset));
-    btn.setAttribute('aria-pressed', String(tdDate === iso));
-  }
-  const s = form.querySelector('#ev-start')?.value;
-  const e = form.querySelector('#ev-end')?.value;
-  const dur = s && e ? toMinutes(e) - toMinutes(s) : -1;
-  for (const btn of form.querySelectorAll('[data-dur-mins]')) {
-    const active = dur === Number(btn.dataset.durMins);
-    btn.setAttribute('aria-pressed', String(active));
-  }
-}
-
-export function updateFormDialogDom(form, fallbackDate) {
-  if (form.dataset.kind === 'todo') {
-    const target = form.querySelector(
-      'input[name="target"]:checked'
-    )?.value || 'none';
-    const sched = form.querySelector(
-      'input[name="schedule"]:checked'
-    )?.value || '今天';
-    syncTodoFieldVisibility(form, target, sched);
-  }
-  syncDialogShortcutStates(form, fallbackDate);
-  const box = form.querySelector('#cli-preview');
-  if (!box) {
-    return;
-  }
-  if (form.dataset.kind === 'agent') {
-    const id = form.querySelector('#ag-id')?.value || '@agent';
-    const url = form.querySelector('#ag-url')?.value || 'https://...';
-    box.innerHTML = `<b>$</b> agent.set ${escapeHtml(id)} ` +
-      `--url ${escapeHtml(url)}`;
-    return;
-  }
-  if (form.dataset.kind === 'todo') {
-    updateTodoFormDom(form, box, fallbackDate);
-    return;
-  }
-  updateEventPreviewDom(form, box, fallbackDate);
-}
+export { syncEventEndOnStartEdit, updateFormDialogDom };
 
 function applyDurationShortcut(ui, form, durBtn) {
   const startVal = form.querySelector('#ev-start')?.value || '10:00';

@@ -1,30 +1,14 @@
-const ACK_TYPES = Object.freeze(['RECEIPT_ACK', 'OVERRIDE_ACK', 'PONG']);
+import {
+  bindSocketEvents,
+  computeReconnectDelay,
+  createHandshakeState,
+  handleIncomingFrame,
+  parseFrameSafe
+} from './link-frames.js';
+
 const FRAME_ACK_TIMEOUT_MS = 10000;
-const MAX_RECONNECT_DELAY_MS = 30000;
 
-function parseFrameSafe(raw) {
-  let parsed = null;
-  try {
-    parsed = JSON.parse(String(raw));
-  } catch {
-    parsed = null;
-  }
-  return parsed;
-}
-
-function bindSocketEvents(ws, handlers) {
-  if (typeof ws.addEventListener === 'function') {
-    ws.addEventListener('open', handlers.onOpen);
-    ws.addEventListener('message', handlers.onMessage);
-    ws.addEventListener('close', handlers.onClose);
-    ws.addEventListener('error', handlers.onError);
-    return;
-  }
-  ws.onopen = handlers.onOpen;
-  ws.onmessage = handlers.onMessage;
-  ws.onclose = handlers.onClose;
-  ws.onerror = handlers.onError;
-}
+export const ERR_WS_CLOSED = 'WS_CLOSED';
 
 export function closeRawSocket(ws) {
   if (!ws) {
@@ -72,73 +56,12 @@ function enterBackgroundSuspend(ctx) {
   ctx.onStatusChange?.({ status: 'suspended' });
 }
 
-function settleNextPending(ctx, frame, makeError) {
-  const waiter = ctx.pendingAcks.shift();
-  if (!waiter) {
-    return;
-  }
-  clearTimeout(waiter.timer);
-  if (frame.type === 'ERROR') {
-    waiter.reject(makeError(400, frame.code, frame.message));
-  } else {
-    waiter.resolve(frame);
-  }
-  if (ctx.wantSuspend && ctx.pendingAcks.length === 0) {
-    enterBackgroundSuspend(ctx);
-  }
-}
-
 export function rejectAllPending(ctx, reason) {
   while (ctx.pendingAcks.length > 0) {
     const waiter = ctx.pendingAcks.shift();
     clearTimeout(waiter.timer);
     waiter.reject(reason);
   }
-}
-
-function handleIncomingFrame(ctx, frame, handshake, makeError) {
-  if (!frame || typeof frame !== 'object') {
-    return;
-  }
-  if (frame.type === 'SYNC_PUSH') {
-    if (!ctx.ready) {
-      handshake.catchupFrames.push(frame);
-      return;
-    }
-    ctx.onSyncFrame?.(frame);
-    return;
-  }
-  if (frame.type === 'APP_UPDATE') {
-    ctx.onAppUpdate?.(frame.release || null);
-    return;
-  }
-  if (frame.type === 'HELLO_ACK') {
-    ctx.attempt = 0;
-    ctx.ready = true;
-    const reset = frame.latest_seq < handshake.sentLastSeq;
-    ctx.onStatusChange?.({ status: 'online' });
-    const ackInfo = {
-      ...frame,
-      sentLastSeq: handshake.sentLastSeq,
-      reset,
-      catchupFrames: handshake.catchupFrames
-    };
-    ctx.onHelloAck?.(ackInfo);
-    handshake.resolve(ackInfo);
-    return;
-  }
-  if (ACK_TYPES.includes(frame.type) || frame.type === 'ERROR') {
-    settleNextPending(ctx, frame, makeError);
-  }
-}
-
-function computeReconnectDelay(baseDelayMs, attempt) {
-  const raw = Math.min(MAX_RECONNECT_DELAY_MS, baseDelayMs * (2 ** attempt));
-  if (attempt < 2) {
-    return raw;
-  }
-  const jitter = 0.85 + (Math.random() * 0.3);
-  return Math.min(MAX_RECONNECT_DELAY_MS, Math.round(raw * jitter));
 }
 
 export function scheduleSocketReconnect(ctx, makeError, buildWsUrl) {
@@ -172,7 +95,7 @@ function handleSocketClose(ctx, ws, event, deps) {
   const code = Number(event?.code || 0);
   ctx.ws = null;
   ctx.ready = false;
-  rejectAllPending(ctx, deps.makeError(503, 'WS_CLOSED', 'Link closed'));
+  rejectAllPending(ctx, deps.makeError(503, ERR_WS_CLOSED, 'Link closed'));
   if (code === 4401 || code === 4403) {
     ctx.revoked = true;
     clearReconnectTimer(ctx);
@@ -181,7 +104,7 @@ function handleSocketClose(ctx, ws, event, deps) {
     deps.handshake.reject(err);
     return;
   }
-  deps.handshake.reject(deps.makeError(503, 'WS_CLOSED', `Closed (${code})`));
+  deps.handshake.reject(deps.makeError(503, ERR_WS_CLOSED, `Closed (${code})`));
   if (ctx.wantSuspend) {
     enterBackgroundSuspend(ctx);
     return;
@@ -191,23 +114,12 @@ function handleSocketClose(ctx, ws, event, deps) {
   }
 }
 
-function createHandshakeState(sentLastSeq, resolve, reject) {
-  let settled = false;
-  const once = (fn) => (val) => {
-    if (!settled) {
-      settled = true;
-      fn(val);
-    }
-  };
-  return {
-    sentLastSeq,
-    catchupFrames: [],
-    resolve: once(resolve),
-    reject: once(reject)
-  };
-}
-
 function wireHandshakeSocket(ctx, ws, token, deps) {
+  const frameDeps = {
+    handshake: deps.handshake,
+    makeError: deps.makeError,
+    onDrain: () => enterBackgroundSuspend(ctx)
+  };
   bindSocketEvents(ws, {
     onOpen: () => {
       if (ctx.ws !== ws || ctx.stopped) {
@@ -223,7 +135,7 @@ function wireHandshakeSocket(ctx, ws, token, deps) {
     onMessage: (ev) => {
       if (ctx.ws === ws && !ctx.stopped) {
         const parsed = parseFrameSafe(ev.data);
-        handleIncomingFrame(ctx, parsed, deps.handshake, deps.makeError);
+        handleIncomingFrame(ctx, parsed, frameDeps);
       }
     },
     onClose: (ev) => handleSocketClose(ctx, ws, ev, deps),
@@ -273,7 +185,7 @@ function enterOfflineMode(ctx, makeError) {
     const active = ctx.ws;
     ctx.ws = null;
     ctx.ready = false;
-    rejectAllPending(ctx, makeError(503, 'WS_CLOSED', 'Network offline'));
+    rejectAllPending(ctx, makeError(503, ERR_WS_CLOSED, 'Network offline'));
     closeRawSocket(active);
   }
   if (!ctx.stopped && !ctx.revoked && !ctx.suspended) {
