@@ -80,7 +80,9 @@ class SyncHub:
             if sub.queue.full():
                 sub.queue.get_nowait()
             sub.queue.put_nowait(None)
-            await close_socket_quietly(sub.websocket, WS_CLOSE_UNAUTHORIZED, "Token revoked")
+            await close_socket_quietly(
+                sub.websocket, WS_CLOSE_UNAUTHORIZED, "Token revoked"
+            )
 
 
 def make_sync_frame(seq: int, entry: SyncEntry) -> dict:

@@ -1,10 +1,11 @@
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import json
 
 import httpx
 import pytest
 
-from helpers import attach_mock_http, run_loopback_server
+from helpers import MutableClock, attach_mock_http, run_loopback_server
 from pocket_cloud import cli as cli_mod
 from pocket_cloud.cli import CliError, main as cli_main, run
 from pocket_cloud.cli_sync import format_sync_push_line
@@ -248,6 +249,9 @@ async def assert_live_cli_ack(
 
 
 async def test_cli_sync_watch_and_ack_live_and_injected(client, app, capsys):
+    app.state.ctx.clock = MutableClock(
+        datetime(2026, 11, 28, 0, 0, tzinfo=timezone.utc)
+    )
     todo, ev = await seed_cli_sync_entities(client, capsys)
     async with run_loopback_server(app) as base_url:
         live_env = dict(POCKET_URL=base_url, POCKET_TOKEN="test-bootstrap-key")
