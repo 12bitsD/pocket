@@ -5,7 +5,9 @@ import {
 } from '../../apps/calendar/src/domain/calendar-model.js';
 import { addDaysIso } from '../../apps/calendar/src/domain/date-time.js';
 import { createAppStore } from '../../apps/calendar/src/state/app-store.js';
-import { renderSettingsView } from '../../apps/calendar/src/ui/settings-view.js';
+import {
+  renderSettingsView
+} from '../../apps/calendar/src/ui/settings-view.js';
 import { countHero, waitForStore } from './eval_web_utils.mjs';
 
 function createGatedWebSocket(state) {

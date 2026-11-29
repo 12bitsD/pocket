@@ -2,7 +2,7 @@
 
 ## Required coding style
 
-All code in this repository uses **Bits’s Coding Style V0.4 (`bits v0.7.0`)**, including tests and every supported language.
+All code in this repository uses **Bits’s Coding Style V0.4 (`bits v0.7.1`)**, including tests and every supported language.
 
 Before creating, editing, reviewing, or refactoring code, invoke the project `bits-style` skill at `.agents/skills/bits-style/SKILL.md` and follow its workflow. Canonical references are `STYLE.md` and `PROTOCOL.md` in https://github.com/12bitsD/bits-style.
 

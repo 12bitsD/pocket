@@ -242,7 +242,10 @@ async def verify_locked_trigger_guard(
     await rpc_call(
         client,
         RpcRequest(
-            RPC_TODO_SET, dict(base, locked=False), token=dev_tok, source="local"
+            RPC_TODO_SET,
+            dict(base, locked=False),
+            token=dev_tok,
+            source="local",
         ),
     )
 

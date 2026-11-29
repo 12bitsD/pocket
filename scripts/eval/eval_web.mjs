@@ -13,9 +13,13 @@ import {
   renderAgendaView,
   renderMonthView
 } from '../../apps/calendar/src/ui/agenda-month-view.js';
-import { renderSettingsView } from '../../apps/calendar/src/ui/settings-view.js';
+import {
+  renderSettingsView
+} from '../../apps/calendar/src/ui/settings-view.js';
 import { renderTodoView } from '../../apps/calendar/src/ui/todo-view.js';
-import { buildTtyBarHtml } from '../../apps/calendar/src/ui/underlay.js';
+import {
+  buildTtyBarHtml
+} from '../../apps/calendar/src/ui/underlay.js';
 import { verifyNativeMobileOfflineFlush } from './eval_mobile_web.mjs';
 import { countHero, waitForStore } from './eval_web_utils.mjs';
 

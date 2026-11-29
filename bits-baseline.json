@@ -2,7 +2,7 @@
   "protocol": "bits.style.scan/v2",
   "tool": {
     "name": "bits",
-    "version": "0.7.0"
+    "version": "0.7.1"
   },
   "style": {
     "name": "Bits’s Coding Style",
