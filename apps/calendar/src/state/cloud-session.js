@@ -90,9 +90,7 @@ function applyColdSessionState(ctx, auth, boot, same) {
     ...boot.snapshot
   };
   ctx.state = reapplyOfflineOverlay(baseState);
-  const cursor = boot.hasLatestSeq
-    ? initSeq
-    : (same ? initSeq : SKIP_HISTORY_SEQ);
+  const cursor = boot.hasLatestSeq || same ? initSeq : SKIP_HISTORY_SEQ;
   return {
     cursor,
     checkReset: same && prevSeq > 0 && !boot.hasLatestSeq

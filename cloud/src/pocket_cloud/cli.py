@@ -248,7 +248,7 @@ def load_config(env):
 
 
 def main():
-    env = dict(os.environ)  # bits:allow(BCS011): 进程入口读取环境变量
+    env = dict(os.environ)
     args = parse_cli_args(sys.argv[1:])
     try:
         if args.is_serve:

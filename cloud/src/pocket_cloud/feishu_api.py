@@ -22,7 +22,7 @@ class FeishuCalTarget:
     calendar_id: str
 
 
-def build_authorize_url(app_id: str, redirect_uri: str, state: str) -> str:
+def build_authorize_url(*, app_id: str, redirect_uri: str, state: str) -> str:
     params = urlencode(
         dict(
             app_id=app_id,
@@ -46,7 +46,7 @@ def parse_feishu_json(resp: httpx.Response, err_code: str) -> dict:
 
 
 async def fetch_app_access_token(
-    http_client: httpx.AsyncClient, app_id: str, app_secret: str
+    http_client: httpx.AsyncClient, *, app_id: str, app_secret: str
 ) -> str:
     resp = await http_client.post(
         f"{FEISHU_API_BASE}/auth/v3/app_access_token/internal",
@@ -60,7 +60,7 @@ async def fetch_app_access_token(
 
 
 async def exchange_oidc_code(
-    http_client: httpx.AsyncClient, app_token: str, code: str
+    http_client: httpx.AsyncClient, *, app_token: str, code: str
 ) -> dict:
     resp = await http_client.post(
         f"{FEISHU_API_BASE}/authen/v1/oidc/access_token",
@@ -74,7 +74,7 @@ async def exchange_oidc_code(
 
 
 async def refresh_oidc_token(
-    http_client: httpx.AsyncClient, app_token: str, refresh_token: str
+    http_client: httpx.AsyncClient, *, app_token: str, refresh_token: str
 ) -> dict:
     resp = await http_client.post(
         f"{FEISHU_API_BASE}/authen/v1/oidc/refresh_access_token",

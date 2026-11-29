@@ -20,19 +20,21 @@ jobs:
         id: bits-bin
         with:
           path: ~/.cargo/bin/bits
-          key: bits-v0.5.0-${{ runner.os }}
+          key: bits-v0.7.0-${{ runner.os }}
       - if: steps.bits-bin.outputs.cache-hit != 'true'
         uses: dtolnay/rust-toolchain@stable
       - if: steps.bits-bin.outputs.cache-hit != 'true'
-        name: Install bits
+        name: Install bits v0.7.0
         run: >-
           cargo install --git https://github.com/12bitsD/bits-style
-          --tag v0.5.0 --locked
+          --tag v0.7.0 --locked
       - name: Check baseline and changed code
         run: |
-          bits style check apps packages cloud scripts/check-apps.js \
-            scripts/push-android-release.mjs scripts/eval \
-            --config bits.toml --baseline bits-baseline.json
+          bits style check . --config bits.toml \
+            --baseline bits-baseline.json --format compact
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            bits style check --diff --commit origin/main --config bits.toml
+            bits style report --diff --commit origin/main \
+              --config bits.toml --format markdown >> "$GITHUB_STEP_SUMMARY"
+            bits style check --diff --commit origin/main \
+              --config bits.toml --format compact
           fi

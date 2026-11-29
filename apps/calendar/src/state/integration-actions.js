@@ -5,6 +5,8 @@ import {
 } from './cloud-session.js';
 import { reapplyOfflineOverlay } from './offline-flush.js';
 
+const ERR_DEMO_MODE = 'DEMO_MODE';
+
 function extractPairFields(url, code) {
   const cleanUrl = String(url || '').trim();
   const cleanCode = String(code || '').trim();
@@ -94,7 +96,7 @@ export async function refreshIntegrationsAction(ctx) {
 
 export async function configureFeishuAction(ctx, spec) {
   if (ctx.state.mode !== 'cloud') {
-    throw new CloudRpcError(400, 'DEMO_MODE', '请先连接 Pocket Cloud');
+    throw new CloudRpcError(400, ERR_DEMO_MODE, '请先连接 Pocket Cloud');
   }
   const updated = await ctx.client.callRpc('integration.feishu.configure', {
     app_id: String(spec?.appId || '').trim(),
@@ -110,7 +112,7 @@ export async function configureFeishuAction(ctx, spec) {
 
 export async function startFeishuOAuthAction(ctx) {
   if (ctx.state.mode !== 'cloud') {
-    throw new CloudRpcError(400, 'DEMO_MODE', '请先连接 Pocket Cloud');
+    throw new CloudRpcError(400, ERR_DEMO_MODE, '请先连接 Pocket Cloud');
   }
   const res = await ctx.client.callRpc('integration.feishu.auth_url', {});
   const url = String(res?.auth_url || '');
@@ -125,7 +127,7 @@ export async function startFeishuOAuthAction(ctx) {
 
 export async function syncFeishuNowAction(ctx) {
   if (ctx.state.mode !== 'cloud') {
-    throw new CloudRpcError(400, 'DEMO_MODE', '请先连接 Pocket Cloud');
+    throw new CloudRpcError(400, ERR_DEMO_MODE, '请先连接 Pocket Cloud');
   }
   const stats = await ctx.client.callRpc('integration.feishu.sync', {});
   const snap = await fetchCloudSnapshot(ctx, ctx.state.identity);
@@ -136,7 +138,7 @@ export async function syncFeishuNowAction(ctx) {
 
 export async function unbindFeishuAction(ctx) {
   if (ctx.state.mode !== 'cloud') {
-    throw new CloudRpcError(400, 'DEMO_MODE', '请先连接 Pocket Cloud');
+    throw new CloudRpcError(400, ERR_DEMO_MODE, '请先连接 Pocket Cloud');
   }
   const updated = await ctx.client.callRpc('integration.feishu.unbind', {});
   ctx.state = {

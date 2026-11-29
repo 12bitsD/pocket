@@ -26,6 +26,9 @@ const REPEAT_BY_INPUT = Object.freeze({
 
 const REMINDER_OFFSETS = Object.freeze({ none: 0, notify: 10, alarm: 15 });
 
+export const ALARM_QUEUED = 'QUEUED';
+export const ALARM_EXECUTED = 'EXECUTED';
+
 function pickField(primary, secondary, fallback) {
   if (primary !== undefined && primary !== null && primary !== '') {
     return primary;
@@ -56,11 +59,11 @@ export function formatRepeatLabel(rule) {
 }
 
 export function describeAlarmStatus(rawStatus) {
-  const status = rawStatus || 'QUEUED';
-  if (status === 'EXECUTED') {
-    return { dotClass: 'ok', code: 'EXECUTED' };
+  const status = rawStatus || ALARM_QUEUED;
+  if (status === ALARM_EXECUTED) {
+    return { dotClass: 'ok', code: ALARM_EXECUTED };
   }
-  if (status === 'QUEUED' || status === 'FAILED') {
+  if (status === ALARM_QUEUED || status === 'FAILED') {
     return { dotClass: 'mark', code: status };
   }
   const code = status === 'NONE' ? 'LOCAL' : status;
@@ -144,7 +147,7 @@ export function annotateConflicts(instances) {
 export function toMasterEvent(raw) {
   const policy = pickField(raw.reminder_policy, raw.reminder, 'notify');
   const defaultOffset = REMINDER_OFFSETS[policy] ?? 10;
-  const fallbackAlarm = policy === 'alarm' ? 'QUEUED' : 'NONE';
+  const fallbackAlarm = policy === 'alarm' ? ALARM_QUEUED : 'NONE';
   const ruleRaw = pickField(raw.repeat_rule, raw.repeat, 'none');
   return {
     event_id: String(pickField(raw.event_id, raw.id, '')),

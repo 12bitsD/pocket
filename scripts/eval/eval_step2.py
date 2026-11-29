@@ -13,6 +13,10 @@ import uvicorn
 from eval_step1 import EvalContext, RpcRequest, claim_device_token, rpc_call
 from pocket_cloud.cli import run as run_cli
 
+CLI_JSON = "--json"
+RPC_TODO_SET = "todo.set"
+STEP2_BOT = "@step2-bot"
+
 
 class MockAgentState:
     def __init__(self, expected_secret: str):
@@ -101,26 +105,26 @@ async def verify_events_and_cli(
     ev1_cmd = [
         "event", "add", "--date", "2026-11-23", "--start", "10:00",
         "--end", "11:00", "--title", "Weekday Sync",
-        "--repeat", "weekdays", "--reminder", "alarm", "--json",
+        "--repeat", "weekdays", "--reminder", "alarm", CLI_JSON,
     ]
     ev1 = await run_cli(ev1_cmd, env, client)
     assert ev1["alarm_status"] == "QUEUED"
 
     ev2_cmd = [
         "event", "add", "--date", "2026-11-24", "--start", "10:30",
-        "--end", "11:30", "--title", "Client Call", "--json",
+        "--end", "11:30", "--title", "Client Call", CLI_JSON,
     ]
     await run_cli(ev2_cmd, env, client)
 
     list_cmd = [
-        "event", "list", "--from", "2026-11-23", "--to", "2026-11-29", "--json",
+        "event", "list", "--from", "2026-11-23", "--to", "2026-11-29", CLI_JSON,
     ]
     events = (await run_cli(list_cmd, env, client))["events"]
     tue = [item for item in events if item["instance_date"] == "2026-11-24"]
     assert len(tue) == 2 and all(item["has_conflict"] for item in tue)
     assert [i for i in events if i["instance_date"] == "2026-11-28"] == []
 
-    del_cmd = ["event", "delete", ev1["event_id"], "--json"]
+    del_cmd = ["event", "delete", ev1["event_id"], CLI_JSON]
     assert (await run_cli(del_cmd, env, client))["deleted"] is True
 
 
@@ -129,7 +133,7 @@ async def verify_cloud_locked(
 ) -> None:
     dev_token = await claim_device_token(ctx, client, "EvalDev2")
     deny_req = RpcRequest(
-        "todo.set",
+        RPC_TODO_SET,
         dict(text="Web cannot lock", locked=True),
         token=ctx.bootstrap_key,
         source="web",
@@ -144,7 +148,7 @@ async def verify_cloud_locked(
     )
     dev_created = await rpc_call(
         client,
-        RpcRequest("todo.set", lock_params, token=dev_token, source="local"),
+        RpcRequest(RPC_TODO_SET, lock_params, token=dev_token, source="local"),
     )
     todo_id = dev_created.json()["data"]["todo_id"]
     web_tog = await rpc_call(
@@ -166,7 +170,7 @@ async def verify_cloud_locked(
 
 
 async def wait_for_todo_summary(
-    client: httpx.AsyncClient, token: str, todo_id: str, expected: str
+    client: httpx.AsyncClient, *, token: str, todo_id: str, expected: str
 ) -> dict:
     for _ in range(45):
         res = await rpc_call(client, RpcRequest("todo.list", token=token))
@@ -185,10 +189,10 @@ async def check_scheduled_503_retry(
     due_res = await rpc_call(
         client,
         RpcRequest(
-            "todo.set",
+            RPC_TODO_SET,
             dict(
                 text="Auto retry job",
-                assignee="@step2-bot",
+                assignee=STEP2_BOT,
                 schedule_kind="once",
                 time_hhmm=past.strftime("%H:%M"),
                 once_date=past.date().isoformat(),
@@ -201,7 +205,10 @@ async def check_scheduled_503_retry(
     state.fail_first_todo_id = due_id
 
     completed = await wait_for_todo_summary(
-        client, ctx.bootstrap_key, due_id, "Mock executed: Auto retry job"
+        client,
+        token=ctx.bootstrap_key,
+        todo_id=due_id,
+        expected="Mock executed: Auto retry job",
     )
     due_calls = [call for call in state.calls if call["todo_id"] == due_id]
     assert len(due_calls) == 2
@@ -215,13 +222,13 @@ async def verify_locked_trigger_guard(
 ) -> None:
     dev_tok = await claim_device_token(ctx, client, "LockedTrigPhone")
     base = dict(
-        todo_id=todo_id, text="Manual trigger check", assignee="@step2-bot",
+        todo_id=todo_id, text="Manual trigger check", assignee=STEP2_BOT,
         schedule_kind="daily", time_hhmm="23:45", timezone="Asia/Shanghai",
     )
     await rpc_call(
         client,
         RpcRequest(
-            "todo.set", dict(base, locked=True), token=dev_tok, source="local"
+            RPC_TODO_SET, dict(base, locked=True), token=dev_tok, source="local"
         ),
     )
     blocked = await rpc_call(
@@ -235,7 +242,7 @@ async def verify_locked_trigger_guard(
     await rpc_call(
         client,
         RpcRequest(
-            "todo.set", dict(base, locked=False), token=dev_tok, source="local"
+            RPC_TODO_SET, dict(base, locked=False), token=dev_tok, source="local"
         ),
     )
 
@@ -246,24 +253,24 @@ async def check_cli_todo_and_trigger(
     env = dict(POCKET_URL=ctx.base_url, POCKET_TOKEN=ctx.bootstrap_key)
     add_cmd = [
         "todo", "add", "Manual trigger check @step2-bot 23:45",
-        "--schedule", "daily", "--tz", "Asia/Shanghai", "--json",
+        "--schedule", "daily", "--tz", "Asia/Shanghai", CLI_JSON,
     ]
     cli_todo = await run_cli(add_cmd, env, client)
     todo_id = cli_todo["todo_id"]
     await verify_locked_trigger_guard(ctx, client, todo_id)
 
-    trig = await run_cli(["trigger", todo_id, "--json"], env, client)
+    trig = await run_cli(["trigger", todo_id, CLI_JSON], env, client)
     assert trig["status"] == "COMPLETED" and trig["http_status"] == 202
     await wait_for_todo_summary(
         client,
-        ctx.bootstrap_key,
-        todo_id,
-        "Mock executed: Manual trigger check",
+        token=ctx.bootstrap_key,
+        todo_id=todo_id,
+        expected="Mock executed: Manual trigger check",
     )
-    toggled = await run_cli(["todo", "toggle", todo_id, "--json"], env, client)
+    toggled = await run_cli(["todo", "toggle", todo_id, CLI_JSON], env, client)
     assert toggled["enabled"] is False
     assert toggled["result_summary"] == "Mock executed: Manual trigger check"
-    deleted = await run_cli(["todo", "delete", todo_id, "--json"], env, client)
+    deleted = await run_cli(["todo", "delete", todo_id, CLI_JSON], env, client)
     assert deleted["deleted"] is True
 
 
@@ -276,8 +283,8 @@ async def verify_scheduler_retry_callback_and_trigger(
     env = dict(POCKET_URL=ctx.base_url, POCKET_TOKEN=ctx.bootstrap_key)
     try:
         agent_cmd = [
-            "agent", "set", "@step2-bot", "--url",
-            "http://127.0.0.1:%d" % port, "--key", secret, "--json",
+            "agent", "set", STEP2_BOT, "--url",
+            "http://127.0.0.1:%d" % port, "--key", secret, CLI_JSON,
         ]
         await run_cli(agent_cmd, env, client)
         await check_scheduled_503_retry(ctx, client, state)

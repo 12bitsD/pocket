@@ -76,7 +76,7 @@ def parse_event_options(params: dict) -> tuple[str, str, int]:
 
 
 def build_event_write_row(
-    params: dict, source: str, target_id: str, meta: tuple[int, datetime]
+    params: dict, *, source: str, target_id: str, meta: tuple[int, datetime]
 ) -> EventWriteRow:
     start_hhmm = parse_hhmm(params.get("start_hhmm"), "start_hhmm")
     end_hhmm = parse_hhmm(params.get("end_hhmm"), "end_hhmm")
@@ -233,7 +233,10 @@ async def set_event(ctx, conn, identity, params) -> dict:
         target_id = raw_id
         next_rev = existing[0] + 1
     entry = build_event_write_row(
-        params, identity.source, target_id, (next_rev, now)
+        params,
+        source=identity.source,
+        target_id=target_id,
+        meta=(next_rev, now),
     )
     snapshot = await write_event_row(conn, entry)
     await log_upsert(conn, "event", snapshot)

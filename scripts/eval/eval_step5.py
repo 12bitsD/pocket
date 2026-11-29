@@ -11,6 +11,7 @@ import httpx
 
 from eval_step1 import EvalContext, RpcRequest, claim_device_token, rpc_call
 from eval_step3 import (
+    STATUS_EXECUTED,
     build_ws_url,
     fetch_latest_seq,
     issue_web_token,
@@ -85,7 +86,7 @@ def verify_apk_package_and_manifest() -> None:
 
 
 async def wait_for_todo_push(
-    ws, todo_id: str, expected_alarm_status: str
+    ws, *, todo_id: str, expected_alarm_status: str
 ) -> dict:
     for _ in range(25):
         frame = await ws_recv(ws, timeout=5.0)
@@ -132,12 +133,12 @@ async def send_offline_flush_sequence(phone_ws, todo_id: str) -> None:
             type="ALARM_RECEIPT",
             entity_type="todo",
             entity_id=todo_id,
-            status="EXECUTED",
+            status=STATUS_EXECUTED,
         ),
     )
     exec_push = await ws_recv(phone_ws)
     exec_ack = await ws_recv(phone_ws)
-    assert exec_push["payload"]["alarm_status"] == "EXECUTED"
+    assert exec_push["payload"]["alarm_status"] == STATUS_EXECUTED
     assert exec_ack["type"] == "RECEIPT_ACK"
 
 
@@ -148,7 +149,9 @@ async def assert_web_lock_and_missed(
     todo_id: str,
 ) -> None:
     web_ws, phone_ws = sockets
-    web_exec = await wait_for_todo_push(web_ws, todo_id, "EXECUTED")
+    web_exec = await wait_for_todo_push(
+        web_ws, todo_id=todo_id, expected_alarm_status=STATUS_EXECUTED
+    )
     assert web_exec["locked"] is True
 
     blocked = await rpc_call(
@@ -172,7 +175,9 @@ async def assert_web_lock_and_missed(
             status="MISSED",
         ),
     )
-    web_missed = await wait_for_todo_push(web_ws, todo_id, "MISSED")
+    web_missed = await wait_for_todo_push(
+        web_ws, todo_id=todo_id, expected_alarm_status="MISSED"
+    )
     assert web_missed["alarm_status"] == "MISSED"
 
 
@@ -185,8 +190,12 @@ async def verify_mobile_offline_lock_alarm_e2e(
     web_tok = await issue_web_token(ctx, client, "Step5WebViewer")
     offline_todo_id = "todo_" + uuid4().hex[:16]
 
-    web_ws, _, _ = await open_synced_ws(ws_url, web_tok, base_seq)
-    phone_ws, _, _ = await open_synced_ws(ws_url, phone_tok, base_seq)
+    web_ws, _, _ = await open_synced_ws(
+        ws_url=ws_url, token=web_tok, last_seq=base_seq
+    )
+    phone_ws, _, _ = await open_synced_ws(
+        ws_url=ws_url, token=phone_tok, last_seq=base_seq
+    )
     try:
         await send_offline_flush_sequence(phone_ws, offline_todo_id)
         await assert_web_lock_and_missed(

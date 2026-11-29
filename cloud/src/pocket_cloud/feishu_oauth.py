@@ -135,7 +135,9 @@ async def create_feishu_auth_url(ctx, conn, identity, params) -> dict:
     base = ctx.settings.public_url.rstrip("/")
     redirect_uri = f"{base}/v1/integrations/feishu/callback"
     return dict(
-        auth_url=build_authorize_url(app_id, redirect_uri, raw_state),
+        auth_url=build_authorize_url(
+            app_id=app_id, redirect_uri=redirect_uri, state=raw_state
+        ),
         redirect_uri=redirect_uri,
         expires_at=expires_at.isoformat(),
     )
@@ -194,9 +196,13 @@ async def ensure_fresh_user_token(ctx, row: dict) -> str:
     if not enc_refresh:
         raise RpcError(401, "FEISHU_TOKEN_EXPIRED", "Reconnect Feishu account")
     app_id, app_secret = resolve_app_creds(ctx, row)
-    app_tok = await fetch_app_access_token(ctx.http_client, app_id, app_secret)
+    app_tok = await fetch_app_access_token(
+        ctx.http_client, app_id=app_id, app_secret=app_secret
+    )
     ref_tok = decrypt_secret(ctx.settings.secret_key, enc_refresh)
-    tok_data = await refresh_oidc_token(ctx.http_client, app_tok, ref_tok)
+    tok_data = await refresh_oidc_token(
+        ctx.http_client, app_token=app_tok, refresh_token=ref_tok
+    )
     return await save_refreshed_tokens(ctx, tok_data, ref_tok)
 
 
@@ -235,7 +241,7 @@ async def persist_feishu_binding(
         )
 
 
-async def exchange_feishu_callback(ctx, code: str, state: str) -> None:
+async def exchange_feishu_callback(ctx, *, code: str, state: str) -> None:
     async with ctx.write_tx() as tx:
         cur = await tx.execute(
             "DELETE FROM oauth_states WHERE state_hash=%s AND provider=%s "
@@ -246,8 +252,12 @@ async def exchange_feishu_callback(ctx, code: str, state: str) -> None:
             raise RpcError(400, "INVALID_OAUTH_STATE", "OAuth state expired")
         row = await fetch_feishu_binding(tx)
     creds = resolve_app_creds(ctx, row)
-    app_tok = await fetch_app_access_token(ctx.http_client, creds[0], creds[1])
-    tok_data = await exchange_oidc_code(ctx.http_client, app_tok, code)
+    app_tok = await fetch_app_access_token(
+        ctx.http_client, app_id=creds[0], app_secret=creds[1]
+    )
+    tok_data = await exchange_oidc_code(
+        ctx.http_client, app_token=app_tok, code=code
+    )
     cal_id = await fetch_primary_calendar_id(
         ctx.http_client, str(tok_data["access_token"])
     )

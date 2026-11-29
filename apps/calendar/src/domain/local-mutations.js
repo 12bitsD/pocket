@@ -1,4 +1,4 @@
-import { toMasterEvent } from './calendar-model.js';
+import { ALARM_QUEUED, toMasterEvent } from './calendar-model.js';
 import { isRecurringTodo } from './todo-model.js';
 
 export function makeClientEntityId(prefix) {
@@ -54,7 +54,7 @@ export function buildOptimisticEventSave(params, existing, options) {
   return toMasterEvent({
     ...params,
     event_id: eventId,
-    alarm_status: isAlarm ? 'QUEUED' : 'NONE',
+    alarm_status: isAlarm ? ALARM_QUEUED : 'NONE',
     revision: (existing?.revision || 0) + 1,
     source
   });
@@ -70,7 +70,7 @@ export function buildOptimisticTodoSave(params, existing, idPrefix) {
   };
   return {
     ...merged,
-    alarm_status: isSchedulableMeTodo(merged) ? 'QUEUED' : 'NONE',
+    alarm_status: isSchedulableMeTodo(merged) ? ALARM_QUEUED : 'NONE',
     revision: (existing?.revision || 0) + 1
   };
 }
@@ -85,7 +85,7 @@ export function buildOptimisticTodoToggle(existing) {
   };
   return {
     ...merged,
-    alarm_status: isSchedulableMeTodo(merged) ? 'QUEUED' : 'NONE',
+    alarm_status: isSchedulableMeTodo(merged) ? ALARM_QUEUED : 'NONE',
     revision: (existing.revision || 0) + 1
   };
 }

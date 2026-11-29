@@ -112,7 +112,7 @@ def resolve_local_apk(releases_dir: str, raw_ver: str) -> tuple[Path, str]:
 
 
 def store_uploaded_apk(
-    releases_dir: str, raw_ver: str, raw_bytes: bytes, notes: str = ""
+    releases_dir: str, *, raw_ver: str, raw_bytes: bytes, notes: str = ""
 ) -> dict:
     if not releases_dir:
         raise RpcError(

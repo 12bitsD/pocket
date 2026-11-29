@@ -18,6 +18,10 @@ from eval_step1 import (
 from pocket_cloud.cli import run as run_cli
 from pocket_cloud.cli_sync import build_ws_url
 
+RPC_TODO_SET = "todo.set"
+STATUS_EXECUTED = "EXECUTED"
+STATUS_QUEUED = "QUEUED"
+
 
 async def ws_send(ws, payload: dict) -> None:
     await ws.send(json.dumps(payload))
@@ -29,7 +33,7 @@ async def ws_recv(ws, timeout: float = 5.0) -> dict:
 
 
 async def open_synced_ws(
-    ws_url: str, token: str, last_seq: int
+    *, ws_url: str, token: str, last_seq: int
 ) -> tuple[object, list[dict], dict]:
     ws = await websockets.connect(ws_url)
     await ws_send(ws, dict(type="HELLO", token=token, last_seq=last_seq))
@@ -57,7 +61,7 @@ async def issue_web_token(
 
 
 async def fetch_latest_seq(ws_url: str, token: str) -> int:
-    ws, _, ack = await open_synced_ws(ws_url, token, 0)
+    ws, _, ack = await open_synced_ws(ws_url=ws_url, token=token, last_seq=0)
     await ws.close()
     return ack["latest_seq"]
 
@@ -69,7 +73,7 @@ async def create_future_me_todo(
     created = await rpc_call(
         client,
         RpcRequest(
-            "todo.set",
+            RPC_TODO_SET,
             dict(
                 text="Offline alarm sync",
                 assignee="@me",
@@ -83,7 +87,7 @@ async def create_future_me_todo(
         ),
     )
     todo = created.json()["data"]
-    assert todo["alarm_status"] == "QUEUED"
+    assert todo["alarm_status"] == STATUS_QUEUED
     return todo["todo_id"]
 
 
@@ -92,7 +96,7 @@ async def assert_receipt_roundtrip(
 ) -> None:
     matched = [f for f in phone_replayed if f["entity_id"] == todo_id]
     assert len(matched) == 1
-    assert matched[0]["payload"]["alarm_status"] == "QUEUED"
+    assert matched[0]["payload"]["alarm_status"] == STATUS_QUEUED
 
     await ws_send(
         phone_ws,
@@ -100,16 +104,16 @@ async def assert_receipt_roundtrip(
             type="ALARM_RECEIPT",
             entity_type="todo",
             entity_id=todo_id,
-            status="EXECUTED",
+            status=STATUS_EXECUTED,
         ),
     )
     web_live = await ws_recv(web_ws)
     phone_live = await ws_recv(phone_ws)
     ack = await ws_recv(phone_ws)
     assert web_live["entity_id"] == todo_id
-    assert web_live["payload"]["alarm_status"] == "EXECUTED"
+    assert web_live["payload"]["alarm_status"] == STATUS_EXECUTED
     assert phone_live["seq"] == web_live["seq"]
-    assert ack["type"] == "RECEIPT_ACK" and ack["status"] == "EXECUTED"
+    assert ack["type"] == "RECEIPT_ACK" and ack["status"] == STATUS_EXECUTED
 
 
 async def verify_offline_catchup_and_alarm_receipt(
@@ -121,9 +125,11 @@ async def verify_offline_catchup_and_alarm_receipt(
     web_tok = await issue_web_token(ctx, client, "Step3WebClient")
     todo_id = await create_future_me_todo(client, web_tok)
 
-    web_ws, _, web_ack = await open_synced_ws(ws_url, web_tok, base_seq)
+    web_ws, _, web_ack = await open_synced_ws(
+        ws_url=ws_url, token=web_tok, last_seq=base_seq
+    )
     phone_ws, phone_replayed, _ = await open_synced_ws(
-        ws_url, phone_tok, base_seq
+        ws_url=ws_url, token=phone_tok, last_seq=base_seq
     )
     try:
         assert web_ack["replayed"] >= 1
@@ -144,7 +150,7 @@ async def verify_past_due_auto_missed(
     created = await rpc_call(
         client,
         RpcRequest(
-            "todo.set",
+            RPC_TODO_SET,
             dict(
                 text="Past due alarm",
                 assignee="@me",
@@ -157,9 +163,11 @@ async def verify_past_due_auto_missed(
         ),
     )
     todo_id = created.json()["data"]["todo_id"]
-    assert created.json()["data"]["alarm_status"] == "QUEUED"
+    assert created.json()["data"]["alarm_status"] == STATUS_QUEUED
 
-    ws, replayed, _ = await open_synced_ws(ws_url, ctx.bootstrap_key, base_seq)
+    ws, replayed, _ = await open_synced_ws(
+        ws_url=ws_url, token=ctx.bootstrap_key, last_seq=base_seq
+    )
     await ws.close()
     for_todo = [item for item in replayed if item["entity_id"] == todo_id]
     assert for_todo[-1]["payload"]["alarm_status"] == "MISSED"
@@ -208,22 +216,26 @@ async def verify_lock_override_and_forbidden(
     created = await rpc_call(
         client,
         RpcRequest(
-            "todo.set", dict(text="Cloud draft"), token=web_tok, source="web"
+            RPC_TODO_SET, dict(text="Cloud draft"), token=web_tok, source="web"
         ),
     )
     todo_id = created.json()["data"]["todo_id"]
     await rpc_call(
         client,
         RpcRequest(
-            "todo.set",
+            RPC_TODO_SET,
             dict(todo_id=todo_id, text="Cloud edited", base_revision=1),
             token=web_tok,
             source="web",
         ),
     )
     base_seq = await fetch_latest_seq(ws_url, ctx.bootstrap_key)
-    web_ws, _, _ = await open_synced_ws(ws_url, web_tok, base_seq)
-    phone_ws, _, _ = await open_synced_ws(ws_url, phone_tok, base_seq)
+    web_ws, _, _ = await open_synced_ws(
+        ws_url=ws_url, token=web_tok, last_seq=base_seq
+    )
+    phone_ws, _, _ = await open_synced_ws(
+        ws_url=ws_url, token=phone_tok, last_seq=base_seq
+    )
     try:
         await assert_override_exchange(todo_id, base_seq, web_ws, phone_ws)
     finally:
@@ -239,7 +251,9 @@ async def verify_token_revoke_kicks_ws(
     token_id, phone_tok = await claim_device_pair(
         ctx, client, "Step3RevokePhone"
     )
-    phone_ws, _, _ = await open_synced_ws(ws_url, phone_tok, base_seq)
+    phone_ws, _, _ = await open_synced_ws(
+        ws_url=ws_url, token=phone_tok, last_seq=base_seq
+    )
     try:
         revoked = await rpc_call(
             client,
@@ -273,14 +287,14 @@ async def verify_sync_cli_end_to_end(
         env,
         client,
     )
-    assert ev["alarm_status"] == "QUEUED"
+    assert ev["alarm_status"] == STATUS_QUEUED
 
     ack = await run_cli(
-        ["sync", "ack", ev["event_id"], "--status", "EXECUTED", "--json"],
+        ["sync", "ack", ev["event_id"], "--status", STATUS_EXECUTED, "--json"],
         env,
         client,
     )
-    assert ack["status"] == "EXECUTED" and ack["entity_type"] == "event"
+    assert ack["status"] == STATUS_EXECUTED and ack["entity_type"] == "event"
 
     watched = await run_cli(
         ["sync", "watch", "--from-seq", "0", "--limit", "3", "--json"],

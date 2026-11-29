@@ -2,6 +2,7 @@ import { escapeHtml } from '../domain/date-time.js';
 
 const SWIPE_MIN_PX = 54;
 const SWIPE_RATIO = 1.8;
+const ARIA_BUSY = 'aria-busy';
 
 export function showToast(ui, message) {
   const el = ui.doc.querySelector('#toast');
@@ -50,18 +51,18 @@ function setElementBusy(el, busy) {
     return;
   }
   if (busy) {
-    el.setAttribute?.('aria-busy', 'true');
+    el.setAttribute?.(ARIA_BUSY, 'true');
     el.disabled = true;
     return;
   }
-  el.removeAttribute?.('aria-busy');
+  el.removeAttribute?.(ARIA_BUSY);
   el.disabled = false;
 }
 
 export function runSafely(ui, promise, okMessage, opts) {
   const onOk = typeof opts === 'function' ? opts : opts?.onOk;
   const triggerEl = typeof opts === 'object' ? opts?.trigger : null;
-  if (triggerEl?.getAttribute?.('aria-busy') === 'true') {
+  if (triggerEl?.getAttribute?.(ARIA_BUSY) === 'true') {
     return Promise.resolve(null);
   }
   setElementBusy(triggerEl, true);

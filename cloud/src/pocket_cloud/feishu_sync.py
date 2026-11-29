@@ -149,8 +149,8 @@ async def sync_feishu_rpc(ctx, identity, params) -> dict:
     return await sync_feishu_pull(ctx)
 
 
-async def complete_feishu_callback(ctx, code: str, state: str) -> dict:
-    await exchange_feishu_callback(ctx, code, state)
+async def complete_feishu_callback(ctx, *, code: str, state: str) -> dict:
+    await exchange_feishu_callback(ctx, code=code, state=state)
     return await sync_feishu_pull(ctx)
 
 

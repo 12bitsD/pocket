@@ -4,6 +4,7 @@ const SCHEDULE_DAYS = Object.freeze({
   '每周五': '5'
 });
 const MISSED_POLICIES = new Set(['skip', 'latest', 'all']);
+const STATUS_SCHEDULED = 'SCHEDULED';
 
 function parseTime(time) {
   const match = /^(\d{2}):(\d{2})$/.exec(time);
@@ -44,7 +45,7 @@ function createCronJob(spec) {
     },
     cron: cronExpression(spec.schedule, spec.time),
     notify: spec.notify ?? '仅异常提醒',
-    status: 'SCHEDULED'
+    status: STATUS_SCHEDULED
   };
 }
 
@@ -82,7 +83,7 @@ function createAgentPlan(spec) {
       timeZone: base.zone,
       ttlMinutes: base.ttl,
       missedPolicy: base.policy,
-      status: 'SCHEDULED'
+      status: STATUS_SCHEDULED
     };
   }
   if (mode !== 'cron') {
@@ -97,7 +98,7 @@ function createAgentPlan(spec) {
     cron: cronExpression(kind, spec.time),
     ttlMinutes: base.ttl,
     missedPolicy: base.policy,
-    status: 'SCHEDULED'
+    status: STATUS_SCHEDULED
   };
 }
 

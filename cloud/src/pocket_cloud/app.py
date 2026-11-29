@@ -99,7 +99,10 @@ def register_app_release_routes(app: FastAPI) -> None:
         )
         raw_bytes = await request.body()
         meta = store_uploaded_apk(
-            ctx.settings.releases_dir, version, raw_bytes, notes
+            ctx.settings.releases_dir,
+            raw_ver=version,
+            raw_bytes=raw_bytes,
+            notes=notes,
         )
         ctx.hub.publish_many([dict(type="APP_UPDATE", release=meta)])
         return dict(data=meta)
@@ -118,7 +121,9 @@ def register_feishu_routes(app: FastAPI) -> None:
                 "<h2>飞书授权参数不完整</h2></body>",
                 status_code=400,
             )
-        stats = await complete_feishu_callback(app.state.ctx, code, state)
+        stats = await complete_feishu_callback(
+            app.state.ctx, code=code, state=state
+        )
         msg = (
             f"导入 {stats['imported']} · 更新 {stats['updated']} "
             f"· 删除 {stats['deleted']}"

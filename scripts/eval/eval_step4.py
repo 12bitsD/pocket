@@ -58,7 +58,7 @@ async def verify_cors_preflight(client: httpx.AsyncClient) -> None:
 
 
 async def wait_for_ws_summary(
-    ws, todo_id: str, expected_summary: str
+    ws, *, todo_id: str, expected_summary: str
 ) -> dict:
     for _ in range(25):
         frame = await ws_recv(ws, timeout=5.0)
@@ -116,7 +116,9 @@ async def run_web_agent_flow(
 ) -> None:
     web_tok = await issue_web_token(ctx, client, "Step4WebConsole")
     ws_url = build_ws_url(ctx.base_url)
-    web_ws, _, ack = await open_synced_ws(ws_url, web_tok, 0)
+    web_ws, _, ack = await open_synced_ws(
+        ws_url=ws_url, token=web_tok, last_seq=0
+    )
     try:
         todo_id = await setup_web_agent_todo(client, web_tok, port, secret)
         trig_res = await rpc_call(
@@ -130,7 +132,9 @@ async def run_web_agent_flow(
         )
         assert trig_res.status_code == 200
         pushed = await wait_for_ws_summary(
-            web_ws, todo_id, "Mock executed: Step4 browser dispatch"
+            web_ws,
+            todo_id=todo_id,
+            expected_summary="Mock executed: Step4 browser dispatch",
         )
         assert pushed["last_delivery_status"] == "COMPLETED"
         assert ack["latest_seq"] >= 0

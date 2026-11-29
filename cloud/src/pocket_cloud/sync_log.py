@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 from .db import WriteTx
 
 MAX_WS_QUEUE = 256
+WS_CLOSE_UNAUTHORIZED = 4401
 
 
 @dataclass(frozen=True)
@@ -79,7 +80,7 @@ class SyncHub:
             if sub.queue.full():
                 sub.queue.get_nowait()
             sub.queue.put_nowait(None)
-            await close_socket_quietly(sub.websocket, 4401, "Token revoked")
+            await close_socket_quietly(sub.websocket, WS_CLOSE_UNAUTHORIZED, "Token revoked")
 
 
 def make_sync_frame(seq: int, entry: SyncEntry) -> dict:

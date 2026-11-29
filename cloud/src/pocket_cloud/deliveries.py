@@ -15,6 +15,7 @@ from .validators import require_text
 BACKOFF_SECONDS = (5, 15, 45, 120, 300)
 LEASE_SECONDS = 30
 TERMINAL_DELIVERY_STATES = ("CANCELLED", "EXPIRED", "FAILED")
+STATUS_COMPLETED = "COMPLETED"
 
 
 @dataclass(frozen=True)
@@ -97,7 +98,7 @@ async def apply_delivery_outcome(
     conn, delivery_id: str, outcome: tuple[str, datetime], now: datetime
 ) -> bool:
     new_status, next_at = outcome
-    if new_status == "COMPLETED":
+    if new_status == STATUS_COMPLETED:
         cursor = await conn.execute(
             """
             UPDATE deliveries
@@ -130,7 +131,7 @@ async def finalize_delivery(
     now = ctx.clock()
     succeeded = http_status in (200, 202)
     outcome = (
-        ("COMPLETED", now)
+        (STATUS_COMPLETED, now)
         if succeeded
         else classify_failure(claim, http_status, now)
     )
@@ -231,7 +232,7 @@ async def record_delivery_result(
             row is not None
             and error_to_raise is not None
             and error_to_raise.code == "DELIVERY_EXPIRED"
-            and row["status"] != "COMPLETED"
+            and row["status"] != STATUS_COMPLETED
         )
         if should_expire:
             await tx.execute(
@@ -259,7 +260,7 @@ async def record_delivery_result(
     info = dict(
         delivery_id=delivery_id,
         todo_id=todo_id,
-        status="COMPLETED",
+        status=STATUS_COMPLETED,
         result_summary=summary,
     )
     return dict(data=info)

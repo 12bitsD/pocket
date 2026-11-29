@@ -7,6 +7,7 @@ from .errors import RpcError
 from .validators import require_text
 
 AGENT_ID_PATTERN = re.compile(r"@[a-z0-9][a-z0-9_-]{1,30}")
+ERR_AGENT_NOT_FOUND = "AGENT_NOT_FOUND"
 
 
 async def set_agent(ctx, conn, identity, params):
@@ -101,7 +102,7 @@ async def ensure_active_agent(conn, agent_id: str) -> tuple[str, str]:
     )
     row = await cursor.fetchone()
     if row is None:
-        raise RpcError(404, "AGENT_NOT_FOUND", "Agent not found")
+        raise RpcError(404, ERR_AGENT_NOT_FOUND, "Agent not found")
     if not row[0]:
         raise RpcError(422, "AGENT_INACTIVE", "Agent is inactive")
     return row[1], row[2]
@@ -131,7 +132,7 @@ async def list_agents(ctx, conn, identity, params):
 async def revoke_agent(ctx, conn, identity, params):
     agent_id = params.get("agent_id")
     if not isinstance(agent_id, str) or not agent_id:
-        raise RpcError(404, "AGENT_NOT_FOUND", "Agent not found")
+        raise RpcError(404, ERR_AGENT_NOT_FOUND, "Agent not found")
     cursor = await conn.execute(
         """
         UPDATE agents SET active = FALSE, updated_at = now()
@@ -140,5 +141,5 @@ async def revoke_agent(ctx, conn, identity, params):
         (agent_id,),
     )
     if await cursor.fetchone() is None:
-        raise RpcError(404, "AGENT_NOT_FOUND", "Agent not found")
+        raise RpcError(404, ERR_AGENT_NOT_FOUND, "Agent not found")
     return dict(agent_id=agent_id, active=False)

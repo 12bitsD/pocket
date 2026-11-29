@@ -235,7 +235,10 @@ async def dispatch_write(ctx, req: RawRpcRequest) -> dict:
             call, req.body, req.source
         )
         cached = await replay_response(
-            tx, call.method, request_id, payload_hash
+            tx,
+            method=call.method,
+            request_id=request_id,
+            payload_hash=payload_hash,
         )
         if cached is not None:
             response = cached
@@ -272,7 +275,10 @@ async def run_standalone_write_locked(ctx, req: RawRpcRequest) -> dict:
             call, req.body, req.source
         )
         cached = await replay_response(
-            tx, call.method, request_id, payload_hash
+            tx,
+            method=call.method,
+            request_id=request_id,
+            payload_hash=payload_hash,
         )
         if cached is not None:
             return cached
@@ -294,7 +300,7 @@ async def dispatch_standalone_write(ctx, req: RawRpcRequest) -> dict:
 
 
 async def replay_response(
-    conn, method: str, request_id: str, payload_hash: str
+    conn, *, method: str, request_id: str, payload_hash: str
 ):
     cursor = await conn.execute(
         """

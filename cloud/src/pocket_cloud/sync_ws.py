@@ -14,6 +14,7 @@ from .sync_actions import (
     find_past_due_me_todos,
 )
 from .sync_log import (
+    WS_CLOSE_UNAUTHORIZED,
     Subscriber,
     close_socket_quietly,
     fetch_sync_catchup,
@@ -141,7 +142,7 @@ async def handshake_hello(
         return None
     identity = await authenticate_token(ctx.pool, msg.get("token"))
     if identity is None:
-        await close_socket_quietly(websocket, 4401, "Unauthorized")
+        await close_socket_quietly(websocket, WS_CLOSE_UNAUTHORIZED, "Unauthorized")
         return None
     if "*" not in identity.scopes:
         await close_socket_quietly(websocket, 4403, "Personal token required")
@@ -200,13 +201,13 @@ async def prepare_and_replay_session(
 ) -> int | None:
     websocket = sub.websocket
     if sub.kicked:
-        await close_socket_quietly(websocket, 4401, "Token revoked")
+        await close_socket_quietly(websocket, WS_CLOSE_UNAUTHORIZED, "Token revoked")
         return None
     active, latest, frames = await load_initial_catchup(
         ctx, hello.identity.token_id, hello.last_seq
     )
     if sub.kicked or not active:
-        await close_socket_quietly(websocket, 4401, "Token revoked")
+        await close_socket_quietly(websocket, WS_CLOSE_UNAUTHORIZED, "Token revoked")
         return None
     return await send_catchup_replay(ctx, websocket, latest, frames)
 

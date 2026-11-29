@@ -1,4 +1,5 @@
 import { CloudRpcError } from '../api/cloud-client.js';
+import { ERR_WS_CLOSED } from '../api/link-socket.js';
 import {
   buildOptimisticEventSave,
   buildOptimisticTodoSave,
@@ -14,7 +15,7 @@ import {
 
 const WS_TRANSIENT_CODES = Object.freeze([
   'WS_NOT_CONNECTED',
-  'WS_CLOSED',
+  ERR_WS_CLOSED,
   'WS_TIMEOUT'
 ]);
 

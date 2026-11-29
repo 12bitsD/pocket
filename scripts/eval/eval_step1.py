@@ -11,6 +11,8 @@ import psycopg
 from pocket_cloud.cli import run as run_cli
 from pocket_cloud.crypto import decrypt_secret
 
+RPC_PAIRING_CLAIM = "pairing.claim"
+
 
 @dataclass(frozen=True)
 class EvalContext:
@@ -51,7 +53,7 @@ async def claim_device_pair(
     code = pair.json()["data"]["code"]
     assert re.fullmatch(r"\d{6}", code)
     claimed = await rpc_call(
-        client, RpcRequest("pairing.claim", dict(code=code, name=name))
+        client, RpcRequest(RPC_PAIRING_CLAIM, dict(code=code, name=name))
     )
     assert claimed.status_code == 200
     data = claimed.json()["data"]
@@ -106,12 +108,12 @@ async def verify_pairing_and_lockout(
     )
     code2 = pair2.json()["data"]["code"]
     wrong = "999999" if code2 != "999999" else "000000"
-    bad_req = RpcRequest("pairing.claim", dict(code=wrong, name="Bad"))
+    bad_req = RpcRequest(RPC_PAIRING_CLAIM, dict(code=wrong, name="Bad"))
     for _ in range(8):
         res = await rpc_call(client, bad_req)
         assert res.status_code == 401
     locked = await rpc_call(
-        client, RpcRequest("pairing.claim", dict(code=code2, name="TooLate"))
+        client, RpcRequest(RPC_PAIRING_CLAIM, dict(code=code2, name="TooLate"))
     )
     assert locked.status_code == 401
 

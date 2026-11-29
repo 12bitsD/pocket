@@ -127,14 +127,28 @@ def draw_function_patterns(canvas: tuple, align: int) -> None:
     set_fn(canvas, (size - 8, 8), 1)
 
 
+def format_bit_row(i: int, size: int) -> int:
+    if i < 6:
+        return i
+    if i < 8:
+        return i + 1
+    return size - 15 + i
+
+
+def format_bit_col(i: int, size: int) -> int:
+    if i < 8:
+        return size - 1 - i
+    if i == 8:
+        return 7
+    return 14 - i
+
+
 def reserve_and_write_format(canvas: tuple) -> None:
     size = len(canvas[0])
     for i in range(15):
         bit = (FORMAT_L_MASK0 >> i) & 1
-        r1 = i if i < 6 else (i + 1 if i < 8 else size - 15 + i)
-        c2 = size - 1 - i if i < 8 else (14 - i if i > 8 else 7)
-        set_fn(canvas, (r1, 8), bit)
-        set_fn(canvas, (8, c2), bit)
+        set_fn(canvas, (format_bit_row(i, size), 8), bit)
+        set_fn(canvas, (8, format_bit_col(i, size)), bit)
 
 
 def iter_strip_coords(col: int, row_order: range, fn_map: list):
