@@ -60,10 +60,19 @@ function syncInlineComposerTokens(ui, target) {
   nextEl?.setSelectionRange(pos, pos);
 }
 
+export function handleComposerFocus(ui) {
+  if (ui.composer.expanded) {
+    return;
+  }
+  ui.composer.expanded = true;
+  ui.render();
+}
+
 export function handleComposerInput(ui, event) {
   const target = event.target;
   if (target.id === 'quick-todo-input') {
     ui.composer.text = target.value;
+    ui.composer.expanded = true;
     syncInlineComposerTokens(ui, target);
     return;
   }
@@ -103,6 +112,8 @@ function submitQuickTodoForm(ui, trigger) {
   };
   ui.composer.text = '';
   ui.composer.whenOpen = false;
+  ui.composer.expanded = false;
+  ui.prefs.agentMenuOpen = false;
   const msg = ui.composer.target === '@me'
     ? `已设闹钟 · ${ui.composer.schedule} ${ui.composer.time}`
     : '已保存 Todo';

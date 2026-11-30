@@ -32,6 +32,7 @@ import {
   syncEventEndOnStartEdit,
   updateFormDialogDom
 } from './ui/dialog-handlers.js';
+import { handleComposerFocus } from './ui/composer-handlers.js';
 import {
   handleComposerInput,
   handleContentClick,
@@ -276,6 +277,11 @@ function bindPaneAndFormEvents(ui) {
   const content = doc.querySelector('#content');
   content.addEventListener('input', (ev) => handleComposerInput(ui, ev));
   content.addEventListener('change', (ev) => handleComposerInput(ui, ev));
+  content.addEventListener('focusin', (ev) => {
+    if (ev.target.id === 'quick-todo-input') {
+      handleComposerFocus(ui);
+    }
+  });
   content.addEventListener('submit', (ev) => handleContentSubmit(ui, ev));
   content.addEventListener('click', (ev) => handleContentClick(ui, ev));
   content.addEventListener('toggle', (ev) => handleFoldToggle(ui, ev), true);

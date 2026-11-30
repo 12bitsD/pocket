@@ -1,14 +1,12 @@
 import { DOW_LABELS, escapeHtml } from '../domain/date-time.js';
 import {
   TODO_SCHEDULES,
-  describeTodoStatus,
   isAgentAssignee,
   isLocalSessionState,
   isRecurringTodo,
   isTodoActive,
   isTodoRetreated,
-  normalizeTodoTags,
-  summarizeTodos
+  normalizeTodoTags
 } from '../domain/todo-model.js';
 import { buildAppUpdateBannerHtml } from '../native/update-bridge.js';
 import { buildDateFieldHtml, buildTimeFieldHtml } from './pickers.js';
@@ -65,18 +63,26 @@ function buildComposerWhenPanelHtml(composer) {
   </div>`;
 }
 
-function buildComposerHtml(state, composer) {
+function buildAgentRouteMenuHtml(state, composer, agentMenuOpen) {
   const activeAgents = state.agentGrants.filter((ag) => ag.active !== false);
-  const targets = [
-    ['none', '仅待办', ''],
-    ['@me', '@me', 'me'],
-    ...activeAgents.map((ag) => [ag.agent_id, ag.agent_id, ''])
-  ];
-  const pills = targets.map(([id, label, cls]) => (
-    `<button class="route-pill ${cls}" type="button" ` +
-    `data-quick-target="${escapeHtml(id)}" ` +
-    `aria-pressed="${composer.target === id}">${escapeHtml(label)}</button>`
-  )).join('');
+  const isAgent = isAgentAssignee(composer.target);
+  const agentLabel = isAgent ? composer.target : '@agent ▾';
+  const menu = !agentMenuOpen || activeAgents.length === 0
+    ? ''
+    : `<div class="agent-route-menu">${activeAgents.map((ag) => (
+      `<button type="button" data-quick-target="${escapeHtml(ag.agent_id)}">` +
+      `${escapeHtml(ag.agent_id)}</button>`
+    )).join('')}</div>`;
+  return `<div class="agent-route-wrap">
+    <button class="route-seg-btn ${isAgent ? 'on' : ''}" type="button" ` +
+    `data-agent-route aria-expanded="${Boolean(agentMenuOpen)}">` +
+    `${escapeHtml(agentLabel)}</button>${menu}</div>`;
+}
+
+function buildComposerBarHtml(state, composer, expanded, agentMenuOpen) {
+  if (!expanded) {
+    return '';
+  }
   const whenToggle = composer.target === 'none'
     ? ''
     : `<button class="when-summary-btn" type="button" ` +
@@ -85,17 +91,38 @@ function buildComposerHtml(state, composer) {
       `<span data-composer-when-text>` +
       `${escapeHtml(formatComposerWhenSummary(composer))}</span>` +
       `<i class="when-caret" aria-hidden="true">▾</i></button>`;
-  return `<form class="composer-card" id="quick-todo-form">
-    <div class="composer-top">
+  const noneCls = composer.target === 'none' ? 'on' : '';
+  const meCls = composer.target === '@me' ? 'on' : '';
+  const agentMenu = buildAgentRouteMenuHtml(state, composer, agentMenuOpen);
+  return `<div class="composer-bar">
+    <div class="route-seg">
+      <button class="route-seg-btn ${noneCls}" type="button"
+        data-quick-target="none">仅待办</button>
+      <button class="route-seg-btn ${meCls}" type="button"
+        data-quick-target="@me">@me</button>
+      ${agentMenu}
+    </div>
+    ${whenToggle}
+  </div>`;
+}
+
+function buildComposerHtml(state, composer, uiPrefs) {
+  const expanded = Boolean(
+    composer.expanded || composer.text || composer.whenOpen
+  );
+  const submitBtn = expanded
+    ? '<button class="cmd-primary mini" type="submit">添加</button>'
+    : '';
+  return `<form class="composer-card ${expanded ? '' : 'collapsed'}" ` +
+    'id="quick-todo-form">' +
+    `<div class="composer-top">
+      <span class="composer-plus" aria-hidden="true">+</span>
       <input class="composer-input" id="quick-todo-input" enterkeyhint="done"
-        placeholder="写待办，支持 @me 07:30 或 #工作…"
+        placeholder="写待办，@me 07:30 或 #工作…"
         value="${escapeHtml(composer.text)}" autocomplete="off" required>
-      <button class="cmd-primary" type="submit">添加</button>
+      ${submitBtn}
     </div>
-    <div class="composer-bar">
-      <div class="chip-strip">${pills}</div>
-      ${whenToggle}
-    </div>
+    ${buildComposerBarHtml(state, composer, expanded, uiPrefs?.agentMenuOpen)}
     ${buildComposerWhenPanelHtml(composer)}
   </form>`;
 }
@@ -116,88 +143,47 @@ function buildPermissionAlertHtml(perms) {
   </div>`;
 }
 
-function buildPrimaryTimeTagHtml(item) {
-  if (item.assignee === 'none' || !item.time_hhmm) {
-    return '';
-  }
-  const hhmm = escapeHtml(item.time_hhmm);
-  const cls = item.assignee === '@me'
-    ? 'todo-time-stamp me'
-    : 'todo-time-stamp';
-  return `<span class="${cls}">${hhmm}</span>`;
-}
-
 function buildTodoLeftControl(item, lockedBlocked) {
   const disAttr = lockedBlocked ? 'disabled' : '';
   const id = escapeHtml(item.todo_id);
   const label = escapeHtml(item.text);
   if (isRecurringTodo(item)) {
-    return `<button class="todo-switch" type="button" ${disAttr} ` +
+    const cls = item.enabled ? 'switch-thin' : 'switch-thin off';
+    return `<button class="${cls}" type="button" ${disAttr} ` +
       `aria-label="启停${label}" aria-pressed="${Boolean(item.enabled)}" ` +
-      `data-switch-todo="${id}">${item.enabled ? 'ON' : 'OFF'}</button>`;
+      `data-switch-todo="${id}"></button>`;
   }
   return `<button class="todo-check" type="button" ${disAttr} ` +
     `aria-label="完成${label}" aria-pressed="${Boolean(item.done)}" ` +
     `data-toggle-todo="${id}">${item.done ? '✓' : ''}</button>`;
 }
 
-function resolveTodoRowClass(item) {
-  if (!isRecurringTodo(item) && item.done) {
-    return 'done';
+function buildTodoRightMeta(item) {
+  let dotCls = '';
+  if (item.assignee === '@me') {
+    dotCls = 'alarm';
+  } else if (item.last_delivery_status === 'COMPLETED') {
+    dotCls = 'ok';
   }
-  return isTodoRetreated(item) ? 'paused' : '';
-}
-
-function buildInlineTriggerFoot(item, state, lockedBlocked) {
-  const allowed = state.mode === 'cloud' &&
-    isAgentAssignee(item.assignee) &&
-    !lockedBlocked;
-  if (!allowed) {
-    return '';
-  }
-  return `<div class="todo-foot">` +
-    `<button class="cmd-quiet outlined mini" type="button" ` +
-    `data-trigger-todo="${escapeHtml(item.todo_id)}">立即触发</button></div>`;
+  const timeHtml = item.assignee !== 'none' && item.time_hhmm
+    ? `<span class="todo-time ${dotCls === 'alarm' ? 'alarm' : ''}">` +
+      `${escapeHtml(item.time_hhmm)}</span>`
+    : '';
+  return `<span class="todo-tail">${timeHtml}` +
+    `<i class="state-dot ${dotCls}" aria-hidden="true"></i></span>`;
 }
 
 function buildTodoRowHtml(item, state) {
   const lockedBlocked = Boolean(item.locked) && !isLocalSessionState(state);
-  const desc = describeTodoStatus(item, state.todayIso);
-  const rawSub = item.locked
-    ? desc.subtitle.replace(/\s*·\s*LOCKED 本机锁/g, '')
-    : desc.subtitle;
-  const cleanSub = isAgentAssignee(item.assignee)
-    ? `${item.assignee} · ${rawSub}`
-    : rawSub;
-  const dotHtml = item.assignee === 'none'
-    ? ''
-    : `<i class="dot ${desc.dotClass}"></i> `;
-  const lockTag = item.locked
-    ? '<span class="mark-tag lock">LOCKED · 本机锁</span>'
-    : '';
-  const tagChips = normalizeTodoTags(item.tags).map(
-    (t) => `<span class="todo-tag-pill">#${escapeHtml(t)}</span>`
-  ).join('');
-  const receiptHtml = item.result_summary
-    ? `<div class="todo-receipt">↳ ${escapeHtml(item.result_summary)}</div>`
-    : '';
   const id = escapeHtml(item.todo_id);
-  return `<article class="todo-row ${resolveTodoRowClass(item)}">
+  const oneShotDone = !isRecurringTodo(item) && item.done;
+  const retreated = isTodoRetreated(item) || oneShotDone;
+  return `<article class="todo-row ${retreated ? 'past' : ''}">
     ${buildTodoLeftControl(item, lockedBlocked)}
-    <div class="stack-sm">
-      <button class="todo-body-btn" type="button" data-edit-todo="${id}">
-        <div class="todo-head">
-          <span class="todo-title">${escapeHtml(item.text)}</span>
-          ${buildPrimaryTimeTagHtml(item)}
-        </div>
-        <div class="todo-meta-row">
-          <span class="todo-sub">${dotHtml}${escapeHtml(cleanSub)}</span>
-          ${tagChips}${lockTag}
-        </div>
-        ${receiptHtml}
-      </button>
-      ${buildInlineTriggerFoot(item, state, lockedBlocked)}
-    </div>
+    <button class="todo-body-btn" type="button" data-edit-todo="${id}">
+      <span class="todo-title">${escapeHtml(item.text)}</span>
+    </button>
+    ${buildTodoRightMeta(item)}
   </article>`;
 }
 
@@ -213,64 +199,39 @@ function buildTagFilterBarHtml(todos, activeFilter) {
   }
   const pills = [
     `<button class="route-pill" type="button" data-filter-tag="" ` +
-      `aria-pressed="${!activeFilter}">全部 ${todos.length}</button>`
+    `aria-pressed="${!activeFilter}">全部 ${todos.length}</button>`
   ];
   for (const [tag, cnt] of counts.entries()) {
     const safe = escapeHtml(tag);
     pills.push(
       `<button class="route-pill" type="button" data-filter-tag="${safe}" ` +
-        `aria-pressed="${activeFilter === tag}">#${safe} ${cnt}</button>`
+      `aria-pressed="${activeFilter === tag}">#${safe} ${cnt}</button>`
     );
   }
   return `<div class="chip-strip tag-filter-bar">${pills.join('')}</div>`;
 }
 
-function buildFoldDeck(spec) {
-  const fid = escapeHtml(spec.id);
-  const title = escapeHtml(spec.title);
-  return `<details class="fold todo-group" data-fold-id="${fid}" ` +
-    `${spec.open ? 'open' : ''}>
-    <summary><span>${title}</span>` +
-    `<span class="fold-badge">${spec.count}</span></summary>
-    <div class="rows fold-body">${spec.rowsHtml}</div>
-  </details>`;
+function buildTodoSectionHtml(title, items, state) {
+  if (items.length === 0) {
+    return '';
+  }
+  const rows = items.map((it) => buildTodoRowHtml(it, state)).join('');
+  return `<div class="col-head"><span>${title} · ${items.length}</span></div>` +
+    `<div class="todo-list">${rows}</div>`;
 }
 
-function groupActiveTodosByPrimaryTag(active) {
-  const byTag = new Map();
-  for (const item of active) {
-    const key = normalizeTodoTags(item.tags)[0] || '';
-    if (!byTag.has(key)) {
-      byTag.set(key, []);
-    }
-    byTag.get(key).push(item);
+function buildRetreatedSectionHtml(retreated, state, showDone) {
+  if (retreated.length === 0) {
+    return '';
   }
-  return byTag;
-}
-
-function buildActiveTodoDecks(active, state, activeFilter, closedFolds) {
-  const byTag = groupActiveTodosByPrimaryTag(active);
-  const hasTagged = [...byTag.keys()].some(Boolean);
-  if (activeFilter || !hasTagged) {
-    const fid = activeFilter ? `todo-tag-${activeFilter}` : 'todo-active';
-    return buildFoldDeck({
-      id: fid,
-      title: activeFilter ? `#${activeFilter}` : '进行中',
-      count: active.length,
-      rowsHtml: active.map((it) => buildTodoRowHtml(it, state)).join(''),
-      open: !closedFolds?.has(fid)
-    });
-  }
-  return [...byTag.entries()].map(([key, list]) => {
-    const fid = key ? `todo-tag-${key}` : 'todo-untagged';
-    return buildFoldDeck({
-      id: fid,
-      title: key ? `#${key}` : '未分类',
-      count: list.length,
-      rowsHtml: list.map((it) => buildTodoRowHtml(it, state)).join(''),
-      open: !closedFolds?.has(fid)
-    });
-  }).join('');
+  const rows = showDone
+    ? `<div class="todo-list">` +
+      `${retreated.map((it) => buildTodoRowHtml(it, state)).join('')}</div>`
+    : '';
+  return `<button class="done-link" type="button" data-toggle-done ` +
+    `aria-expanded="${Boolean(showDone)}">` +
+    `<span>已完成或暂停 · ${retreated.length}</span>` +
+    `<span>${showDone ? '▴' : '›'}</span></button>${rows}`;
 }
 
 function buildGroupedTodoRows(todos, state, uiPrefs) {
@@ -280,48 +241,34 @@ function buildGroupedTodoRows(todos, state, uiPrefs) {
     : todos;
   const active = filtered.filter((item) => isTodoActive(item));
   const retreated = filtered.filter((item) => !isTodoActive(item));
-  const decks = [];
-  if (active.length > 0) {
-    decks.push(
-      buildActiveTodoDecks(active, state, activeFilter, uiPrefs?.closedFolds)
-    );
-  }
-  if (retreated.length > 0) {
-    decks.push(buildFoldDeck({
-      id: 'todo-done',
-      title: '已完成或暂停',
-      count: retreated.length,
-      rowsHtml: retreated.map((item) => buildTodoRowHtml(item, state)).join(''),
-      open: Boolean(uiPrefs?.openFolds?.has('todo-done'))
-    }));
-  }
+  const wake = active.filter((it) => it.assignee !== 'none');
+  const plain = active.filter((it) => it.assignee === 'none');
   return `${buildTagFilterBarHtml(todos, activeFilter)}` +
-    `<div class="stack-sm">${decks.join('')}</div>`;
+    buildTodoSectionHtml('唤醒', wake, state) +
+    buildTodoSectionHtml('待办', plain, state) +
+    buildRetreatedSectionHtml(retreated, state, uiPrefs?.showDone);
 }
 
-export function renderTodoView(state, composerState, uiPrefs) {
+export function renderTodoView(state, composerState, uiPrefs, expandedKey) {
   const composer = composerState || {
     target: '@me',
     time: '07:30',
     schedule: '今天',
     date: state.todayIso,
     weeklyDow: 5,
-    text: ''
+    text: '',
+    expanded: false
   };
   const emptyHtml = '<div class="empty">暂无待办或唤醒任务<br>' +
     '<span class="row-meta">' +
     '在上方输入事项，支持 @me 07:30 或 #工作</span></div>';
-  const summary = state.todoSummary || summarizeTodos(state.todos);
   const listSection = state.todos.length > 0
     ? buildGroupedTodoRows(state.todos, state, uiPrefs)
     : emptyHtml;
   return `<div class="foreground-stack">
     ${buildAppUpdateBannerHtml(state)}
-    ${buildComposerHtml(state, composer)}
+    ${buildComposerHtml(state, composer, uiPrefs)}
     ${buildPermissionAlertHtml(state.nativePermissions)}
-    <div class="col-head">
-      <span>待办 ${summary.openCount} · 循环 ${summary.cycleCount}</span>
-    </div>
     ${listSection}
   </div>`;
 }

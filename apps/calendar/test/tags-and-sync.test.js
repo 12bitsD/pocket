@@ -27,8 +27,11 @@ test('parses inline #tags, stacks todo decks, and edits tags', async () => {
 
   const html = renderTodoView(store.getState());
   assert.ok(html.includes('data-filter-tag="工作"'));
-  assert.ok(html.includes('data-fold-id="todo-tag-工作"'));
-  assert.ok(html.includes('#工作'));
+  const filtered = renderTodoView(
+    store.getState(), null, { todoTagFilter: '工作' }
+  );
+  assert.ok(filtered.includes('准备周会材料'));
+  assert.equal(filtered.includes('早起晨间洗漱与出发准备'), false);
 
   const editHtml = buildTodoDialogHtml(store.getState(), saved.todo_id);
   assert.ok(editHtml.includes('id="td-tags"'));

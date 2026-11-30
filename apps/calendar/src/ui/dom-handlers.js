@@ -172,6 +172,11 @@ const CLICK_HANDLERS = [
   )],
   ['[data-quick-target]', (ui, btn) => {
     ui.composer.target = btn.dataset.quickTarget;
+    ui.prefs.agentMenuOpen = false;
+    ui.render();
+  }],
+  ['[data-agent-route]', (ui) => {
+    ui.prefs.agentMenuOpen = !ui.prefs.agentMenuOpen;
     ui.render();
   }],
   ['[data-quick-schedule]', (ui, btn) => {

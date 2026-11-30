@@ -21,6 +21,7 @@ import {
   syncEventEndOnStartEdit,
   updateFormDialogDom
 } from '../src/ui/dialog-handlers.js';
+import { handleComposerFocus } from '../src/ui/composer-handlers.js';
 import {
   stepCalendarRange,
   toggleSecretInput
@@ -236,6 +237,35 @@ test('defaults month view to a 7-day week strip with full-month toggle', () => {
   };
   stepCalendarRange(ui, 1, false);
   assert.equal(store.getState().selectedDate, '2026-12-07');
+  store.destroy();
+});
+
+test('renders single-line todo composer and quiet unboxed todo rows', () => {
+  const store = createAppStore({
+    clock: () => new Date(2026, 10, 24, 9, 0, 0)
+  });
+  const base = store.getState();
+  const collapsed = renderTodoView(base, { expanded: false, text: '' });
+  assert.equal(collapsed.includes('composer-bar'), false);
+  assert.equal(collapsed.includes('QUEUED'), false);
+  assert.equal(collapsed.includes('cron '), false);
+  assert.equal(collapsed.includes('LOCKED · 本机锁'), false);
+  assert.equal(collapsed.includes('todo-group'), false);
+  assert.ok(collapsed.includes('唤醒 · 2'));
+  assert.ok(collapsed.includes('待办 · 1'));
+  assert.ok(collapsed.includes('switch-thin'));
+
+  let rendered = false;
+  const composer = { expanded: false, text: '', target: '@me', time: '07:30' };
+  const ui = { composer, render: () => { rendered = true; } };
+  handleComposerFocus(ui);
+  assert.equal(composer.expanded, true);
+  assert.equal(rendered, true);
+
+  const expanded = renderTodoView(base, composer);
+  assert.ok(expanded.includes('composer-bar'));
+  assert.ok(expanded.includes('data-agent-route'));
+  assert.equal(expanded.includes('chip-strip'), false);
   store.destroy();
 });
 

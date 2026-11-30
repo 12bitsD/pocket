@@ -35,6 +35,7 @@ export function buildInitialUiState(doc, store) {
       authTab: preferClaim ? 'claim' : 'login',
       monthExpanded: false,
       showDone: false,
+      agentMenuOpen: false,
       todoTagFilter: '',
       openFolds: new Set(),
       closedFolds: new Set()
@@ -46,6 +47,7 @@ export function buildInitialUiState(doc, store) {
       date: addDaysIso(initState.todayIso, 1),
       weeklyDow: 5,
       whenOpen: false,
+      expanded: false,
       text: ''
     },
     render: null,
