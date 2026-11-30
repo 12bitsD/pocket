@@ -46,6 +46,13 @@ import {
   closeTopOverlays,
   restoreActiveInputFocus
 } from './ui/mobile-ux.js';
+import {
+  handleQuickCardClick,
+  handleQuickCardInput,
+  handleQuickCardSubmit,
+  openQuickCard,
+  syncQuickCardDom
+} from './ui/quick-card.js';
 import { renderSettingsView } from './ui/settings-view.js';
 import { renderTodoView } from './ui/todo-view.js';
 import {
@@ -186,8 +193,12 @@ const MODAL_SPECS = Object.freeze({
 });
 
 function openModalByKind(ui, kind, editId) {
+  if (kind === 'event' || kind === 'todo') {
+    openQuickCard(ui, kind, editId);
+    return;
+  }
   const [modalKind, createTitle, editTitle, buildHtml] =
-    MODAL_SPECS[kind] || MODAL_SPECS.event;
+    MODAL_SPECS[kind] || MODAL_SPECS.agent;
   ui.editingId = editId || null;
   const title = editId ? editTitle : createTitle;
   openDialogWith(ui, modalKind, title, buildHtml(ui.store.getState(), editId));
@@ -296,6 +307,13 @@ function bindPaneAndFormEvents(ui) {
   form.addEventListener('change', syncDom);
   form.addEventListener('click', (ev) => handleDialogClick(ui, ev));
   form.addEventListener('submit', (ev) => handleDialogSubmit(ui, ev));
+  const qcLayer = doc.querySelector('#quick-card-layer');
+  qcLayer?.addEventListener('click', (ev) => handleQuickCardClick(ui, ev));
+  qcLayer?.addEventListener('input', (ev) => handleQuickCardInput(ui, ev));
+  qcLayer?.addEventListener('change', (ev) => handleQuickCardInput(ui, ev));
+  doc.querySelector('#quick-card')?.addEventListener('submit', (ev) => {
+    handleQuickCardSubmit(ui, ev);
+  });
   doc.querySelector('#toast')?.addEventListener('click', (ev) => {
     const undoBtn = ev.target.closest?.('[data-toast-undo]');
     if (undoBtn && ui.undoAction) {
@@ -313,7 +331,10 @@ export function createCalendarApp(doc, store) {
   ui.render = () => renderContentPane(ui, '');
   ui.openModal = (kind, id) => openModalByKind(ui, kind, id);
   ui.navigate = (page) => navigateToPage(ui, page);
-  const unsubStore = store.subscribe(() => renderContentPane(ui, ''));
+  const unsubStore = store.subscribe(() => {
+    renderContentPane(ui, '');
+    syncQuickCardDom(ui);
+  });
   bindTopChromeListeners(ui);
   bindPaneAndFormEvents(ui);
   bindGlobalShortcuts(ui);

@@ -119,6 +119,14 @@ export function restoreActiveInputFocus(doc, snap) {
 }
 
 export function closeTopOverlays(ui) {
+  if (ui.quickCard) {
+    ui.quickCard = null;
+    const layer = ui.doc.querySelector('#quick-card-layer');
+    if (layer) {
+      layer.hidden = true;
+    }
+    return true;
+  }
   if (ui.expandedItemKey || ui.inlineEdit) {
     ui.expandedItemKey = '';
     ui.inlineEdit = null;

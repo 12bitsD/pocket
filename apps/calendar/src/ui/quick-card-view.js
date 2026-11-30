@@ -1,0 +1,217 @@
+import {
+  DOW_LABELS,
+  addDaysIso,
+  escapeHtml,
+  toMinutes
+} from '../domain/date-time.js';
+import { normalizeTodoTags } from '../domain/todo-model.js';
+import { buildDatePanelHtml } from './picker-views.js';
+
+const REMINDER_LABELS = Object.freeze({
+  none: '不提醒',
+  notify: '通知 -10m',
+  alarm: '本机响铃'
+});
+
+export function formatDurationLabel(start, end) {
+  const mins = Math.max(15, toMinutes(end) - toMinutes(start));
+  if (mins % 60 === 0) {
+    return `${mins / 60}h`;
+  }
+  return mins % 30 === 0 ? `${Math.floor(mins / 60)}.5h` : `${mins}m`;
+}
+
+function formatDateChipLabel(iso, todayIso) {
+  if (iso === todayIso) {
+    return '今天';
+  }
+  if (iso === addDaysIso(todayIso, 1)) {
+    return '明天';
+  }
+  if (iso === addDaysIso(todayIso, 2)) {
+    return '后天';
+  }
+  const [, m, d] = iso.split('-');
+  return `${Number(m)}月${Number(d)}日`;
+}
+
+function resolveRouteLabel(route, state) {
+  if (route === 'event') {
+    return '日程';
+  }
+  if (route === '@me') {
+    return '@me 响铃';
+  }
+  if (route === 'none') {
+    return '仅待办';
+  }
+  const ag = state.agentGrants.find((a) => a.agent_id === route);
+  return ag?.name ? `${route}` : route;
+}
+
+function resolveCardTitle(card) {
+  if (!card.editId) {
+    return card.draft.route === '@me' ? '定闹钟' : '新建';
+  }
+  return card.kind === 'event' ? '编辑日程' : '编辑待办';
+}
+
+function buildRouteMenuHtml(state, card) {
+  if (!card.routeMenuOpen) {
+    return '';
+  }
+  const pairs = [];
+  if (!card.editId) {
+    pairs.push(['event', '日程']);
+  }
+  pairs.push(['@me', '@me 响铃'], ['none', '仅待办']);
+  for (const ag of state.agentGrants.filter((a) => a.active !== false)) {
+    pairs.push([ag.agent_id, ag.agent_id]);
+  }
+  const items = pairs.map(([val, label]) => (
+    `<button type="button" data-qc-route="${escapeHtml(val)}">` +
+    `${escapeHtml(label)}</button>`
+  )).join('');
+  return `<div class="qc-menu">${items}</div>`;
+}
+
+function buildStepperRowHtml(card) {
+  if (!card.timeOpen) {
+    return '';
+  }
+  const draft = card.draft;
+  const start = draft.start;
+  const end = draft.end;
+  const route = draft.route;
+  const endNote = route === 'event'
+    ? `<button type="button" class="mini-dur" data-qc-action="cycle-dur">` +
+      `至 ${escapeHtml(end)} · ${formatDurationLabel(start, end)} ▾</button>`
+    : '<span class="mini-dur">准点触发</span>';
+  return `<div class="mini-stepper-row">
+    <div class="inline-actions">
+      <button class="step-chip" type="button" data-qc-step="-15">−15m</button>
+      <span class="mono qc-step-val">${escapeHtml(start)}</span>
+      <button class="step-chip" type="button" data-qc-step="15">+15m</button>
+    </div>
+    <div class="inline-actions">
+      ${endNote}
+      <button class="text-btn qc-done" type="button"
+        data-qc-action="time-done">完成</button>
+    </div>
+  </div>`;
+}
+
+function buildDateChipsHtml(draft, todayIso) {
+  const chips = [['0', '今天'], ['1', '明天'], ['2', '后天']].map(([off, label]) => {
+    const active = draft.date === addDaysIso(todayIso, Number(off));
+    return `<button type="button" class="${active ? 'on' : ''}" ` +
+      `data-qc-date="${off}">${label}</button>`;
+  }).join('');
+  return `<div class="mini-days">${chips}` +
+    '<button type="button" data-qc-action="calendar">选日期</button></div>';
+}
+
+function buildWhenSectionHtml(state, card) {
+  const draft = card.draft;
+  const dateLabel = formatDateChipLabel(draft.date, state.todayIso);
+  const main = draft.route === 'event'
+    ? `${dateLabel} · ${draft.start}<span class="sep">–</span>${draft.end}`
+    : `${dateLabel} · ${draft.start}`;
+  const side = draft.route === 'event'
+    ? `<button type="button" class="mini-dur" data-qc-action="time">` +
+      `${formatDurationLabel(draft.start, draft.end)} ▾</button>`
+    : '<span class="mini-dur">准点</span>';
+  const cal = card.calendarOpen
+    ? buildDatePanelHtml('qc-date', draft.date, state.todayIso, null)
+    : '';
+  return `<button class="mini-when-row" type="button" data-qc-action="time">
+      <span class="mini-when-main">${main}</span>${side}
+    </button>
+    ${buildStepperRowHtml(card)}
+    ${buildDateChipsHtml(draft, state.todayIso)}
+    ${cal}`;
+}
+
+function buildEventMoreHtml(draft) {
+  const rem = Object.entries(REMINDER_LABELS).map(([val, label]) => (
+    `<button type="button" class="${draft.reminder === val ? 'on' : ''}" ` +
+    `data-qc-reminder="${val}">${label}</button>`
+  )).join('');
+  const reps = ['不重复', '每天', '工作日'].map((label) => (
+    `<button type="button" class="${draft.repeat === label ? 'on' : ''}" ` +
+    `data-qc-repeat="${label}">${label}</button>`
+  )).join('');
+  return `<div class="qc-more">
+    <div class="seg-tray">${rem}</div>
+    <div class="seg-tray">${reps}</div>
+    <input class="composer-input" name="location" placeholder="地点（选填）"
+      value="${escapeHtml(draft.location)}" autocomplete="off">
+  </div>`;
+}
+
+function buildTodoMoreHtml(draft) {
+  const reps = ['今天', '明天', '每天', '工作日', '每周'].map((label) => (
+    `<button type="button" class="${draft.repeat === label ? 'on' : ''}" ` +
+    `data-qc-repeat="${label}">${label}</button>`
+  )).join('');
+  const dows = draft.repeat === '每周'
+    ? `<div class="tray-grid cols-7">${DOW_LABELS.map((name, idx) => (
+      `<button class="tray-btn" type="button" data-qc-dow="${idx}" ` +
+      `aria-pressed="${idx === Number(draft.weeklyDow)}">${name.slice(-1)}</button>`
+    )).join('')}</div>`
+    : '';
+  const lock = draft.route === '@me'
+    ? `<label class="lock-toggle-row"><span>本机锁 <em>仅手机本机可改</em></span>` +
+      `<input type="checkbox" id="qc-locked" name="locked" ` +
+      `${draft.locked ? 'checked' : ''}></label>`
+    : '';
+  const tagVal = escapeHtml(normalizeTodoTags(draft.tags).join(' '));
+  return `<div class="qc-more">
+    <div class="seg-tray">${reps}</div>
+    ${dows}
+    <input class="composer-input" id="qc-tags" name="tags"
+      placeholder="#标签（空格分隔，选填）" value="${tagVal}" autocomplete="off">
+    ${lock}
+  </div>`;
+}
+
+function buildOptionsFooterHtml(card) {
+  const draft = card.draft;
+  const summary = draft.route === 'event'
+    ? `${REMINDER_LABELS[draft.reminder]} · ${draft.repeat}`
+    : `${draft.repeat}${draft.locked ? ' · 本机锁' : ''}`;
+  let more = '';
+  if (card.moreOpen) {
+    more = draft.route === 'event'
+      ? buildEventMoreHtml(draft)
+      : buildTodoMoreHtml(draft);
+  }
+  return `<div class="mini-foot">
+      <button type="button" data-qc-action="more">${escapeHtml(summary)} ›</button>
+      <button type="button" data-qc-action="more" class="mini-more">` +
+      `${card.moreOpen ? '收起 ▴' : '更多 ›'}</button>
+    </div>${more}`;
+}
+
+export function buildQuickCardHtml(ui) {
+  const card = ui.quickCard;
+  if (!card) {
+    return '';
+  }
+  const state = ui.store.getState();
+  const label = resolveRouteLabel(card.draft.route, state);
+  return `<span class="origin-hint" aria-hidden="true"></span>
+    <div class="mini-head">
+      <span class="sheet-title">${resolveCardTitle(card)}</span>
+      <button class="primary-btn qc-save" type="submit">保存</button>
+    </div>
+    <div class="mini-title-row">
+      <input id="qc-title" name="title" placeholder="要做什么？" required
+        value="${escapeHtml(card.draft.title)}" autocomplete="off">
+      <button class="route-tag-btn ${card.draft.route === '@me' ? 'me' : ''}"
+        type="button" data-qc-action="route">${escapeHtml(label)} ▾</button>
+    </div>
+    ${buildRouteMenuHtml(state, card)}
+    ${buildWhenSectionHtml(state, card)}
+    ${buildOptionsFooterHtml(card)}`;
+}
