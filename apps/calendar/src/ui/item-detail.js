@@ -71,7 +71,8 @@ export async function confirmInlineAlarm(ui, item, draft, trigger) {
 }
 
 function findExpandedItem(ui) {
-  const [kind, id] = String(ui.expandedItemKey || '').split(':');
+  const [kind, rawId] = String(ui.expandedItemKey || '').split(':');
+  const id = String(rawId || '').split('@')[0];
   const st = ui.store.getState();
   const list = kind === 'event' ? st.masterEvents : st.todos;
   const idKey = kind === 'event' ? 'event_id' : 'todo_id';

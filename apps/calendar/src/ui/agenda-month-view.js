@@ -34,20 +34,25 @@ function resolveHeroState(next, nowMs) {
   return { dotCls: 'off', head: '今日已结束 · 末场回顾', pct: null };
 }
 
+function occurrenceKey(ev) {
+  return `event:${ev.event_id}@${ev.instance_date}`;
+}
+
 function buildAgendaHeroHtml(next, nowMs, ctx) {
   const { dotCls, head, pct } = resolveHeroState(next, nowMs);
   const id = escapeHtml(next.event_id);
+  const occId = `${id}@${next.instance_date}`;
   const span = `${escapeHtml(next.start_hhmm)} – ${escapeHtml(next.end_hhmm)}`;
   const progress = pct === null
     ? ''
     : '<div class="progress-track"><div class="progress-fill" ' +
       `style="width:${pct}%"></div></div>`;
-  const detail = ctx.expandedKey === `event:${next.event_id}`
+  const detail = ctx.expandedKey === occurrenceKey(next)
     ? buildItemDetailHtml('event', next, ctx.state, ctx.ui)
     : '';
-  return `<article class="hero" data-item-key="event:${id}">
+  return `<article class="hero" data-item-key="${occurrenceKey(next)}">
     <button class="hero-main-btn" type="button"
-      data-toggle-item="event" data-item-id="${id}">
+      data-toggle-item="event" data-item-id="${occId}">
       <div class="hero-kicker">
         <span class="t-minus"><i class="dot ${dotCls}"></i>${head}</span>
         <span class="hero-end">${escapeHtml(next.end_hhmm)} 结束</span>
@@ -62,10 +67,10 @@ function buildAgendaHeroHtml(next, nowMs, ctx) {
 
 function buildEventRowHtml(ev, nowMs, ctx, leftLabel) {
   const past = localDateTimeMs(ev.instance_date, ev.end_hhmm) < nowMs;
-  const id = escapeHtml(ev.event_id);
+  const occId = `${escapeHtml(ev.event_id)}@${ev.instance_date}`;
   const cls = past ? 'row ultra past' : 'row ultra';
   const dotCls = ev.reminder_policy === 'alarm' ? 'alarm' : '';
-  const detail = ctx.expandedKey === `event:${ev.event_id}`
+  const detail = ctx.expandedKey === occurrenceKey(ev)
     ? buildItemDetailHtml('event', ev, ctx.state, ctx.ui)
     : '';
   const timeCell = leftLabel
@@ -73,7 +78,7 @@ function buildEventRowHtml(ev, nowMs, ctx, leftLabel) {
     : `<span class="row-time">${escapeHtml(ev.start_hhmm)}</span>`;
   return `<article class="${cls}">
     <button class="row-ultra-btn" type="button"
-      data-toggle-item="event" data-item-id="${id}">
+      data-toggle-item="event" data-item-id="${occId}">
       ${timeCell}
       <span class="row-title">${escapeHtml(ev.title)}</span>
       <i class="state-dot ${dotCls}" aria-hidden="true"></i>

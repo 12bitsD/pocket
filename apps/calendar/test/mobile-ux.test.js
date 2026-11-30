@@ -516,6 +516,25 @@ test('closes native dialog before lower overlays on system back', () => {
   store.destroy();
 });
 
+test('expands only one occurrence of a recurring event across days', () => {
+  const store = createAppStore({
+    clock: () => new Date(2026, 11, 1, 4, 0, 0)
+  });
+  const st = store.getState();
+  const todayKey = 'event:demo_ev_1@2026-12-01';
+  const tomorrowKey = 'event:demo_ev_1@2026-12-02';
+  const countPanels = (key) => (
+    renderAgendaView(st, undefined, key, {})
+      .match(/class="inline-detail"/g) || []
+  ).length;
+  assert.equal(countPanels(todayKey), 1);
+  assert.equal(countPanels(tomorrowKey), 1);
+  const tomorrowHtml = renderAgendaView(st, undefined, tomorrowKey, {});
+  const heroPart = tomorrowHtml.split('今日 ·')[0];
+  assert.equal(heroPart.includes('class="inline-detail"'), false);
+  store.destroy();
+});
+
 function relLuminance(hex) {
   const rgb = hex.replace('#', '').match(/../g)
     .map((h) => parseInt(h, 16) / 255)
