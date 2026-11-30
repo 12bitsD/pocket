@@ -194,7 +194,8 @@ body[data-theme="black"] .phone {
 
 .ascii-canvas {
   position: absolute;
-  inset-block: 58px 54px;
+  inset-block: auto 54px;
+  max-block-size: 190px;
   inset-inline: 0;
   padding: 6px 8px 6px 6px;
   font-family: var(--mono);
@@ -401,16 +402,16 @@ body[data-theme="black"] .phone {
   overflow-y: auto;
   overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 18px 18px 26px 36px;
+  padding: 16px 18px 24px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .foreground-stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   background: var(--paper);
   box-shadow: 0 10px 14px var(--paper);
 }
@@ -1954,3 +1955,129 @@ body[data-motion="off"] *::after {
 }
 body[data-motion="off"] .ascii-underlay::before { display: none; }
 body[data-motion="off"] .bottom-nav { backdrop-filter: none; }
+
+/* 9. Minimal Hero, Ultra Rows & Week Strip --------------------------------- */
+.hero { padding: 14px 16px 14px; }
+.hero .hero-main-btn {
+  margin-block: 0;
+  gap: 4px;
+}
+.hero-kicker {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-block-end: 6px;
+}
+.hero-end {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.progress-track {
+  block-size: 2px;
+  margin-block-start: 10px;
+  border-radius: 2px;
+  background: var(--well);
+  overflow: hidden;
+}
+.progress-fill {
+  block-size: 100%;
+  background: var(--vermilion);
+  border-radius: 2px;
+}
+
+.row.ultra {
+  display: block;
+  padding: 0;
+}
+.row-ultra-btn {
+  inline-size: 100%;
+  display: grid;
+  grid-template-columns: 56px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 2px;
+  text-align: start;
+  min-inline-size: 0;
+}
+.row-ultra-btn:hover { background: rgba(128, 120, 105, 0.05); }
+.row-ultra-btn .row-time {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.row-ultra-btn .row-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  display: block;
+}
+.row.ultra.past .row-time,
+.row.ultra.past .row-title {
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.state-dot {
+  inline-size: 5.5px;
+  block-size: 5.5px;
+  border-radius: 50%;
+  background: var(--ink-3);
+  display: inline-block;
+  flex-shrink: 0;
+}
+.state-dot.alarm { background: var(--vermilion); }
+.state-dot.ok { background: var(--pine); }
+
+.text-btn {
+  min-block-size: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.text-btn:hover { background: var(--subtle); color: var(--ink); }
+
+.cal-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cal-week-label {
+  font-family: var(--sans);
+  font-size: 13.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.week-strip {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+}
+.week-strip .cal-cell {
+  min-block-size: 56px;
+  border-radius: 8px;
+}
+.cal-surface .cal-weekdays {
+  padding-block-end: 6px;
+  margin-block-end: 4px;
+  border-block-end: 1px solid var(--rule);
+}
+@media (max-width: 560px) {
+  .cal-surface {
+    background: transparent;
+    border: 0;
+    padding: 2px 0 8px;
+  }
+}

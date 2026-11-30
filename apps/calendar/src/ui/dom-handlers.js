@@ -1,4 +1,4 @@
-import { dateViewPatch } from '../domain/date-time.js';
+import { addDaysIso, dateViewPatch } from '../domain/date-time.js';
 import {
   handleComposerInput,
   handleContentSubmit,
@@ -51,6 +51,15 @@ export function selectCalendarDate(ui, iso) {
     return;
   }
   ui.store.setViewState({ focusDate: iso });
+}
+
+export function stepCalendarRange(ui, delta, expanded) {
+  if (expanded) {
+    stepMonthView(ui, delta);
+    return;
+  }
+  const nextIso = addDaysIso(ui.store.getState().selectedDate, delta * 7);
+  selectCalendarDate(ui, nextIso);
 }
 
 function handleCheckAppUpdate(ui, btn) {
@@ -154,6 +163,9 @@ const CLICK_HANDLERS = [
   )],
   ['[data-month-step]', (ui, btn) => stepMonthView(
     ui, Number(btn.dataset.monthStep)
+  )],
+  ['[data-week-step]', (ui, btn) => stepCalendarRange(
+    ui, Number(btn.dataset.weekStep), false
   )],
   ['[data-month-today]', (ui) => selectCalendarDate(
     ui, ui.store.getState().todayIso

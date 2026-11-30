@@ -8,6 +8,7 @@ import {
 } from '../src/domain/todo-model.js';
 import { createAppStore } from '../src/state/app-store.js';
 import {
+  buildWeekCells,
   renderAgendaView,
   renderMonthView
 } from '../src/ui/agenda-month-view.js';
@@ -20,7 +21,10 @@ import {
   syncEventEndOnStartEdit,
   updateFormDialogDom
 } from '../src/ui/dialog-handlers.js';
-import { toggleSecretInput } from '../src/ui/dom-handlers.js';
+import {
+  stepCalendarRange,
+  toggleSecretInput
+} from '../src/ui/dom-handlers.js';
 import { handleAppBack } from '../src/ui/mobile-ux.js';
 import { handlePickerClick } from '../src/ui/pickers.js';
 import { renderSettingsView } from '../src/ui/settings-view.js';
@@ -191,6 +195,50 @@ test('auto-advances end time on start edit and toggles secret inputs', () => {
   assert.equal(toggleBtn.textContent, '显示');
 });
 
+test('renders minimal hero progress and retreats past events quietly', () => {
+  const store = createAppStore({
+    clock: () => new Date(2026, 10, 24, 9, 0, 0)
+  });
+  const base = store.getState();
+  const liveAgenda = renderAgendaView(
+    base, Date.parse('2026-11-24T14:45:00')
+  );
+  assert.ok(liveAgenda.includes('正在进行'));
+  assert.ok(liveAgenda.includes('progress-track'));
+  assert.equal(liveAgenda.includes('通知 -10m'), false);
+  assert.ok(liveAgenda.includes('row ultra past'));
+  assert.equal(liveAgenda.includes('强提醒响铃'), false);
+  store.destroy();
+});
+
+test('defaults month view to a 7-day week strip with full-month toggle', () => {
+  const store = createAppStore({
+    clock: () => new Date(2026, 10, 30, 9, 0, 0)
+  });
+  const base = store.getState();
+  const week = buildWeekCells('2026-11-30');
+  assert.equal(week.length, 7);
+  assert.equal(week[0].iso, '2026-11-30');
+  assert.equal(week[6].iso, '2026-12-06');
+
+  const monthHtml = renderMonthView(base);
+  assert.equal((monthHtml.match(/data-pick-date=/g) || []).length, 7);
+  assert.ok(monthHtml.includes('data-toggle-month-mode'));
+  assert.equal(monthHtml.includes('+ 添加'), false);
+
+  const fullHtml = renderMonthView(base, true);
+  assert.equal((fullHtml.match(/data-pick-date=/g) || []).length, 42);
+
+  const ui = {
+    store,
+    prefs: { monthExpanded: false },
+    render: () => {}
+  };
+  stepCalendarRange(ui, 1, false);
+  assert.equal(store.getState().selectedDate, '2026-12-07');
+  store.destroy();
+});
+
 test('renders empty states, past-event retreat, and offline queue badges',
   () => {
     const store = createAppStore({
@@ -201,7 +249,7 @@ test('renders empty states, past-event retreat, and offline queue badges',
       base, Date.parse('2026-11-24T23:30:00')
     );
     assert.ok(lateAgenda.includes('今日已结束 · 末场回顾'));
-    assert.ok(lateAgenda.includes('class="row disabled"'));
+    assert.ok(lateAgenda.includes('row ultra past'));
 
     const monthHtml = renderMonthView(base);
     assert.ok(monthHtml.includes('aria-label="2026-11-24'));

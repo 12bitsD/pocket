@@ -37,7 +37,7 @@ import {
   handleContentClick,
   handleContentSubmit,
   runSafely,
-  stepMonthView
+  stepCalendarRange
 } from './ui/dom-handlers.js';
 import {
   attachMobileUx,
@@ -69,15 +69,15 @@ const DIALOG_FOCUS_SELECTOR = Object.freeze({
 
 function renderActivePageHtml(state, ui) {
   if (state.page === 'month') {
-    return renderMonthView(state);
+    return renderMonthView(state, ui.prefs.monthExpanded, ui.expandedItemKey);
   }
   if (state.page === 'todo') {
-    return renderTodoView(state, ui.composer, ui.prefs);
+    return renderTodoView(state, ui.composer, ui.prefs, ui.expandedItemKey);
   }
   if (state.page === 'settings') {
     return renderSettingsView(state, ui.prefs);
   }
-  return renderAgendaView(state);
+  return renderAgendaView(state, undefined, ui.expandedItemKey);
 }
 
 function syncHeaderStatus(ui, meta) {
@@ -312,7 +312,9 @@ export function createCalendarApp(doc, store) {
   attachPairDeepLinkHandler(ui);
   const detachMobile = attachMobileUx(ui, {
     onNavigate: (page) => navigateToPage(ui, page, { replaceHistory: true }),
-    onMonthDelta: (delta) => stepMonthView(ui, delta)
+    onMonthDelta: (delta) => stepCalendarRange(
+      ui, delta, ui.prefs.monthExpanded
+    )
   });
   ui.destroy = () => {
     clearTimeout(ui.toastTimer);
