@@ -5,6 +5,7 @@ import {
   syncComposerWhenSummaryText
 } from './composer-handlers.js';
 import { handleExtraContentClick } from './extra-handlers.js';
+import { handleItemDetailClick, toggleItemExpansion } from './item-detail.js';
 import {
   runSafely,
   showToast,
@@ -156,6 +157,9 @@ const CLICK_HANDLERS = [
     ui, ui.store.revokeAgent(btn.dataset.revokeAgent), '已停用',
     { trigger: btn }
   )],
+  ['[data-toggle-item]', (ui, btn) => toggleItemExpansion(
+    ui, btn.dataset.toggleItem, btn.dataset.itemId
+  )],
   ['[data-edit]', (ui, btn) => ui.openModal('event', btn.dataset.edit)],
   ['[data-open-event]', (ui) => ui.openModal('event', null)],
   ['[data-pick-date]', (ui, btn) => selectCalendarDate(
@@ -210,9 +214,13 @@ export function handleContentClick(ui, event) {
     } else if (tid === 'quick-date') {
       ui.composer.date = val;
       syncComposerWhenSummaryText(content, ui.composer);
+    } else if (tid === 'inline-alarm-date' && ui.inlineEdit?.draft) {
+      ui.inlineEdit.draft.once_date = val;
+      ui.render();
     }
   });
-  if (picked || handleExtraContentClick(ui, event)) {
+  if (picked || handleExtraContentClick(ui, event) ||
+      handleItemDetailClick(ui, event)) {
     return;
   }
   for (const [selector, handler] of CLICK_HANDLERS) {

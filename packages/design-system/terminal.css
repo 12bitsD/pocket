@@ -2212,3 +2212,74 @@ body[data-motion="off"] .bottom-nav { backdrop-filter: none; }
   color: var(--ink-3);
 }
 .done-link:hover { color: var(--ink); }
+
+/* 11. Inline Item Detail & Quick Actions ----------------------------------- */
+.inline-detail {
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border-inline-start: 2px solid var(--vermilion);
+  border-radius: 0 8px 8px 0;
+  background: var(--card);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.row.ultra .inline-detail {
+  margin-inline: 4px 0;
+}
+.todo-detail-cell {
+  grid-column: 1 / -1;
+}
+.detail-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.detail-line {
+  font-family: var(--sans);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.inline-editor {
+  padding-block: 8px;
+  border-block: 1px dashed var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.inline-editor-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.stepper-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.stepper-val {
+  font-family: var(--mono);
+  font-size: 20px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.cmd-quiet.mini.alarm {
+  color: #b53a1e;
+  border-color: rgba(196, 67, 38, 0.32);
+  background: var(--vermilion-wash);
+}
+body[data-theme="black"] .cmd-quiet.mini.alarm { color: #f07158; }
+.cmd-quiet.mini.danger {
+  color: var(--vermilion);
+  border-color: transparent;
+  background: transparent;
+}
+.cmd-quiet.mini.danger:hover { background: var(--vermilion-wash); }

@@ -9,6 +9,7 @@ import {
   normalizeTodoTags
 } from '../domain/todo-model.js';
 import { buildAppUpdateBannerHtml } from '../native/update-bridge.js';
+import { buildItemDetailHtml } from './item-detail.js';
 import { buildDateFieldHtml, buildTimeFieldHtml } from './pickers.js';
 
 function buildQuickDowChips(weeklyDow) {
@@ -173,17 +174,23 @@ function buildTodoRightMeta(item) {
     `<i class="state-dot ${dotCls}" aria-hidden="true"></i></span>`;
 }
 
-function buildTodoRowHtml(item, state) {
-  const lockedBlocked = Boolean(item.locked) && !isLocalSessionState(state);
+function buildTodoRowHtml(item, ctx) {
+  const lockedBlocked = Boolean(item.locked) && !isLocalSessionState(ctx.state);
   const id = escapeHtml(item.todo_id);
   const oneShotDone = !isRecurringTodo(item) && item.done;
   const retreated = isTodoRetreated(item) || oneShotDone;
+  const detail = ctx.expandedKey === `todo:${item.todo_id}`
+    ? `<div class="todo-detail-cell">` +
+      `${buildItemDetailHtml('todo', item, ctx.state, ctx.ui)}</div>`
+    : '';
   return `<article class="todo-row ${retreated ? 'past' : ''}">
     ${buildTodoLeftControl(item, lockedBlocked)}
-    <button class="todo-body-btn" type="button" data-edit-todo="${id}">
+    <button class="todo-body-btn" type="button"
+      data-toggle-item="todo" data-item-id="${id}">
       <span class="todo-title">${escapeHtml(item.text)}</span>
     </button>
     ${buildTodoRightMeta(item)}
+    ${detail}
   </article>`;
 }
 
@@ -211,22 +218,23 @@ function buildTagFilterBarHtml(todos, activeFilter) {
   return `<div class="chip-strip tag-filter-bar">${pills.join('')}</div>`;
 }
 
-function buildTodoSectionHtml(title, items, state) {
+function buildTodoSectionHtml(title, items, ctx) {
   if (items.length === 0) {
     return '';
   }
-  const rows = items.map((it) => buildTodoRowHtml(it, state)).join('');
+  const rows = items.map((it) => buildTodoRowHtml(it, ctx)).join('');
   return `<div class="col-head"><span>${title} · ${items.length}</span></div>` +
     `<div class="todo-list">${rows}</div>`;
 }
 
-function buildRetreatedSectionHtml(retreated, state, showDone) {
+function buildRetreatedSectionHtml(retreated, showDone, ctx) {
   if (retreated.length === 0) {
     return '';
   }
   const rows = showDone
-    ? `<div class="todo-list">` +
-      `${retreated.map((it) => buildTodoRowHtml(it, state)).join('')}</div>`
+    ? `<div class="todo-list">${retreated
+      .map((it) => buildTodoRowHtml(it, ctx))
+      .join('')}</div>`
     : '';
   return `<button class="done-link" type="button" data-toggle-done ` +
     `aria-expanded="${Boolean(showDone)}">` +
@@ -234,8 +242,8 @@ function buildRetreatedSectionHtml(retreated, state, showDone) {
     `<span>${showDone ? '▴' : '›'}</span></button>${rows}`;
 }
 
-function buildGroupedTodoRows(todos, state, uiPrefs) {
-  const activeFilter = uiPrefs?.todoTagFilter || '';
+function buildGroupedTodoRows(todos, ctx) {
+  const activeFilter = ctx.uiPrefs?.todoTagFilter || '';
   const filtered = activeFilter
     ? todos.filter((it) => normalizeTodoTags(it.tags).includes(activeFilter))
     : todos;
@@ -244,12 +252,12 @@ function buildGroupedTodoRows(todos, state, uiPrefs) {
   const wake = active.filter((it) => it.assignee !== 'none');
   const plain = active.filter((it) => it.assignee === 'none');
   return `${buildTagFilterBarHtml(todos, activeFilter)}` +
-    buildTodoSectionHtml('唤醒', wake, state) +
-    buildTodoSectionHtml('待办', plain, state) +
-    buildRetreatedSectionHtml(retreated, state, uiPrefs?.showDone);
+    buildTodoSectionHtml('唤醒', wake, ctx) +
+    buildTodoSectionHtml('待办', plain, ctx) +
+    buildRetreatedSectionHtml(retreated, ctx.uiPrefs?.showDone, ctx);
 }
 
-export function renderTodoView(state, composerState, uiPrefs, expandedKey) {
+export function renderTodoView(state, composerState, uiPrefs, ui) {
   const composer = composerState || {
     target: '@me',
     time: '07:30',
@@ -262,8 +270,9 @@ export function renderTodoView(state, composerState, uiPrefs, expandedKey) {
   const emptyHtml = '<div class="empty">暂无待办或唤醒任务<br>' +
     '<span class="row-meta">' +
     '在上方输入事项，支持 @me 07:30 或 #工作</span></div>';
+  const ctx = { state, uiPrefs, expandedKey: ui?.expandedItemKey || '', ui };
   const listSection = state.todos.length > 0
-    ? buildGroupedTodoRows(state.todos, state, uiPrefs)
+    ? buildGroupedTodoRows(state.todos, ctx)
     : emptyHtml;
   return `<div class="foreground-stack">
     ${buildAppUpdateBannerHtml(state)}

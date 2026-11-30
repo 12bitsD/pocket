@@ -119,6 +119,12 @@ export function restoreActiveInputFocus(doc, snap) {
 }
 
 export function closeTopOverlays(ui) {
+  if (ui.expandedItemKey || ui.inlineEdit) {
+    ui.expandedItemKey = '';
+    ui.inlineEdit = null;
+    ui.render?.();
+    return true;
+  }
   if (!ui.menuOpen) {
     return false;
   }

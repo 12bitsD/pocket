@@ -70,15 +70,17 @@ const DIALOG_FOCUS_SELECTOR = Object.freeze({
 
 function renderActivePageHtml(state, ui) {
   if (state.page === 'month') {
-    return renderMonthView(state, ui.prefs.monthExpanded, ui.expandedItemKey);
+    return renderMonthView(
+      state, ui.prefs.monthExpanded, ui.expandedItemKey, ui
+    );
   }
   if (state.page === 'todo') {
-    return renderTodoView(state, ui.composer, ui.prefs, ui.expandedItemKey);
+    return renderTodoView(state, ui.composer, ui.prefs, ui);
   }
   if (state.page === 'settings') {
     return renderSettingsView(state, ui.prefs);
   }
-  return renderAgendaView(state, undefined, ui.expandedItemKey);
+  return renderAgendaView(state, undefined, ui.expandedItemKey, ui);
 }
 
 function syncHeaderStatus(ui, meta) {

@@ -10,6 +10,7 @@ import {
   parseIsoParts
 } from '../domain/date-time.js';
 import { buildAppUpdateBannerHtml } from '../native/update-bridge.js';
+import { buildItemDetailHtml } from './item-detail.js';
 import { CHEVRON_LEFT_SVG, CHEVRON_RIGHT_SVG } from './underlay.js';
 
 const WEEK_SHORT = Object.freeze(['一', '二', '三', '四', '五', '六', '日']);
@@ -33,7 +34,7 @@ function resolveHeroState(next, nowMs) {
   return { dotCls: 'off', head: '今日已结束 · 末场回顾', pct: null };
 }
 
-function buildAgendaHeroHtml(next, nowMs) {
+function buildAgendaHeroHtml(next, nowMs, ctx) {
   const { dotCls, head, pct } = resolveHeroState(next, nowMs);
   const id = escapeHtml(next.event_id);
   const span = `${escapeHtml(next.start_hhmm)} – ${escapeHtml(next.end_hhmm)}`;
@@ -41,8 +42,12 @@ function buildAgendaHeroHtml(next, nowMs) {
     ? ''
     : '<div class="progress-track"><div class="progress-fill" ' +
       `style="width:${pct}%"></div></div>`;
+  const detail = ctx.expandedKey === `event:${next.event_id}`
+    ? buildItemDetailHtml('event', next, ctx.state, ctx.ui)
+    : '';
   return `<article class="hero" data-item-key="event:${id}">
-    <button class="hero-main-btn" type="button" data-edit="${id}">
+    <button class="hero-main-btn" type="button"
+      data-toggle-item="event" data-item-id="${id}">
       <div class="hero-kicker">
         <span class="t-minus"><i class="dot ${dotCls}"></i>${head}</span>
         <span class="hero-end">${escapeHtml(next.end_hhmm)} 结束</span>
@@ -51,25 +56,32 @@ function buildAgendaHeroHtml(next, nowMs) {
       <span class="hero-event-title">${escapeHtml(next.title)}</span>
       ${progress}
     </button>
+    ${detail}
   </article>`;
 }
 
-function buildEventRowHtml(ev, nowMs) {
+function buildEventRowHtml(ev, nowMs, ctx) {
   const past = localDateTimeMs(ev.instance_date, ev.end_hhmm) < nowMs;
   const id = escapeHtml(ev.event_id);
   const cls = past ? 'row ultra past' : 'row ultra';
   const dotCls = ev.reminder_policy === 'alarm' ? 'alarm' : '';
+  const detail = ctx.expandedKey === `event:${ev.event_id}`
+    ? buildItemDetailHtml('event', ev, ctx.state, ctx.ui)
+    : '';
   return `<article class="${cls}">
-    <button class="row-ultra-btn" type="button" data-edit="${id}">
+    <button class="row-ultra-btn" type="button"
+      data-toggle-item="event" data-item-id="${id}">
       <span class="row-time">${escapeHtml(ev.start_hhmm)}</span>
       <span class="row-title">${escapeHtml(ev.title)}</span>
       <i class="state-dot ${dotCls}" aria-hidden="true"></i>
     </button>
+    ${detail}
   </article>`;
 }
 
-export function renderAgendaView(state, nowMs, expandedKey) {
+export function renderAgendaView(state, nowMs, expandedKey, ui) {
   const now = nowMs ?? Date.now();
+  const ctx = { state, expandedKey, ui };
   const todayList = state.todayEvents;
   const next = todayList.find(
     (ev) => localDateTimeMs(ev.instance_date, ev.end_hhmm) >= now
@@ -78,17 +90,17 @@ export function renderAgendaView(state, nowMs, expandedKey) {
     ? todayList.filter((ev) => ev.event_id !== next.event_id)
     : [];
   const hero = next
-    ? buildAgendaHeroHtml(next, now)
+    ? buildAgendaHeroHtml(next, now, ctx)
     : `<div class="empty">今天（${escapeHtml(state.todayIso)}）没有日程安排<br>` +
       '<button class="cmd-quiet outlined" type="button" data-open-event>' +
       '+ 新建今日日程</button></div>';
-  const rows = others.map((ev) => buildEventRowHtml(ev, now)).join('');
+  const rows = others.map((ev) => buildEventRowHtml(ev, now, ctx)).join('');
   const emptyRest = '<div class="row compact">' +
     '<span class="row-meta">今日其余时段空闲</span></div>';
   const tomorrow = addDaysIso(state.todayIso, 1);
   const tomorrowRows = (state.monthEvents || [])
     .filter((ev) => ev.instance_date === tomorrow)
-    .map((ev) => buildEventRowHtml(ev, now))
+    .map((ev) => buildEventRowHtml(ev, now, ctx))
     .join('');
   return `<div class="foreground-stack">
     ${buildAppUpdateBannerHtml(state)}
@@ -204,13 +216,14 @@ function buildCalSurfaceHtml(state, expanded, byDay, weekCells) {
   </div>`;
 }
 
-export function renderMonthView(state, monthExpanded, expandedKey) {
+export function renderMonthView(state, monthExpanded, expandedKey, ui) {
   const expanded = Boolean(monthExpanded);
+  const ctx = { state, expandedKey, ui };
   const byDay = groupEventsByDate(state.monthEvents);
   const weekCells = buildWeekCells(state.selectedDate);
   const selectedEvents = byDay.get(state.selectedDate) || [];
   const dayRows = selectedEvents
-    .map((ev) => buildEventRowHtml(ev, Date.now()))
+    .map((ev) => buildEventRowHtml(ev, Date.now(), ctx))
     .join('');
   const emptyDay = '<div class="row compact">' +
     '<span class="row-meta">当日暂无日程安排</span></div>';
