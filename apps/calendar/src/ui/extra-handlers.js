@@ -1,6 +1,7 @@
 import { addDaysIso, pad2 } from '../domain/date-time.js';
 import { normalizeTodoTags } from '../domain/todo-model.js';
 import { runSafely, showToast } from './mobile-ux.js';
+import { buildMoreMenuHtml } from './underlay.js';
 
 function nextDefaultAlarmHhmm() {
   const now = new Date();
@@ -17,17 +18,23 @@ export function buildInitialUiState(doc, store) {
     doc,
     store,
     editingId: null,
+    menuOpen: false,
+    expandedItemKey: '',
+    inlineEdit: null,
+    quickCard: null,
     toastTimer: null,
     undoAction: null,
     pendingAnim: '',
     chromeCache: {
-      path: '',
-      stat: '',
+      sub: '',
+      status: '',
       navPage: '',
       underlay: null
     },
     prefs: {
       authTab: preferClaim ? 'claim' : 'login',
+      monthExpanded: false,
+      showDone: false,
       todoTagFilter: '',
       openFolds: new Set(),
       closedFolds: new Set()
@@ -46,6 +53,23 @@ export function buildInitialUiState(doc, store) {
     navigate: null,
     destroy: null
   };
+}
+
+export function syncMoreMenuDom(ui) {
+  const menu = ui.doc.querySelector('#more-menu');
+  const btn = ui.doc.querySelector('#more-button');
+  if (menu) {
+    menu.hidden = !ui.menuOpen;
+    menu.innerHTML = ui.menuOpen
+      ? buildMoreMenuHtml(ui.store.getState(), ui.prefs)
+      : '';
+  }
+  btn?.setAttribute('aria-expanded', String(Boolean(ui.menuOpen)));
+}
+
+export function toggleMoreMenu(ui) {
+  ui.menuOpen = !ui.menuOpen;
+  syncMoreMenuDom(ui);
 }
 
 export function handleFoldToggle(ui, event) {

@@ -83,6 +83,14 @@ const CLICK_HANDLERS = [
   ['[data-dismiss-app-update]', (ui) => ui.store.dismissAppUpdate()],
   ['[data-open-settings]', (ui) => ui.navigate?.('settings')],
   ['[data-set-theme]', (ui, btn) => ui.store.setTheme(btn.dataset.setTheme)],
+  ['[data-toggle-month-mode]', (ui) => {
+    ui.prefs.monthExpanded = !ui.prefs.monthExpanded;
+    ui.render();
+  }],
+  ['[data-toggle-done]', (ui) => {
+    ui.prefs.showDone = !ui.prefs.showDone;
+    ui.render();
+  }],
   ['[data-toggle-composer-when]', (ui) => {
     ui.composer.whenOpen = !ui.composer.whenOpen;
     ui.render();

@@ -15,11 +15,6 @@
       <pre class="ascii-canvas" id="ascii-canvas"></pre>
     </div>
 
-    <div class="tty-bar">
-      <span class="tty-path" id="tty-path"><b>$</b>pocket/today</span>
-      <span class="tty-stat" id="tty-stat"></span>
-    </div>
-
     <header class="topbar">
       <div class="title-group">
         <button class="cmd-quiet" id="back-button" type="button"
@@ -31,20 +26,15 @@
           </svg>
           <span>返回</span>
         </button>
-        <h1 id="page-title" tabindex="-1">今日日程</h1>
+        <div class="title-with-date">
+          <h1 id="page-title" tabindex="-1">今日</h1>
+          <span class="header-sub" id="page-sub"></span>
+        </div>
+        <span class="header-status" id="header-status" hidden></span>
       </div>
       <div class="top-actions">
-        <button class="cmd-quiet" id="settings-button" type="button">
-          <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"
-            fill="none" stroke="currentColor" stroke-width="1.7"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4 7h16M4 17h16"/>
-            <circle cx="9" cy="7" r="2.2" fill="var(--paper)"/>
-            <circle cx="15" cy="17" r="2.2" fill="var(--paper)"/>
-          </svg>
-          <span>设置</span>
-        </button>
-        <button class="cmd-primary" id="create-button" type="button">
+        <button class="cmd-primary" id="create-button" type="button"
+          aria-label="新建">
           <svg class="btn-icon primary-icon" viewBox="0 0 24 24"
             aria-hidden="true" fill="none" stroke="currentColor"
             stroke-width="2.1" stroke-linecap="round">
@@ -52,6 +42,18 @@
           </svg>
           <span id="create-button-label">新建</span>
         </button>
+        <div class="more-wrap">
+          <button class="icon-btn" id="more-button" type="button"
+            aria-label="更多操作" aria-expanded="false">
+            <svg viewBox="0 0 24 24" width="18" height="18"
+              fill="currentColor" aria-hidden="true">
+              <circle cx="5" cy="12" r="1.7"/>
+              <circle cx="12" cy="12" r="1.7"/>
+              <circle cx="19" cy="12" r="1.7"/>
+            </svg>
+          </button>
+          <div class="more-menu" id="more-menu" hidden></div>
+        </div>
       </div>
     </header>
 

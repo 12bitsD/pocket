@@ -22,7 +22,9 @@ import {
 import {
   attachPairDeepLinkHandler,
   buildInitialUiState,
-  handleFoldToggle
+  handleFoldToggle,
+  syncMoreMenuDom,
+  toggleMoreMenu
 } from './ui/extra-handlers.js';
 import {
   handleDialogClick,
@@ -40,13 +42,13 @@ import {
 import {
   attachMobileUx,
   captureActiveInputFocus,
+  closeTopOverlays,
   restoreActiveInputFocus
 } from './ui/mobile-ux.js';
 import { renderSettingsView } from './ui/settings-view.js';
 import { renderTodoView } from './ui/todo-view.js';
 import {
-  PAGE_META,
-  buildTtyBarHtml,
+  buildTopbarMeta,
   syncBottomNavDom,
   syncUnderlayDom
 } from './ui/underlay.js';
@@ -78,8 +80,19 @@ function renderActivePageHtml(state, ui) {
   return renderAgendaView(state);
 }
 
+function syncHeaderStatus(ui, meta) {
+  const statusEl = ui.doc.querySelector('#header-status');
+  if (!statusEl) {
+    return;
+  }
+  statusEl.hidden = !meta.statusText;
+  statusEl.innerHTML = meta.statusText
+    ? `<i class="dot ${meta.statusDot}"></i>${meta.statusText}`
+    : '';
+}
+
 function syncShellChrome(ui, state) {
-  const [title, , cta] = PAGE_META[state.page] || PAGE_META.agenda;
+  const meta = buildTopbarMeta(state);
   ui.doc.body.dataset.theme = state.theme;
   if (ui.chromeCache.theme !== state.theme) {
     ui.chromeCache.theme = state.theme;
@@ -96,25 +109,14 @@ function syncShellChrome(ui, state) {
   } else {
     delete ui.doc.body.dataset.motion;
   }
-  ui.doc.querySelector('#page-title').textContent = title;
-  const tty = buildTtyBarHtml(state);
-  if (ui.chromeCache.path !== tty.pathHtml) {
-    ui.chromeCache.path = tty.pathHtml;
-    ui.doc.querySelector('#tty-path').innerHTML = tty.pathHtml;
-  }
-  if (ui.chromeCache.stat !== tty.statHtml) {
-    ui.chromeCache.stat = tty.statHtml;
-    ui.doc.querySelector('#tty-stat').innerHTML = tty.statHtml;
-  }
+  ui.doc.querySelector('#page-title').textContent = meta.title;
+  ui.doc.querySelector('#page-sub').textContent = meta.sub;
+  syncHeaderStatus(ui, meta);
   syncUnderlayDom(ui.doc, ui.chromeCache, state);
-  ui.doc.querySelector('#settings-button').hidden = state.page === 'settings';
   ui.doc.querySelector('#back-button').hidden = state.page !== 'settings';
-  const createBtn = ui.doc.querySelector('#create-button');
-  createBtn.hidden = !cta;
-  const createLabel = ui.doc.querySelector('#create-button-label');
-  if (cta) {
-    (createLabel || createBtn).textContent = cta;
-  }
+  ui.doc.querySelector('#create-button').hidden = !meta.showCreate;
+  ui.doc.querySelector('#more-button').hidden = !meta.showMore;
+  syncMoreMenuDom(ui);
   syncBottomNavDom(ui.doc, ui.chromeCache, state.page);
 }
 
@@ -138,6 +140,8 @@ function navigateToPage(ui, page, navOpts) {
   if (page === ui.store.getState().page) {
     return;
   }
+  ui.menuOpen = false;
+  ui.expandedItemKey = '';
   if (typeof window !== 'undefined' && window.history) {
     if (navOpts?.replaceHistory) {
       window.history.replaceState?.({ page }, '', `?page=${page}`);
@@ -195,15 +199,25 @@ function bindTopChromeListeners(ui) {
       navigateToPage(ui, btn.dataset.page);
     }
   });
-  doc.querySelector('#settings-button').addEventListener('click', () => {
-    navigateToPage(ui, 'settings');
-  });
   doc.querySelector('#back-button').addEventListener('click', () => {
     navigateToPage(ui, store.getState().lastMainPage);
   });
   doc.querySelector('#create-button').addEventListener('click', () => {
     const kind = store.getState().page === 'todo' ? 'todo' : 'event';
     openModalByKind(ui, kind, null);
+  });
+  doc.querySelector('#more-button').addEventListener('click', () => {
+    toggleMoreMenu(ui);
+  });
+  doc.querySelector('#more-menu').addEventListener('click', (ev) => {
+    handleContentClick(ui, ev);
+    ui.menuOpen = false;
+    syncMoreMenuDom(ui);
+  });
+  doc.addEventListener('click', (ev) => {
+    if (ui.menuOpen && !ev.target.closest?.('.more-wrap')) {
+      closeTopOverlays(ui);
+    }
   });
   doc.querySelector('#dialog-close').addEventListener('click', () => {
     doc.querySelector('#form-dialog').close();
@@ -216,10 +230,21 @@ function hasShortcutModifier(event) {
   );
 }
 
+function handleEscapeKey(ui, event) {
+  if (event.key !== 'Escape' || !closeTopOverlays(ui)) {
+    return false;
+  }
+  event.preventDefault();
+  return true;
+}
+
 function bindGlobalShortcuts(ui) {
   const dialog = ui.doc.querySelector('#form-dialog');
   const createBtn = ui.doc.querySelector('#create-button');
   ui.doc.addEventListener('keydown', (event) => {
+    if (handleEscapeKey(ui, event)) {
+      return;
+    }
     const fieldSel = 'input, select, textarea, [contenteditable]';
     if (hasShortcutModifier(event) ||
         event.target.closest?.(fieldSel) ||

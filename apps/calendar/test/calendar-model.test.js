@@ -26,7 +26,7 @@ import {
 } from '../src/ui/agenda-month-view.js';
 import { renderSettingsView } from '../src/ui/settings-view.js';
 import { renderTodoView } from '../src/ui/todo-view.js';
-import { buildTtyBarHtml } from '../src/ui/underlay.js';
+import { buildTopbarMeta } from '../src/ui/underlay.js';
 
 function countHeroCards(html) {
   return (html.match(/class="hero"/g) || []).length;
@@ -234,8 +234,8 @@ test('escapes XSS sinks and enforces single-hero-card rule', () => {
     agentGrants: seed.agents,
     tokens: []
   };
-  const tty = buildTtyBarHtml(demoState);
-  assert.equal(tty.statHtml, '');
+  const tty = buildTopbarMeta(demoState);
+  assert.equal(tty.statusText, '');
   const agendaHtml = renderAgendaView(
     demoState, Date.parse('2026-11-24T08:00:00')
   );

@@ -118,7 +118,23 @@ export function restoreActiveInputFocus(doc, snap) {
   }
 }
 
+export function closeTopOverlays(ui) {
+  if (!ui.menuOpen) {
+    return false;
+  }
+  ui.menuOpen = false;
+  const menu = ui.doc.querySelector('#more-menu');
+  if (menu) {
+    menu.hidden = true;
+  }
+  ui.doc.querySelector('#more-button')?.setAttribute('aria-expanded', 'false');
+  return true;
+}
+
 export function handleAppBack(ui, onNavigate) {
+  if (closeTopOverlays(ui)) {
+    return true;
+  }
   const dialog = ui.doc.querySelector('#form-dialog');
   const isOpen = Boolean(dialog?.open || dialog?.hasAttribute?.('open'));
   if (isOpen) {

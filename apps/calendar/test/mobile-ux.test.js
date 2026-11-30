@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
@@ -24,7 +25,7 @@ import { handleAppBack } from '../src/ui/mobile-ux.js';
 import { handlePickerClick } from '../src/ui/pickers.js';
 import { renderSettingsView } from '../src/ui/settings-view.js';
 import { renderTodoView } from '../src/ui/todo-view.js';
-import { buildTtyBarHtml } from '../src/ui/underlay.js';
+import { buildMoreMenuHtml, buildTopbarMeta } from '../src/ui/underlay.js';
 
 test('parses inline schedule keywords and cleans quick composer text', () => {
   assert.deepEqual(
@@ -43,6 +44,83 @@ test('parses inline schedule keywords and cleans quick composer text', () => {
     cleanInlineTokens('汇总周报 @work-agent 每周五 17:30', ['@work-agent']),
     '汇总周报'
   );
+});
+
+test('uses single-row topbar with page context and no tty bar', () => {
+  const indexHtml = readFileSync(
+    new URL('../index.html', import.meta.url), 'utf8'
+  );
+  assert.equal(indexHtml.includes('tty-bar'), false);
+  assert.ok(indexHtml.includes('id="page-sub"'));
+  assert.ok(indexHtml.includes('id="more-button"'));
+  assert.ok(indexHtml.includes('id="more-menu"'));
+
+  const store = createAppStore({
+    clock: () => new Date(2026, 10, 24, 9, 0, 0)
+  });
+  const base = store.getState();
+  assert.deepEqual(buildTopbarMeta(base), {
+    title: '今日',
+    sub: '11月24日 周二',
+    showCreate: true,
+    showMore: true,
+    statusText: '',
+    statusDot: ''
+  });
+
+  store.setViewState({ page: 'month', viewYear: 2026, viewMonth: 9 });
+  const monthMeta = buildTopbarMeta(store.getState());
+  assert.equal(monthMeta.title, '月历');
+  assert.equal(monthMeta.sub, '2026年10月');
+  assert.equal(monthMeta.showCreate, true);
+
+  store.setViewState({ page: 'todo' });
+  const todoMeta = buildTopbarMeta(store.getState());
+  assert.equal(todoMeta.title, '待办');
+  assert.equal(todoMeta.showCreate, false);
+  assert.equal(todoMeta.showMore, true);
+  assert.match(todoMeta.sub, /项进行中$/);
+
+  store.setViewState({ page: 'settings' });
+  const settingsMeta = buildTopbarMeta(store.getState());
+  assert.equal(settingsMeta.showCreate, false);
+  assert.equal(settingsMeta.showMore, false);
+
+  const queued = buildTopbarMeta({
+    ...base,
+    mode: 'cloud',
+    connectionStatus: 'suspended',
+    offlineQueue: { mutations: [{}], receipts: [{}] }
+  });
+  assert.ok(queued.statusText.includes('queue 2'));
+  store.destroy();
+});
+
+test('renders page-aware more menu and closes it on back', () => {
+  const store = createAppStore({
+    clock: () => new Date(2026, 10, 24, 9, 0, 0)
+  });
+  const monthMenu = buildMoreMenuHtml(
+    { ...store.getState(), page: 'month', theme: 'white' }, {}
+  );
+  assert.ok(monthMenu.includes('data-open-settings'));
+  assert.ok(monthMenu.includes('data-set-theme="black"'));
+  assert.ok(monthMenu.includes('data-toggle-month-mode'));
+
+  const menu = { hidden: false };
+  const ui = {
+    doc: {
+      querySelector: (sel) => (sel === '#more-menu' ? menu : null)
+    },
+    store,
+    menuOpen: true
+  };
+  const navCalls = [];
+  assert.equal(handleAppBack(ui, (p) => navCalls.push(p)), true);
+  assert.equal(ui.menuOpen, false);
+  assert.equal(menu.hidden, true);
+  assert.deepEqual(navCalls, []);
+  store.destroy();
 });
 
 test('navigates Android/mobile back stack from dialog -> settings -> agenda',
@@ -141,8 +219,8 @@ test('renders empty states, past-event retreat, and offline queue badges',
       activePairing: { code: '849201' },
       offlineQueue: { mutations: [{}], receipts: [{}] }
     };
-    const tty = buildTtyBarHtml(queuedState);
-    assert.ok(tty.statHtml.includes('IDLE · SAVING · queue 2'));
+    const tty = buildTopbarMeta(queuedState);
+    assert.ok(tty.statusText.includes('IDLE · SAVING · queue 2'));
     const settingsHtml = renderSettingsView(queuedState);
     assert.ok(settingsHtml.includes('待同步队列 2 项'));
     assert.ok(settingsHtml.includes('复制配对码'));

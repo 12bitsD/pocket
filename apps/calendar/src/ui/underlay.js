@@ -1,9 +1,19 @@
 import { describeConnection } from '../domain/calendar-model.js';
-import { escapeHtml, toMinutes } from '../domain/date-time.js';
-import { isTodoActive, summarizeTodos } from '../domain/todo-model.js';
+import {
+  DOW_LABELS,
+  escapeHtml,
+  isoWeekday,
+  parseIsoParts,
+  toMinutes
+} from '../domain/date-time.js';
+import {
+  isTodoActive,
+  normalizeTodoTags,
+  summarizeTodos
+} from '../domain/todo-model.js';
 
 export const PAGE_META = Object.freeze({
-  agenda: Object.freeze(['今日日程', '/today', '新建']),
+  agenda: Object.freeze(['今日', '/today', '新建']),
   month: Object.freeze(['月历', '/month', '新建']),
   todo: Object.freeze(['待办', '/todo', '']),
   settings: Object.freeze(['设置', '/config', ''])
@@ -53,22 +63,92 @@ const NAV_ICONS = Object.freeze({
 const BRAILLE_LEFT = Object.freeze([0x01, 0x02, 0x04, 0x40]);
 const BRAILLE_RIGHT = Object.freeze([0x08, 0x10, 0x20, 0x80]);
 
-export function buildTtyBarHtml(state) {
-  const meta = PAGE_META[state.page] || PAGE_META.agenda;
-  const slug = meta[1].slice(1);
-  const pathHtml = `<b>$</b>pocket/${escapeHtml(slug)}`;
+export const MORE_ICON_SVG =
+  '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" ' +
+  'aria-hidden="true"><circle cx="5" cy="12" r="1.7"/>' +
+  '<circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
+
+function formatTopbarDateSub(todayIso) {
+  const [, mIdx, d] = parseIsoParts(todayIso);
+  const dow = DOW_LABELS[isoWeekday(todayIso)] || '';
+  return `${mIdx + 1}月${d}日 ${dow}`;
+}
+
+function buildConnectionStatus(state) {
   const qLen = (state.offlineQueue?.mutations?.length || 0) +
     (state.offlineQueue?.receipts?.length || 0);
   if (state.mode !== 'cloud' && qLen === 0) {
-    return { pathHtml, statHtml: '' };
+    return { statusText: '', statusDot: '' };
   }
   const conn = describeConnection(state);
   const qTag = qLen > 0 ? ` · queue ${qLen}` : '';
-  const statText = `${escapeHtml(conn.label)}${qTag}`;
   return {
-    pathHtml,
-    statHtml: `<i class="dot ${conn.dotClass}"></i>${statText}`
+    statusText: `${conn.label}${qTag}`,
+    statusDot: conn.dotClass
   };
+}
+
+export function buildTopbarMeta(state) {
+  const page = state.page || 'agenda';
+  const summary = state.todoSummary || summarizeTodos(state.todos);
+  const activeCount = summary.meCount + summary.agentCount + summary.openCount;
+  const subMap = {
+    agenda: formatTopbarDateSub(state.todayIso),
+    month: `${state.viewYear}年${state.viewMonth + 1}月`,
+    todo: `${activeCount} 项进行中`,
+    settings: ''
+  };
+  const [title] = PAGE_META[page] || PAGE_META.agenda;
+  return {
+    title,
+    sub: subMap[page] || '',
+    showCreate: page === 'agenda' || page === 'month',
+    showMore: page !== 'settings',
+    ...buildConnectionStatus(state)
+  };
+}
+
+function collectTodoTags(todos) {
+  const tags = new Set();
+  for (const item of todos || []) {
+    for (const tag of normalizeTodoTags(item.tags)) {
+      tags.add(tag);
+    }
+  }
+  return [...tags];
+}
+
+function buildMorePageItems(state, prefs) {
+  if (state.page === 'month') {
+    const label = prefs?.monthExpanded ? '收起为周条' : '展开全月';
+    return '<button class="more-menu-item" type="button" ' +
+      `data-toggle-month-mode>${label}</button>` +
+      '<button class="more-menu-item" type="button" ' +
+      'data-month-today>回到今天</button>';
+  }
+  if (state.page !== 'todo') {
+    return '';
+  }
+  const items = ['<button class="more-menu-item" type="button" ' +
+    'data-filter-tag="">全部待办</button>'];
+  for (const tag of collectTodoTags(state.todos)) {
+    const safe = escapeHtml(tag);
+    items.push('<button class="more-menu-item" type="button" ' +
+      `data-filter-tag="${safe}">#${safe}</button>`);
+  }
+  items.push('<button class="more-menu-item" type="button" ' +
+    'data-toggle-done>已完成或暂停</button>');
+  return items.join('');
+}
+
+export function buildMoreMenuHtml(state, prefs) {
+  const nextTheme = state.theme === 'black' ? 'white' : 'black';
+  const themeLabel = state.theme === 'black' ? '切换为暖白纸' : '切换为夜间炭纸';
+  return '<button class="more-menu-item" type="button" ' +
+    'data-open-settings>设置</button>' +
+    `<button class="more-menu-item" type="button" data-set-theme="${nextTheme}">` +
+    `${themeLabel}</button>` +
+    buildMorePageItems(state, prefs);
 }
 
 function setBrailleDot(grid, dims, sx, sy) {
