@@ -4,6 +4,8 @@ import test from 'node:test';
 
 import {
   cleanInlineTokens,
+  isTodoActive,
+  isTodoRetreated,
   parseInlineSchedule
 } from '../src/domain/todo-model.js';
 import { createAppStore } from '../src/state/app-store.js';
@@ -465,4 +467,80 @@ test('uses custom paper time/date pickers with no native OS pickers', () => {
     'time picker slots must sit full-width below range row'
   );
   store.destroy();
+});
+
+test('counts unique active todos and labels retreated count', async () => {
+  const store = createAppStore({
+    clock: () => new Date(2026, 10, 24, 9, 0, 0)
+  });
+  await store.saveTodo({
+    text: '单次唤醒',
+    assignee: '@me',
+    schedule: '明天',
+    time_hhmm: '07:30'
+  });
+  const st = store.getState();
+  const active = st.todos.filter((t) => isTodoActive(t)).length;
+  const retreated = st.todos.filter((t) => isTodoRetreated(t)).length;
+  const meta = buildTopbarMeta({ ...st, page: 'todo' });
+  assert.equal(meta.sub, `${active} 项进行中`);
+
+  const menuHtml = buildMoreMenuHtml({ ...st, page: 'todo' }, {});
+  assert.ok(menuHtml.includes(`已完成或暂停 (${retreated})`));
+  clearTimeout(store.toastTimer);
+  store.destroy();
+});
+
+test('closes native dialog before lower overlays on system back', () => {
+  const store = createAppStore({
+    clock: () => new Date(2026, 10, 24, 9, 0, 0)
+  });
+  let dialogOpen = true;
+  const dialog = {
+    get open() { return dialogOpen; },
+    close: () => { dialogOpen = false; },
+    removeAttribute: () => { dialogOpen = false; }
+  };
+  const ui = {
+    store,
+    doc: {
+      querySelector: (sel) => (sel === '#form-dialog' ? dialog : null)
+    },
+    menuOpen: true,
+    expandedItemKey: 'event:demo_ev_1',
+    render: () => {}
+  };
+  assert.equal(handleAppBack(ui, () => {}), true);
+  assert.equal(dialogOpen, false);
+  assert.equal(ui.menuOpen, true, 'lower menu untouched on first back');
+  store.destroy();
+});
+
+function relLuminance(hex) {
+  const rgb = hex.replace('#', '').match(/../g)
+    .map((h) => parseInt(h, 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+
+function contrastRatio(fg, bg) {
+  const a = relLuminance(fg);
+  const b = relLuminance(bg);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+test('keeps dark muted text readable and mutes retreated state dots', () => {
+  const css = readFileSync(
+    new URL('../../../packages/design-system/terminal.css', import.meta.url),
+    'utf8'
+  );
+  const darkBlock = css.match(/body\[data-theme="black"\]\s*\{([^}]*)\}/)[1];
+  const ink3 = darkBlock.match(/--ink-3:\s*(#[0-9a-f]{6})/i)[1];
+  assert.ok(contrastRatio(ink3, '#171614') >= 4.5, 'paper contrast >= 4.5');
+  assert.ok(contrastRatio(ink3, '#211f1c') >= 4.5, 'card contrast >= 4.5');
+
+  assert.match(css, /\.row\.ultra\.past \.state-dot/);
+  assert.match(css, /\.todo-row\.past \.state-dot/);
+  assert.match(css, /\.quick-card-scrim\s*\{[^}]*inset-block-end:/);
+  assert.match(css, /\.mini-stepper-row\s*\{[^}]*flex-wrap:\s*nowrap/);
 });

@@ -118,6 +118,15 @@ export function restoreActiveInputFocus(doc, snap) {
   }
 }
 
+export function setShellInert(doc, inert) {
+  for (const sel of ['.topbar', '#content']) {
+    const el = doc.querySelector(sel);
+    if (el) {
+      el.inert = inert;
+    }
+  }
+}
+
 export function closeTopOverlays(ui) {
   if (ui.quickCard) {
     ui.quickCard = null;
@@ -125,6 +134,7 @@ export function closeTopOverlays(ui) {
     if (layer) {
       layer.hidden = true;
     }
+    setShellInert(ui.doc, false);
     return true;
   }
   if (ui.expandedItemKey || ui.inlineEdit) {
@@ -146,14 +156,14 @@ export function closeTopOverlays(ui) {
 }
 
 export function handleAppBack(ui, onNavigate) {
-  if (closeTopOverlays(ui)) {
-    return true;
-  }
   const dialog = ui.doc.querySelector('#form-dialog');
   const isOpen = Boolean(dialog?.open || dialog?.hasAttribute?.('open'));
   if (isOpen) {
     dialog.close?.();
     dialog.removeAttribute?.('open');
+    return true;
+  }
+  if (closeTopOverlays(ui)) {
     return true;
   }
   const st = ui.store.getState();

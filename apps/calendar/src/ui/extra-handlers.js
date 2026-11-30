@@ -74,6 +74,15 @@ export function toggleMoreMenu(ui) {
   syncMoreMenuDom(ui);
 }
 
+export function closeMoreMenu(ui) {
+  if (!ui.menuOpen) {
+    return false;
+  }
+  ui.menuOpen = false;
+  syncMoreMenuDom(ui);
+  return true;
+}
+
 export function handleFoldToggle(ui, event) {
   const details = event?.target;
   const foldId = details?.dataset?.foldId;

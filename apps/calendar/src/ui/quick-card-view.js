@@ -4,7 +4,11 @@ import {
   escapeHtml,
   toMinutes
 } from '../domain/date-time.js';
-import { normalizeTodoTags } from '../domain/todo-model.js';
+import {
+  TODO_SCHEDULES,
+  isLocalSessionState,
+  normalizeTodoTags
+} from '../domain/todo-model.js';
 import { buildDatePanelHtml } from './picker-views.js';
 
 const REMINDER_LABELS = Object.freeze({
@@ -12,6 +16,20 @@ const REMINDER_LABELS = Object.freeze({
   notify: '通知 -10m',
   alarm: '本机响铃'
 });
+
+function formatReminderSummary(draft) {
+  if (draft.reminder === 'notify') {
+    return `通知 -${draft.reminderOffset ?? 10}m`;
+  }
+  return REMINDER_LABELS[draft.reminder] || '不提醒';
+}
+
+function reminderOptionLabel(key, draft) {
+  const custom = key === 'notify' &&
+    draft.reminder === 'notify' &&
+    (draft.reminderOffset ?? 10) !== 10;
+  return custom ? '重置 -10m' : REMINDER_LABELS[key];
+}
 
 export function formatDurationLabel(start, end) {
   const mins = Math.max(15, toMinutes(end) - toMinutes(start));
@@ -132,9 +150,9 @@ function buildWhenSectionHtml(state, card) {
 }
 
 function buildEventMoreHtml(draft) {
-  const rem = Object.entries(REMINDER_LABELS).map(([val, label]) => (
+  const rem = Object.keys(REMINDER_LABELS).map((val) => (
     `<button type="button" class="${draft.reminder === val ? 'on' : ''}" ` +
-    `data-qc-reminder="${val}">${label}</button>`
+    `data-qc-reminder="${val}">${reminderOptionLabel(val, draft)}</button>`
   )).join('');
   const reps = ['不重复', '每天', '工作日'].map((label) => (
     `<button type="button" class="${draft.repeat === label ? 'on' : ''}" ` +
@@ -148,8 +166,8 @@ function buildEventMoreHtml(draft) {
   </div>`;
 }
 
-function buildTodoMoreHtml(draft) {
-  const reps = ['今天', '明天', '每天', '工作日', '每周'].map((label) => (
+function buildTodoMoreHtml(draft, state) {
+  const reps = TODO_SCHEDULES.map((label) => (
     `<button type="button" class="${draft.repeat === label ? 'on' : ''}" ` +
     `data-qc-repeat="${label}">${label}</button>`
   )).join('');
@@ -159,10 +177,11 @@ function buildTodoMoreHtml(draft) {
       `aria-pressed="${idx === Number(draft.weeklyDow)}">${name.slice(-1)}</button>`
     )).join('')}</div>`
     : '';
+  const lockAttrs = [draft.locked ? 'checked' : '',
+    isLocalSessionState(state) ? '' : 'disabled'].filter(Boolean).join(' ');
   const lock = draft.route === '@me'
     ? `<label class="lock-toggle-row"><span>本机锁 <em>仅手机本机可改</em></span>` +
-      `<input type="checkbox" id="qc-locked" name="locked" ` +
-      `${draft.locked ? 'checked' : ''}></label>`
+      `<input type="checkbox" id="qc-locked" name="locked" ${lockAttrs}></label>`
     : '';
   const tagVal = escapeHtml(normalizeTodoTags(draft.tags).join(' '));
   return `<div class="qc-more">
@@ -174,16 +193,16 @@ function buildTodoMoreHtml(draft) {
   </div>`;
 }
 
-function buildOptionsFooterHtml(card) {
+function buildOptionsFooterHtml(card, state) {
   const draft = card.draft;
   const summary = draft.route === 'event'
-    ? `${REMINDER_LABELS[draft.reminder]} · ${draft.repeat}`
+    ? `${formatReminderSummary(draft)} · ${draft.repeat}`
     : `${draft.repeat}${draft.locked ? ' · 本机锁' : ''}`;
   let more = '';
   if (card.moreOpen) {
     more = draft.route === 'event'
       ? buildEventMoreHtml(draft)
-      : buildTodoMoreHtml(draft);
+      : buildTodoMoreHtml(draft, state);
   }
   return `<div class="mini-foot">
       <button type="button" data-qc-action="more">${escapeHtml(summary)} ›</button>
@@ -212,5 +231,5 @@ export function buildQuickCardHtml(ui) {
     </div>
     ${buildRouteMenuHtml(state, card)}
     ${buildWhenSectionHtml(state, card)}
-    ${buildOptionsFooterHtml(card)}`;
+    ${buildOptionsFooterHtml(card, state)}`;
 }

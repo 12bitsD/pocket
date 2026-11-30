@@ -22,6 +22,7 @@ import {
 import {
   attachPairDeepLinkHandler,
   buildInitialUiState,
+  closeMoreMenu,
   handleFoldToggle,
   syncMoreMenuDom,
   toggleMoreMenu
@@ -47,6 +48,7 @@ import {
   restoreActiveInputFocus
 } from './ui/mobile-ux.js';
 import {
+  closeQuickCard,
   handleQuickCardClick,
   handleQuickCardInput,
   handleQuickCardSubmit,
@@ -147,11 +149,16 @@ function renderContentPane(ui, animateClass) {
 }
 
 function navigateToPage(ui, page, navOpts) {
+  if (ui.quickCard) {
+    closeQuickCard(ui);
+  }
   if (page === ui.store.getState().page) {
+    closeMoreMenu(ui);
     return;
   }
   ui.menuOpen = false;
   ui.expandedItemKey = '';
+  ui.inlineEdit = null;
   if (typeof window !== 'undefined' && window.history) {
     if (navOpts?.replaceHistory) {
       window.history.replaceState?.({ page }, '', `?page=${page}`);
@@ -167,6 +174,10 @@ function navigateToPage(ui, page, navOpts) {
 }
 
 function openDialogWith(ui, kind, title, html) {
+  if (ui.quickCard) {
+    closeQuickCard(ui);
+  }
+  closeMoreMenu(ui);
   const dialog = ui.doc.querySelector('#form-dialog');
   const form = ui.doc.querySelector('#active-form');
   form.dataset.kind = kind;
@@ -230,7 +241,7 @@ function bindTopChromeListeners(ui) {
   });
   doc.addEventListener('click', (ev) => {
     if (ui.menuOpen && !ev.target.closest?.('.more-wrap')) {
-      closeTopOverlays(ui);
+      closeMoreMenu(ui);
     }
   });
   doc.querySelector('#dialog-close').addEventListener('click', () => {
@@ -252,6 +263,13 @@ function handleEscapeKey(ui, event) {
   return true;
 }
 
+function shouldSkipShortcut(ui, event, dialog) {
+  const fieldSel = 'input, select, textarea, [contenteditable]';
+  return hasShortcutModifier(event) ||
+    Boolean(event.target.closest?.(fieldSel)) ||
+    Boolean(dialog.open || ui.quickCard);
+}
+
 function bindGlobalShortcuts(ui) {
   const dialog = ui.doc.querySelector('#form-dialog');
   const createBtn = ui.doc.querySelector('#create-button');
@@ -259,10 +277,7 @@ function bindGlobalShortcuts(ui) {
     if (handleEscapeKey(ui, event)) {
       return;
     }
-    const fieldSel = 'input, select, textarea, [contenteditable]';
-    if (hasShortcutModifier(event) ||
-        event.target.closest?.(fieldSel) ||
-        dialog.open) {
+    if (shouldSkipShortcut(ui, event, dialog)) {
       return;
     }
     const key = event.key.toLowerCase();

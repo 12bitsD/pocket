@@ -1,92 +1,28 @@
-import { formatRepeatLabel } from '../domain/calendar-model.js';
 import {
   addDaysIso,
+  localDateTimeMs,
   minutesToHhmm,
   toMinutes
 } from '../domain/date-time.js';
 import {
-  normalizeTodoTags,
-  todoScheduleUiValue
+  isLocalSessionState,
+  normalizeTodoTags
 } from '../domain/todo-model.js';
-import { runSafely } from './mobile-ux.js';
+import { closeMoreMenu } from './extra-handlers.js';
+import { runSafely, setShellInert, showToast } from './mobile-ux.js';
 import { handlePickerClick } from './pickers.js';
+import {
+  buildQuickCardModel,
+  findExistingItem
+} from './quick-card-draft.js';
 import { buildQuickCardHtml, formatDurationLabel } from './quick-card-view.js';
 
 export { buildQuickCardHtml };
 
 const DURATION_STEPS = Object.freeze([30, 60, 90, 120]);
 const MAX_END_MINS = 23 * 60 + 45;
-
-function defaultStartEnd(now) {
-  const mins = now.getHours() * 60 + now.getMinutes();
-  const slot = Math.ceil((mins + 30) / 60) * 60;
-  const start = Math.min(MAX_END_MINS - 60, Math.max(0, slot));
-  return { start: minutesToHhmm(start), end: minutesToHhmm(start + 60) };
-}
-
-function buildEventDraft(state, existing) {
-  const fallbackDate = state.page === 'agenda'
-    ? state.todayIso
-    : state.selectedDate;
-  if (existing) {
-    return {
-      title: existing.title,
-      route: 'event',
-      date: existing.event_date,
-      start: existing.start_hhmm,
-      end: existing.end_hhmm,
-      reminder: existing.reminder_policy || 'notify',
-      repeat: formatRepeatLabel(existing.repeat_rule),
-      weeklyDow: 5,
-      location: existing.location || '',
-      tags: [],
-      locked: false
-    };
-  }
-  return {
-    title: '',
-    route: 'event',
-    date: fallbackDate,
-    ...defaultStartEnd(new Date()),
-    reminder: 'notify',
-    repeat: '不重复',
-    weeklyDow: 5,
-    location: '',
-    tags: [],
-    locked: false
-  };
-}
-
-function buildTodoDraft(state, existing, route) {
-  if (existing) {
-    return {
-      title: existing.text,
-      route: existing.assignee || 'none',
-      date: existing.once_date || addDaysIso(state.todayIso, 1),
-      start: existing.time_hhmm || '07:30',
-      end: null,
-      reminder: 'none',
-      repeat: todoScheduleUiValue(existing, state.todayIso),
-      weeklyDow: existing.weekly_dow ?? 5,
-      location: '',
-      tags: normalizeTodoTags(existing.tags),
-      locked: Boolean(existing.locked)
-    };
-  }
-  return {
-    title: '',
-    route: route || '@me',
-    date: addDaysIso(state.todayIso, 1),
-    start: '07:30',
-    end: null,
-    reminder: 'none',
-    repeat: '今天',
-    weeklyDow: 5,
-    location: '',
-    tags: [],
-    locked: false
-  };
-}
+const ONCE_REPEATS = Object.freeze(['今天', '明天', '指定日期']);
+const POLICY_OFFSETS = Object.freeze({ none: 0, notify: 10, alarm: 15 });
 
 export function syncQuickCardDom(ui) {
   const layer = ui.doc.querySelector('#quick-card-layer');
@@ -94,47 +30,17 @@ export function syncQuickCardDom(ui) {
     return;
   }
   layer.hidden = !ui.quickCard;
+  setShellInert(ui.doc, Boolean(ui.quickCard));
   const form = ui.doc.querySelector('#quick-card');
   if (form) {
     form.innerHTML = ui.quickCard ? buildQuickCardHtml(ui) : '';
   }
 }
 
-function findExistingItem(state, kind, editId) {
-  if (!editId) {
-    return null;
-  }
-  if (kind === 'event') {
-    return state.masterEvents.find((e) => e.event_id === String(editId));
-  }
-  return state.todos.find((t) => t.todo_id === String(editId));
-}
-
-function shouldOpenMore(kind, draft, existing) {
-  if (draft.location || draft.locked || draft.tags.length > 0) {
-    return true;
-  }
-  if (kind === 'event') {
-    return draft.repeat !== '不重复';
-  }
-  return Boolean(existing) && !['今天', '明天'].includes(draft.repeat);
-}
-
 export function openQuickCard(ui, kind, editId, presetRoute) {
+  closeMoreMenu(ui);
   const state = ui.store.getState();
-  const existing = findExistingItem(state, kind, editId);
-  const draft = kind === 'event'
-    ? buildEventDraft(state, existing)
-    : buildTodoDraft(state, existing, presetRoute);
-  ui.quickCard = {
-    kind,
-    editId: editId ? String(editId) : null,
-    routeMenuOpen: false,
-    timeOpen: false,
-    calendarOpen: false,
-    moreOpen: shouldOpenMore(kind, draft, existing),
-    draft
-  };
+  ui.quickCard = buildQuickCardModel(state, kind, editId, presetRoute);
   ui.render();
   syncQuickCardDom(ui);
 }
@@ -144,12 +50,40 @@ export function closeQuickCard(ui) {
   syncQuickCardDom(ui);
 }
 
+function syncTodoRepeatFromDate(draft, todayIso) {
+  if (!todayIso || draft.route === 'event' ||
+      !ONCE_REPEATS.includes(draft.repeat)) {
+    return;
+  }
+  if (draft.date === todayIso) {
+    draft.repeat = '今天';
+  } else if (draft.date === addDaysIso(todayIso, 1)) {
+    draft.repeat = '明天';
+  } else {
+    draft.repeat = '指定日期';
+  }
+}
+
+function stepOnceTime(draft, deltaMins) {
+  const total = toMinutes(draft.start) + deltaMins;
+  const next = ((total % 1440) + 1440) % 1440;
+  if (draft.date && draft.todayIso) {
+    const nextDate = addDaysIso(draft.date, Math.floor(total / 1440));
+    if (nextDate < draft.todayIso) {
+      draft.start = '00:00';
+      return draft;
+    }
+    draft.date = nextDate;
+    syncTodoRepeatFromDate(draft, draft.todayIso);
+  }
+  draft.start = minutesToHhmm(next);
+  return draft;
+}
+
 export function stepQuickCardTime(draft, deltaMins) {
   const cur = toMinutes(draft.start);
   if (!draft.end) {
-    const next = (cur + deltaMins + 1440) % 1440;
-    draft.start = minutesToHhmm(next);
-    return draft;
+    return stepOnceTime(draft, deltaMins);
   }
   const dur = Math.max(15, toMinutes(draft.end) - cur);
   const maxStart = MAX_END_MINS - dur;
@@ -176,10 +110,24 @@ function applyDateOffset(ui, offset) {
   const todayIso = ui.store.getState().todayIso;
   const draft = ui.quickCard.draft;
   draft.date = addDaysIso(todayIso, Number(offset));
-  const schedList = ['今天', '明天', '指定日期'];
-  if (draft.route !== 'event' && schedList.includes(draft.repeat)) {
-    draft.repeat = Number(offset) === 0 ? '今天' : '明天';
+  syncTodoRepeatFromDate(draft, todayIso);
+}
+
+function applyRepeatChange(ui, label) {
+  const draft = ui.quickCard.draft;
+  const todayIso = ui.store.getState().todayIso;
+  draft.repeat = label;
+  if (label === '今天') {
+    draft.date = todayIso;
+  } else if (label === '明天') {
+    draft.date = addDaysIso(todayIso, 1);
   }
+}
+
+function applyReminderChange(ui, policy) {
+  const draft = ui.quickCard.draft;
+  draft.reminder = policy;
+  draft.reminderOffset = POLICY_OFFSETS[policy] ?? 10;
 }
 
 function cycleEventDuration(ui) {
@@ -216,10 +164,10 @@ const QC_CLICK_HANDLERS = Object.freeze([
     stepQuickCardTime(ui.quickCard.draft, Number(btn.dataset.qcStep));
   }]),
   Object.freeze(['[data-qc-reminder]', (ui, btn) => {
-    ui.quickCard.draft.reminder = btn.dataset.qcReminder;
+    applyReminderChange(ui, btn.dataset.qcReminder);
   }]),
   Object.freeze(['[data-qc-repeat]', (ui, btn) => {
-    ui.quickCard.draft.repeat = btn.dataset.qcRepeat;
+    applyRepeatChange(ui, btn.dataset.qcRepeat);
   }]),
   Object.freeze(['[data-qc-dow]', (ui, btn) => {
     ui.quickCard.draft.weeklyDow = Number(btn.dataset.qcDow);
@@ -233,13 +181,14 @@ export function handleQuickCardClick(ui, event) {
     return false;
   }
   const form = ui.doc.querySelector('#quick-card');
-  const picked = handlePickerClick(form, event, ui.store.getState().todayIso,
-    (tid, val) => {
-      if (tid === 'qc-date') {
-        card.draft.date = val;
-        card.calendarOpen = false;
-      }
-    });
+  const todayIso = ui.store.getState().todayIso;
+  const picked = handlePickerClick(form, event, todayIso, (tid, val) => {
+    if (tid === 'qc-date') {
+      card.draft.date = val;
+      syncTodoRepeatFromDate(card.draft, todayIso);
+      card.calendarOpen = false;
+    }
+  });
   if (picked) {
     syncQuickCardDom(ui);
     return true;
@@ -283,19 +232,22 @@ function buildQuickCardSaveCall(ui) {
       start_hhmm: draft.start,
       end_hhmm: draft.end,
       reminder: draft.reminder,
+      reminder_offset_minutes: draft.reminderOffset,
       repeat: draft.repeat,
       location: draft.location
     });
   }
+  const isLocal = isLocalSessionState(ui.store.getState());
+  const isOnce = ONCE_REPEATS.includes(draft.repeat);
   return ui.store.saveTodo({
     todo_id: editId,
     text: draft.title,
     assignee: draft.route,
-    schedule: draft.repeat,
+    schedule: isOnce ? '指定日期' : draft.repeat,
     time_hhmm: draft.start,
     once_date: draft.date,
     weekly_dow: draft.weeklyDow,
-    locked: draft.route === '@me' && draft.locked,
+    locked: draft.route === '@me' && isLocal && draft.locked,
     tags: draft.tags
   });
 }
@@ -308,18 +260,39 @@ function buildSaveSuccessMessage(kind, draft) {
   return draft.route === '@me' ? `已设闹钟 · ${draft.start}` : '待办已保存';
 }
 
+function validateTodoSubmit(ui) {
+  const card = ui.quickCard;
+  const draft = card.draft;
+  const st = ui.store.getState();
+  const existing = findExistingItem(st, 'todo', card.editId);
+  if (existing?.locked && !isLocalSessionState(st)) {
+    showToast(ui, '本机锁条目仅可在手机本机修改');
+    return false;
+  }
+  if (draft.route === 'none' || !ONCE_REPEATS.includes(draft.repeat)) {
+    return true;
+  }
+  const nowMs = ui.store.now ? ui.store.now() : Date.now();
+  const fireMs = localDateTimeMs(draft.date, draft.start);
+  if (!Number.isFinite(fireMs) || fireMs <= nowMs) {
+    showToast(ui, '该时间已过，请选择稍晚时间或明天');
+    return false;
+  }
+  return true;
+}
+
 export function handleQuickCardSubmit(ui, event) {
   event.preventDefault();
-  if (!ui.quickCard) {
+  const card = ui.quickCard;
+  if (!card || !card.draft.title.trim()) {
     return;
   }
-  const card = ui.quickCard;
-  if (!card.draft.title.trim()) {
+  if (card.kind === 'todo' && !validateTodoSubmit(ui)) {
     return;
   }
   const label = buildSaveSuccessMessage(card.kind, card.draft);
   const submitBtn = ui.doc.querySelector('#quick-card .qc-save');
-  runSafely(ui, buildQuickCardSaveCall(ui), label, {
+  return runSafely(ui, buildQuickCardSaveCall(ui), label, {
     trigger: submitBtn,
     onOk: () => closeQuickCard(ui)
   });

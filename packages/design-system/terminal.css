@@ -43,7 +43,7 @@ body[data-theme="black"] {
   --bar: rgba(21, 20, 18, 0.92);
   --ink: #ede8df;
   --ink-2: #aba497;
-  --ink-3: #7d766b;
+  --ink-3: #968f83;
   --rule: rgba(237, 232, 223, 0.085);
   --border: #3d3a34;
   --line-hair: rgba(237, 232, 223, 0.09);
@@ -2035,6 +2035,9 @@ body[data-motion="off"] .bottom-nav { backdrop-filter: none; }
 }
 .state-dot.alarm { background: var(--vermilion); }
 .state-dot.ok { background: var(--pine); }
+.row.ultra.past .state-dot,
+.todo-row.past .state-dot { background: var(--ink-3); }
+.todo-row.past .todo-time.alarm { color: var(--ink-3); }
 
 .text-btn {
   min-block-size: 28px;
@@ -2302,6 +2305,7 @@ body[data-theme="black"] .cmd-quiet.mini.alarm { color: #f07158; }
 .quick-card-scrim {
   position: absolute;
   inset: 0;
+  inset-block-end: 58px;
   background: rgba(20, 19, 17, 0.14);
   pointer-events: auto;
 }
@@ -2443,13 +2447,20 @@ body[data-theme="black"] .route-tag-btn.me { color: #f07158; }
 .mini-days button.on { color: var(--ink); font-weight: 600; }
 .mini-stepper-row {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   padding: 6px 0;
   border-block: 1px dashed var(--rule);
 }
-.qc-step-val { font-size: 20px; font-variant-numeric: tabular-nums; }
+.mini-stepper-row .inline-actions {
+  flex-wrap: nowrap;
+  gap: 4px;
+  min-inline-size: 0;
+}
+.mini-stepper-row .mini-dur { white-space: nowrap; }
+.qc-step-val { font-size: 18px; font-variant-numeric: tabular-nums; }
 .qc-done { color: var(--ink); font-weight: 500; }
 .mini-foot {
   display: flex;
@@ -2496,4 +2507,13 @@ body[data-theme="black"] .route-tag-btn.me { color: #f07158; }
     max-block-size: calc(100% - 120px - env(safe-area-inset-top, 0px));
   }
   .quick-card .origin-hint { inset-inline-end: 52px; }
+  .quick-card-scrim {
+    inset-block-end: calc(55px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 380px) {
+  .mini-stepper-row .step-chip { padding: 0 5px; min-inline-size: 26px; }
+  .mini-stepper-row .mini-dur { font-size: 10.5px; }
+  .qc-step-val { font-size: 16px; }
 }

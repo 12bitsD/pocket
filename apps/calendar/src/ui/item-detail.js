@@ -1,109 +1,22 @@
 import {
-  describeAlarmStatus,
-  formatRepeatLabel
-} from '../domain/calendar-model.js';
-import {
   addDaysIso,
-  escapeHtml,
   localDateTimeMs,
   minutesToHhmm,
   toMinutes
 } from '../domain/date-time.js';
-import {
-  describeTodoStatus,
-  isLocalSessionState,
-  isRecurringTodo,
-  normalizeTodoTags
-} from '../domain/todo-model.js';
-import { buildInlineEditorHtml } from './inline-editors.js';
+import { isRecurringTodo } from '../domain/todo-model.js';
+import { closeMoreMenu } from './extra-handlers.js';
+import { buildItemDetailHtml } from './item-detail-view.js';
 import { runSafely, showToast, showUndoToast } from './mobile-ux.js';
 
-function formatEventReminder(ev) {
-  if (ev.reminder_policy === 'alarm') {
-    return '本机响铃';
-  }
-  if (ev.reminder_policy === 'notify') {
-    return `通知 · 提前 ${ev.reminder_offset_minutes ?? 10} 分钟`;
-  }
-  return '不提醒';
-}
+export { buildItemDetailHtml };
 
-function buildEventMetaLines(ev) {
-  const span = `${ev.start_hhmm} – ${ev.end_hhmm}`;
-  const lines = [`${span} · ${formatEventReminder(ev)}`];
-  const repeat = formatRepeatLabel(ev.repeat_rule);
-  if (repeat && repeat !== '不重复') {
-    lines.push(repeat);
-  }
-  if (ev.location) {
-    lines.push(`地点：${ev.location}`);
-  }
-  if (ev.reminder_policy === 'alarm' && ev.alarm_status) {
-    const alarm = describeAlarmStatus(ev.alarm_status);
-    lines.push(`响铃状态：${alarm.label || alarm.code}`);
-  }
-  if (ev.has_conflict) {
-    lines.push('时间重叠');
-  }
-  return lines;
-}
+const POLICY_OFFSETS = Object.freeze({ none: 0, notify: 10, alarm: 15 });
 
-function buildTodoMetaLines(td, state) {
-  const desc = describeTodoStatus(td, state.todayIso);
-  const lines = [desc.subtitle];
-  const tags = normalizeTodoTags(td.tags).map((t) => `#${t}`).join(' ');
-  if (tags) {
-    lines.push(tags);
-  }
-  if (td.locked) {
-    lines.push('LOCKED · 本机锁');
-  }
-  if (td.result_summary) {
-    lines.push(`↳ ${td.result_summary}`);
-  }
-  return lines;
-}
-
-function actionBtn(label, attr, extraCls) {
-  return `<button class="cmd-quiet outlined mini ${extraCls || ''}" ` +
-    `type="button" ${attr}>${label}</button>`;
-}
-
-function buildEventActionsHtml() {
-  return actionBtn('改时间', 'data-detail-action="time"') +
-    actionBtn('改提醒', 'data-detail-action="reminder"') +
-    actionBtn('编辑', 'data-detail-action="edit"') +
-    actionBtn('删除', 'data-detail-action="delete"', 'danger');
-}
-
-function canSkipNext(item) {
-  return isRecurringTodo(item) && item.enabled && item.assignee !== 'none';
-}
-
-function buildRolePrimaryButtons(item, id, dis, cloud) {
-  if (item.assignee === 'none') {
-    return actionBtn('完成', `data-toggle-todo="${id}" ${dis}`) +
-      actionBtn('定闹钟', `data-detail-action="alarm" ${dis}`, 'alarm');
-  }
-  if (item.assignee === '@me') {
-    return actionBtn('改时间', `data-detail-action="time" ${dis}`);
-  }
-  return cloud ? actionBtn('立即触发', `data-trigger-todo="${id}" ${dis}`) : '';
-}
-
-function buildTodoActionsHtml(item, state) {
-  const id = escapeHtml(item.todo_id);
-  const blocked = Boolean(item.locked) && !isLocalSessionState(state);
-  const dis = blocked ? 'disabled' : '';
-  const cloud = state.mode === 'cloud';
-  const primary = buildRolePrimaryButtons(item, id, dis, cloud);
-  const skipLabel = item.skip_next ? '恢复下次' : '跳过下次';
-  const skipBtn = canSkipNext(item)
-    ? actionBtn(skipLabel, `data-skip-next="${id}" ${dis}`)
-    : '';
-  return primary + skipBtn +
-    actionBtn('编辑', `data-detail-action="edit" ${dis}`) +
-    actionBtn('删除', `data-detail-action="delete" ${dis}`, 'danger');
+function isPastLocalTime(ui, iso, hhmm) {
+  const nowMs = ui.store.now ? ui.store.now() : Date.now();
+  const fireMs = localDateTimeMs(iso, hhmm);
+  return !Number.isFinite(fireMs) || fireMs <= nowMs;
 }
 
 export function defaultAlarmDraft(nowMs, todayIso) {
@@ -124,27 +37,8 @@ export function defaultAlarmDraft(nowMs, todayIso) {
   };
 }
 
-export function buildItemDetailHtml(kind, item, state, ui) {
-  const idKey = kind === 'event' ? 'event_id' : 'todo_id';
-  const id = escapeHtml(item[idKey]);
-  const lines = kind === 'event'
-    ? buildEventMetaLines(item)
-    : buildTodoMetaLines(item, state);
-  const metaHtml = lines.map((line) => (
-    `<div class="detail-line">${escapeHtml(line)}</div>`
-  )).join('');
-  const actions = kind === 'event'
-    ? buildEventActionsHtml()
-    : buildTodoActionsHtml(item, state);
-  return `<div class="inline-detail" data-detail-kind="${kind}" ` +
-    `data-detail-id="${id}">
-    <div class="detail-meta">${metaHtml}</div>
-    ${buildInlineEditorHtml(kind, item, state, ui)}
-    <div class="inline-actions">${actions}</div>
-  </div>`;
-}
-
 export function toggleItemExpansion(ui, kind, id) {
+  closeMoreMenu(ui);
   const key = `${kind}:${id}`;
   ui.expandedItemKey = ui.expandedItemKey === key ? '' : key;
   ui.inlineEdit = null;
@@ -152,9 +46,7 @@ export function toggleItemExpansion(ui, kind, id) {
 }
 
 export async function confirmInlineAlarm(ui, item, draft, trigger) {
-  const st = ui.store.getState();
-  const fireMs = localDateTimeMs(draft.once_date, draft.time_hhmm);
-  if (draft.once_date === st.todayIso && fireMs <= Date.now()) {
+  if (isPastLocalTime(ui, draft.once_date, draft.time_hhmm)) {
     showToast(ui, '该时间已过，请选择稍晚时间或明天');
     return false;
   }
@@ -163,7 +55,10 @@ export async function confirmInlineAlarm(ui, item, draft, trigger) {
     assignee: '@me',
     schedule: draft.schedule,
     time_hhmm: draft.time_hhmm,
-    once_date: draft.once_date
+    once_date: draft.once_date,
+    done: false,
+    enabled: true,
+    skip_next: false
   });
   const res = await runSafely(
     ui, call, `已设闹钟 · ${draft.time_hhmm}`, { trigger }
@@ -210,7 +105,7 @@ function openInlineMode(ui, kind, item, mode) {
   } else if (mode === 'time') {
     draft = kind === 'event'
       ? { time_hhmm: item.start_hhmm, end_hhmm: item.end_hhmm }
-      : { time_hhmm: item.time_hhmm };
+      : { time_hhmm: item.time_hhmm, once_date: item.once_date };
   }
   ui.inlineEdit = { key, mode, draft };
   ui.render();
@@ -230,20 +125,44 @@ function stepInlineDraft(ui) {
     draft.time_hhmm = minutesToHhmm(clamped);
     draft.end_hhmm = minutesToHhmm(clamped + dur);
   } else {
-    const next = (toMinutes(draft.time_hhmm) + delta + 1440) % 1440;
+    const total = toMinutes(draft.time_hhmm) + delta;
+    const next = ((total % 1440) + 1440) % 1440;
+    if (draft.once_date && total >= 1440) {
+      draft.once_date = addDaysIso(draft.once_date, 1);
+      draft.schedule = '指定日期';
+    }
     draft.time_hhmm = minutesToHhmm(next);
   }
 }
 
-function saveInlineTime(ui, kind, item, btn) {
+function saveInlineTodoTime(ui, item, btn) {
   const draft = ui.inlineEdit.draft;
-  const call = kind === 'event'
-    ? ui.store.saveEvent({
-      event_id: item.event_id,
-      start_hhmm: draft.time_hhmm,
-      end_hhmm: draft.end_hhmm
-    })
-    : ui.store.saveTodo({ todo_id: item.todo_id, time_hhmm: draft.time_hhmm });
+  const onceDate = draft.once_date || item.once_date;
+  const activeOnce = !isRecurringTodo(item) && item.assignee !== 'none';
+  if (activeOnce && isPastLocalTime(ui, onceDate, draft.time_hhmm)) {
+    showToast(ui, '该时间已过，请选择稍晚时间或明天');
+    return;
+  }
+  const patch = { todo_id: item.todo_id, time_hhmm: draft.time_hhmm };
+  if (onceDate && onceDate !== item.once_date) {
+    patch.schedule = '指定日期';
+    patch.once_date = onceDate;
+  }
+  ui.inlineEdit = null;
+  runSafely(ui, ui.store.saveTodo(patch), '时间已更新', { trigger: btn });
+}
+
+function saveInlineTime(ui, kind, item, btn) {
+  if (kind === 'todo') {
+    saveInlineTodoTime(ui, item, btn);
+    return;
+  }
+  const draft = ui.inlineEdit.draft;
+  const call = ui.store.saveEvent({
+    event_id: item.event_id,
+    start_hhmm: draft.time_hhmm,
+    end_hhmm: draft.end_hhmm
+  });
   ui.inlineEdit = null;
   runSafely(ui, call, '时间已更新', { trigger: btn });
 }
@@ -304,10 +223,12 @@ function handleReminderClick(ui, btn) {
   if (kind !== 'event' || !item) {
     return;
   }
+  const policy = btn.dataset.inlineReminder;
   ui.inlineEdit = null;
   runSafely(ui, ui.store.saveEvent({
     event_id: item.event_id,
-    reminder_policy: btn.dataset.inlineReminder
+    reminder_policy: policy,
+    reminder_offset_minutes: POLICY_OFFSETS[policy] ?? 10
   }), '提醒已更新', { trigger: btn });
 }
 

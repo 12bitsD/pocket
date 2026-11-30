@@ -8,6 +8,7 @@ import {
 } from '../domain/date-time.js';
 import {
   isTodoActive,
+  isTodoRetreated,
   normalizeTodoTags,
   summarizeTodos
 } from '../domain/todo-model.js';
@@ -91,7 +92,7 @@ function buildConnectionStatus(state) {
 export function buildTopbarMeta(state) {
   const page = state.page || 'agenda';
   const summary = state.todoSummary || summarizeTodos(state.todos);
-  const activeCount = summary.meCount + summary.agentCount + summary.openCount;
+  const activeCount = summary.openCount + summary.cycleCount;
   const subMap = {
     agenda: formatTopbarDateSub(state.todayIso),
     month: `${state.viewYear}年${state.viewMonth + 1}月`,
@@ -136,8 +137,13 @@ function buildMorePageItems(state, prefs) {
     items.push('<button class="more-menu-item" type="button" ' +
       `data-filter-tag="${safe}">#${safe}</button>`);
   }
+  const tag = prefs?.todoTagFilter;
+  const retreated = state.todos.filter((t) => (
+    isTodoRetreated(t) &&
+    (!tag || normalizeTodoTags(t.tags).includes(tag))
+  )).length;
   items.push('<button class="more-menu-item" type="button" ' +
-    'data-toggle-done>已完成或暂停</button>');
+    `data-toggle-done>已完成或暂停 (${retreated})</button>`);
   return items.join('');
 }
 

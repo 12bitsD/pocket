@@ -176,6 +176,7 @@ function buildStoreApi(ctx) {
   return Object.freeze({
     ...bindActions(ctx),
     getState: () => selectPublicState(ctx),
+    now: () => ctx.clock().getTime(),
     subscribe: (fn) => {
       ctx.listeners.add(fn);
       return () => ctx.listeners.delete(fn);

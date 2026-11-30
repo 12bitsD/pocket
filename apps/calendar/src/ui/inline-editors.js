@@ -51,8 +51,11 @@ export function buildTimeEditorHtml(draft) {
   </div>`;
 }
 
-export function buildReminderEditorHtml(current) {
-  const opts = [['none', '不提醒'], ['notify', '通知 -10m'], ['alarm', '响铃']];
+export function buildReminderEditorHtml(current, offset) {
+  const notifyLabel = current === 'notify' && (offset ?? 10) !== 10
+    ? '重置 -10m'
+    : '通知 -10m';
+  const opts = [['none', '不提醒'], ['notify', notifyLabel], ['alarm', '响铃']];
   const btns = opts.map(([val, label]) => (
     `<button class="tray-btn" type="button" data-inline-reminder="${val}" ` +
     `aria-pressed="${current === val}">${label}</button>`
@@ -74,7 +77,9 @@ export function buildInlineEditorHtml(kind, item, state, ui) {
     return buildTimeEditorHtml(edit.draft);
   }
   if (edit.mode === 'reminder') {
-    return buildReminderEditorHtml(item.reminder_policy);
+    return buildReminderEditorHtml(
+      item.reminder_policy, item.reminder_offset_minutes
+    );
   }
   return '';
 }
