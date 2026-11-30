@@ -118,8 +118,7 @@ function buildWhenSectionHtml(state, card) {
     ? `${dateLabel} · ${draft.start}<span class="sep">–</span>${draft.end}`
     : `${dateLabel} · ${draft.start}`;
   const side = draft.route === 'event'
-    ? `<button type="button" class="mini-dur" data-qc-action="time">` +
-      `${formatDurationLabel(draft.start, draft.end)} ▾</button>`
+    ? `<span class="mini-dur">${formatDurationLabel(draft.start, draft.end)} ▾</span>`
     : '<span class="mini-dur">准点</span>';
   const cal = card.calendarOpen
     ? buildDatePanelHtml('qc-date', draft.date, state.todayIso, null)
@@ -203,7 +202,7 @@ export function buildQuickCardHtml(ui) {
   return `<span class="origin-hint" aria-hidden="true"></span>
     <div class="mini-head">
       <span class="sheet-title">${resolveCardTitle(card)}</span>
-      <button class="primary-btn qc-save" type="submit">保存</button>
+      <button class="cmd-primary mini qc-save" type="submit">保存</button>
     </div>
     <div class="mini-title-row">
       <input id="qc-title" name="title" placeholder="要做什么？" required

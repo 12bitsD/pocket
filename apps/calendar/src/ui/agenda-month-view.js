@@ -60,7 +60,7 @@ function buildAgendaHeroHtml(next, nowMs, ctx) {
   </article>`;
 }
 
-function buildEventRowHtml(ev, nowMs, ctx) {
+function buildEventRowHtml(ev, nowMs, ctx, leftLabel) {
   const past = localDateTimeMs(ev.instance_date, ev.end_hhmm) < nowMs;
   const id = escapeHtml(ev.event_id);
   const cls = past ? 'row ultra past' : 'row ultra';
@@ -68,15 +68,31 @@ function buildEventRowHtml(ev, nowMs, ctx) {
   const detail = ctx.expandedKey === `event:${ev.event_id}`
     ? buildItemDetailHtml('event', ev, ctx.state, ctx.ui)
     : '';
+  const timeCell = leftLabel
+    ? `<span class="row-time">${leftLabel}<small>${escapeHtml(ev.start_hhmm)}</small></span>`
+    : `<span class="row-time">${escapeHtml(ev.start_hhmm)}</span>`;
   return `<article class="${cls}">
     <button class="row-ultra-btn" type="button"
       data-toggle-item="event" data-item-id="${id}">
-      <span class="row-time">${escapeHtml(ev.start_hhmm)}</span>
+      ${timeCell}
       <span class="row-title">${escapeHtml(ev.title)}</span>
       <i class="state-dot ${dotCls}" aria-hidden="true"></i>
     </button>
     ${detail}
   </article>`;
+}
+
+function buildTomorrowSectionHtml(state, now, ctx) {
+  const tomorrow = addDaysIso(state.todayIso, 1);
+  const rows = (state.monthEvents || [])
+    .filter((ev) => ev.instance_date === tomorrow)
+    .map((ev) => buildEventRowHtml(ev, now, ctx, '明天'))
+    .join('');
+  if (!rows) {
+    return '';
+  }
+  return `<div class="col-head"><span>明天 · ${tomorrow}</span></div>` +
+    `<div class="rows">${rows}</div>`;
 }
 
 export function renderAgendaView(state, nowMs, expandedKey, ui) {
@@ -97,17 +113,12 @@ export function renderAgendaView(state, nowMs, expandedKey, ui) {
   const rows = others.map((ev) => buildEventRowHtml(ev, now, ctx)).join('');
   const emptyRest = '<div class="row compact">' +
     '<span class="row-meta">今日其余时段空闲</span></div>';
-  const tomorrow = addDaysIso(state.todayIso, 1);
-  const tomorrowRows = (state.monthEvents || [])
-    .filter((ev) => ev.instance_date === tomorrow)
-    .map((ev) => buildEventRowHtml(ev, now, ctx))
-    .join('');
   return `<div class="foreground-stack">
     ${buildAppUpdateBannerHtml(state)}
     ${hero}
     <div class="col-head"><span>今日 · ${escapeHtml(state.todayIso)}</span></div>
     <div class="rows">${rows || emptyRest}</div>
-    ${tomorrowRows}
+    ${buildTomorrowSectionHtml(state, now, ctx)}
   </div>`;
 }
 

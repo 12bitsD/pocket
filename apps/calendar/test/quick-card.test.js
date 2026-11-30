@@ -34,6 +34,14 @@ test('opens three-row quick card without autofocus or extra fields', () => {
 
   const html = buildQuickCardHtml(ui);
   assert.ok(html.includes('id="qc-title"'));
+  assert.match(html, /class="cmd-primary[^"]*qc-save"/);
+  const nestedBtnRe =
+    /<button[^>]*mini-when-row[^>]*>(?:(?!<\/button>)[\s\S])*<button/;
+  assert.equal(
+    nestedBtnRe.test(html),
+    false,
+    'duration chip must not nest a button inside the when-row button'
+  );
   assert.ok(html.includes('data-qc-action="route"'));
   assert.ok(html.includes('data-qc-action="more"'));
   assert.equal(html.includes('autofocus'), false);

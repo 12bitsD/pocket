@@ -251,26 +251,22 @@ function buildUnderlayEquations(state, focusDate, dayEvents) {
 }
 
 function formatUnderlayLine(row, spec) {
-  const axis = row % 6 === 0 ? `w${row / 6}` : String(row).padStart(2, '0');
-  if (row <= 29) {
-    return `${axis}│`;
-  }
   if (row === 30) {
-    return `${axis}│   ∶       +       ·       ≡       ·       +       ∶`;
+    return '∶       +       ·       ≡       ·       +       ∶';
   }
   if (row === 31) {
-    return `${axis}│  <span class="hi">${spec.eq1}</span>`;
+    return `<span class="hi">${spec.eq1}</span>`;
   }
   if (row >= 32 && row <= 35) {
-    return `${axis}│   ${spec.bandLines[row - 32]}`;
+    return spec.bandLines[row - 32];
   }
   if (row === 36) {
-    return `${axis}│   00h         06h         12h         18h        24h`;
+    return '00h         06h         12h         18h        24h';
   }
   if (row === 37) {
-    return `${axis}│  <span class="${spec.eq2Cls}">${spec.eq2}</span>`;
+    return `<span class="${spec.eq2Cls}">${spec.eq2}</span>`;
   }
-  return `${axis}│   ·       ∶       ∆       ·       ∈       ∶       ·`;
+  return '·       ∶       ∆       ·       ∈       ∶       ·';
 }
 
 export function buildAsciiUnderlayHtml(state) {
@@ -286,7 +282,7 @@ export function buildAsciiUnderlayHtml(state) {
   const eqSpec = buildUnderlayEquations(state, focusDate, dayEvents);
   const spec = { ...eqSpec, bandLines };
   const lines = [];
-  for (let row = 1; row <= 38; row += 1) {
+  for (let row = 30; row <= 38; row += 1) {
     lines.push(formatUnderlayLine(row, spec));
   }
   return lines.join('\n');

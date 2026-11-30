@@ -30,7 +30,11 @@ import { handleAppBack } from '../src/ui/mobile-ux.js';
 import { handlePickerClick } from '../src/ui/pickers.js';
 import { renderSettingsView } from '../src/ui/settings-view.js';
 import { renderTodoView } from '../src/ui/todo-view.js';
-import { buildMoreMenuHtml, buildTopbarMeta } from '../src/ui/underlay.js';
+import {
+  buildAsciiUnderlayHtml,
+  buildMoreMenuHtml,
+  buildTopbarMeta
+} from '../src/ui/underlay.js';
 
 test('parses inline schedule keywords and cleans quick composer text', () => {
   assert.deepEqual(
@@ -212,6 +216,22 @@ test('renders minimal hero progress and retreats past events quietly', () => {
   store.destroy();
 });
 
+test('labels tomorrow preview rows and drops dangling underlay ruler', () => {
+  const store = createAppStore({
+    clock: () => new Date(2026, 10, 24, 9, 0, 0)
+  });
+  const base = store.getState();
+  const html = renderAgendaView(base, Date.parse('2026-11-24T09:00:00'));
+  assert.ok(html.includes('明天 · 2026-11-25'));
+  assert.match(html, /row-time[^>]*>明天<small>10:30<\/small>/);
+
+  const underlayHtml = buildAsciiUnderlayHtml(base);
+  assert.equal(underlayHtml.includes('01│'), false);
+  assert.equal(underlayHtml.includes('04│'), false);
+  assert.ok(underlayHtml.includes('00h'));
+  store.destroy();
+});
+
 test('defaults month view to a 7-day week strip with full-month toggle', () => {
   const store = createAppStore({
     clock: () => new Date(2026, 10, 30, 9, 0, 0)
@@ -356,6 +376,41 @@ test('normalizes uppercase mobile @Agent handles and applies duration chips',
     assert.ok(previewEl.innerHTML.includes('13:15..13:45 (自动顺延 +30m)'));
     store.destroy();
   });
+
+function selectorZIndex(css, className) {
+  let zIndex = 0;
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const blocks = clean.matchAll(/([^{}]+)\{([^{}]*)\}/g);
+  for (const [, selectors, body] of blocks) {
+    const names = selectors.split(',').map((s) => s.trim());
+    if (!names.includes(className)) {
+      continue;
+    }
+    const z = body.match(/z-index:\s*(\d+)/);
+    if (z) {
+      zIndex = Number(z[1]);
+    }
+  }
+  return zIndex;
+}
+
+test('stacks topbar above content so more menu is not covered', () => {
+  const css = readFileSync(
+    new URL('../../../packages/design-system/terminal.css', import.meta.url),
+    'utf8'
+  );
+  const topbarZ = selectorZIndex(css, '.topbar');
+  const contentZ = selectorZIndex(css, '.content');
+  const layerZ = selectorZIndex(css, '.quick-card-layer');
+  assert.ok(
+    topbarZ > contentZ,
+    `topbar z-index (${topbarZ}) must exceed content (${contentZ})`
+  );
+  assert.ok(
+    layerZ > topbarZ,
+    `quick card layer (${layerZ}) must stay above topbar (${topbarZ})`
+  );
+});
 
 function makePickerMockRoot(timeInput, labelEl, slotEl) {
   return {

@@ -230,6 +230,7 @@ body[data-theme="black"] .phone {
 .dot.off { border: 1px solid var(--ink-3); }
 
 .topbar {
+  z-index: 10;
   padding: 14px 18px 12px 24px;
   display: flex;
   align-items: center;
@@ -1128,7 +1129,7 @@ body[data-theme="black"] .mark-tag.lock { color: #f07158; }
 }
 .composer-top {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: auto 1fr auto;
   gap: 8px;
   align-items: center;
 }
@@ -2150,11 +2151,18 @@ body[data-motion="off"] .bottom-nav { backdrop-filter: none; }
 }
 .todo-row {
   display: grid;
-  grid-template-columns: 26px 1fr auto;
+  grid-template-columns: 36px 1fr auto;
   align-items: center;
   gap: 10px;
   padding: 12px 0;
   border-block-end: 1px solid var(--rule);
+}
+.todo-row .todo-check { justify-self: start; }
+.row-ultra-btn .row-time small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-3);
 }
 .todo-row.past .todo-title {
   color: var(--ink-3);
