@@ -3,6 +3,7 @@ import {
   addDaysIso,
   DOW_LABELS,
   isoWeekday,
+  localDateIso,
   mondayIndexFromIso
 } from './date-time.js';
 import { normalizeTodoTags } from './todo-inline-parser.js';
@@ -229,8 +230,15 @@ const KIND_LABELS = Object.freeze(
 );
 
 export function todoScheduleUiValue(todo, todayIso) {
+  const baseDate = todayIso || localDateIso(0);
   if (!todo || todo.assignee === 'none' || !todo.schedule_kind) {
-    return '工作日';
+    if (todo?.once_date === baseDate) {
+      return '今天';
+    }
+    if (todo?.once_date === addDaysIso(baseDate, 1)) {
+      return '明天';
+    }
+    return todo?.once_date ? '指定日期' : '工作日';
   }
   const label = KIND_LABELS[todo.schedule_kind];
   if (label) {
@@ -239,10 +247,10 @@ export function todoScheduleUiValue(todo, todayIso) {
   if (todo.schedule_kind === 'weekly') {
     return '每周';
   }
-  if (todo.once_date === todayIso) {
+  if (todo.once_date === baseDate) {
     return '今天';
   }
-  return todo.once_date === addDaysIso(todayIso, 1) ? '明天' : '指定日期';
+  return todo.once_date === addDaysIso(baseDate, 1) ? '明天' : '指定日期';
 }
 
 export function formatTodoWhenLabel(todo, todayIso) {

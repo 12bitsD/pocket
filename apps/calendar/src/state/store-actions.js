@@ -16,6 +16,11 @@ import {
 import { buildTodoSetParams } from '../domain/todo-model.js';
 import { flushOfflineQueue } from './offline-flush.js';
 import {
+  captureSessionGuard,
+  isCurrentSessionFlushActive,
+  isSessionGuardCurrent
+} from './session-guard.js';
+import {
   isOfflineFallbackError,
   recordOfflineEventDelete,
   recordOfflineEventSave,
@@ -70,24 +75,29 @@ async function callWriteWithConflictSync(ctx, method, params) {
 
 function runOfflinePath(ctx, spec) {
   const queuedVal = spec.onOffline();
-  if (ctx.state.connectionStatus === 'online' && !ctx.flushingOffline) {
+  if (ctx.state.connectionStatus === 'online' &&
+      !isCurrentSessionFlushActive(ctx)) {
     flushOfflineQueue(ctx);
   }
   return { offline: true, value: queuedVal };
 }
 
 async function runCloudWriteWithOffline(ctx, spec) {
+  const guard = captureSessionGuard(ctx);
   if (shouldBypassRpcOffline(ctx, spec.entityType, spec.entityId)) {
-    return runOfflinePath(ctx, spec);
+    return { stale: false, ...runOfflinePath(ctx, spec) };
   }
   try {
     const value = await callWriteWithConflictSync(
       ctx, spec.method, spec.params
     );
-    return { offline: false, value };
+    return { stale: !isSessionGuardCurrent(ctx, guard), offline: false, value };
   } catch (err) {
+    if (!isSessionGuardCurrent(ctx, guard)) {
+      return { stale: true, offline: false, value: null };
+    }
     if (isOfflineFallbackError(ctx, err)) {
-      return runOfflinePath(ctx, spec);
+      return { stale: false, ...runOfflinePath(ctx, spec) };
     }
     throw err;
   }
@@ -107,7 +117,7 @@ async function removeEntityAction(ctx, kind, rawId) {
       params: { [spec.idKey]: id, base_revision: existing?.revision },
       onOffline: () => spec.recordOfflineDelete(ctx, id)
     });
-    if (out.offline) {
+    if (out.stale || out.offline) {
       return;
     }
   }
@@ -139,7 +149,7 @@ export async function saveEventAction(ctx, draft) {
     params,
     onOffline: () => recordOfflineEventSave(ctx, params, existing)
   });
-  if (out.offline) {
+  if (out.stale || out.offline) {
     return out.value;
   }
   commitUpsert(ctx, 'event', toMasterEvent(out.value));
@@ -170,7 +180,7 @@ export async function saveTodoAction(ctx, draft) {
     params,
     onOffline: () => recordOfflineTodoSave(ctx, params, existing)
   });
-  if (out.offline) {
+  if (out.stale || out.offline) {
     return out.value;
   }
   return commitUpsert(ctx, 'todo', out.value);
@@ -192,7 +202,7 @@ export async function toggleTodoAction(ctx, todoId) {
     params: { todo_id: id, base_revision: existing?.revision },
     onOffline: () => recordOfflineTodoToggle(ctx, existing)
   });
-  if (out.offline) {
+  if (out.stale || out.offline) {
     return out.value;
   }
   return commitUpsert(ctx, 'todo', out.value);
@@ -218,8 +228,15 @@ export async function triggerAgentTodoAction(ctx, todoId) {
     throw new CloudRpcError(400, 'DEMO_MODE', 'Connect Pocket Cloud first');
   }
   const id = String(todoId);
+  const guard = captureSessionGuard(ctx);
   const result = await ctx.client.callRpc('todo.trigger', { todo_id: id });
+  if (!isSessionGuardCurrent(ctx, guard)) {
+    return result;
+  }
   const tdRes = await ctx.client.callRpc('todo.list', {});
+  if (!isSessionGuardCurrent(ctx, guard)) {
+    return result;
+  }
   ctx.state = {
     ...ctx.state,
     todos: mergeTodoList(ctx.state.todos, tdRes.todos)
@@ -261,13 +278,13 @@ export async function refreshMonthRangeAction(ctx, monthSpec) {
   if (!canRead || shouldBypassRpcOffline(ctx, 'event', null)) {
     return;
   }
-  const epoch = ctx.sessionEpoch;
+  const guard = captureSessionGuard(ctx);
   const range = computeMonthFetchRange(targetYear, targetMonth);
   const res = await ctx.client.callRpc('event.list', {
     start_date: range.startDate,
     end_date: range.endDate
   });
-  if (ctx.sessionEpoch !== epoch || ctx.state.mode !== 'cloud') {
+  if (!isSessionGuardCurrent(ctx, guard)) {
     return;
   }
   ctx.state = {

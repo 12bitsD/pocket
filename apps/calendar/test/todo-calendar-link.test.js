@@ -4,13 +4,15 @@ import test from 'node:test';
 import {
   buildTodoSetParams,
   describeTodoStatus,
-  todoAppliesOnDate
+  todoAppliesOnDate,
+  todoScheduleUiValue
 } from '../src/domain/todo-model.js';
 import { createAppStore } from '../src/state/app-store.js';
 import {
   renderAgendaView,
   renderMonthView
 } from '../src/ui/agenda-month-view.js';
+import { buildQuickCardModel } from '../src/ui/quick-card-draft.js';
 import {
   buildQuickCardHtml,
   handleQuickCardClick,
@@ -236,4 +238,34 @@ test('quick card creates plain todos with optional date and no time',
     ), true);
     clearTimeout(ui.toastTimer);
     store.destroy();
+  });
+
+
+test('plain todo with once_date keeps one-shot semantics when edited',
+  () => {
+    const todo = {
+      todo_id: 'td_plain_dated',
+      text: 'Dated plain todo',
+      assignee: 'none',
+      schedule_kind: null,
+      once_date: '2026-11-25',
+      once_time: null,
+      done: false,
+      tags: []
+    };
+    const state = {
+      todos: [todo],
+      events: [],
+      viewYear: 2026,
+      viewMonth: 10,
+      today: new Date(2026, 10, 24, 8, 0, 0),
+      todayIso: '2026-11-24',
+      tags: [],
+      contacts: []
+    };
+
+    assert.equal(todoScheduleUiValue(todo, '2026-11-24'), '明天');
+    const model = buildQuickCardModel(state, 'todo', todo.todo_id);
+    assert.equal(model.draft.repeat, '明天');
+    assert.equal(model.draft.date, '2026-11-25');
   });

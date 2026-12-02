@@ -20,7 +20,7 @@ data class InstalledAppInfo(
 
 data class UpdateInstallSpec(
     val downloadUrl: String,
-    val bearerToken: String,
+    val namespace: String,
     val expectedSha256: String,
     val versionName: String
 )
@@ -119,11 +119,8 @@ object AppUpdateInstaller {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
-                if (spec.bearerToken.isNotBlank()) {
-                    setRequestProperty(
-                        "Authorization",
-                        "Bearer ${spec.bearerToken}"
-                    )
+                if (spec.namespace.isNotBlank()) {
+                    setRequestProperty("X-Pocket-Namespace", spec.namespace)
                 }
             }
         try {

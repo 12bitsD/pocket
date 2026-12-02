@@ -8,6 +8,7 @@ import {
   isSchedulableMeTodo
 } from '../domain/local-mutations.js';
 import { buildTodoSetParams } from '../domain/todo-model.js';
+import { isCurrentSessionFlushActive } from './session-guard.js';
 import {
   deleteByRevision,
   resolveLocalDeviceFlag
@@ -59,7 +60,8 @@ export function shouldBypassRpcOffline(ctx, entityType, entityId) {
   if (!canUseOfflineQueue(ctx)) {
     return false;
   }
-  if (ctx.state.connectionStatus !== 'online' || ctx.flushingOffline) {
+  if (ctx.state.connectionStatus !== 'online' ||
+      isCurrentSessionFlushActive(ctx)) {
     return true;
   }
   return Boolean(

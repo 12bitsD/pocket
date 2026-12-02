@@ -3,8 +3,11 @@ import {
   toMasterEvent
 } from '../domain/calendar-model.js';
 
+import { normalizeBaseUrl } from '../api/cloud-client.js';
+
 const LINK_KEY = 'pocket.calendar.link.v1';
-const NS_KEY_PREFIX = 'pocket.calendar.ns.v1.';
+const NS_KEY_PREFIX = 'pocket.calendar.ns.v2.';
+const LEGACY_NS_KEY_PREFIX = 'pocket.calendar.ns.v1.';
 const LOCAL_KEY = 'pocket.calendar.local.v1';
 const LEGACY_KEY = 'pocket.calendar.state.v4';
 export const DEFAULT_NAMESPACE = 'default';
@@ -42,16 +45,47 @@ function pickData(raw) {
 
 function dataKeyFor(link) {
   if (link?.mode === 'cloud' && link.namespace) {
-    return `${NS_KEY_PREFIX}${link.namespace}`;
+    const endpoint = normalizeBaseUrl(link.baseUrl) || 'local';
+    return `${NS_KEY_PREFIX}${encodeURIComponent(endpoint)}.` +
+      `${encodeURIComponent(link.namespace)}`;
   }
   return LOCAL_KEY;
 }
 
-export function loadNamespaceState(storage, namespace) {
-  if (!storage || !namespace) {
+function legacyDataKeyFor(namespace) {
+  return `${LEGACY_NS_KEY_PREFIX}${namespace}`;
+}
+
+function migrateLegacyNamespaceState(storage, baseUrl, namespace) {
+  const legacy = readJson(storage, legacyDataKeyFor(namespace));
+  if (!legacy) {
     return null;
   }
-  return readJson(storage, `${NS_KEY_PREFIX}${namespace}`);
+  const targetKey = dataKeyFor({ mode: 'cloud', baseUrl, namespace });
+  if (writeJson(storage, targetKey, legacy)) {
+    storage.removeItem?.(legacyDataKeyFor(namespace));
+  }
+  return legacy;
+}
+
+export function loadNamespaceState(storage, baseUrl, namespace) {
+  if (!storage || !baseUrl || !namespace) {
+    return null;
+  }
+  const current = readJson(
+    storage,
+    dataKeyFor({ mode: 'cloud', baseUrl, namespace })
+  );
+  if (current) {
+    return current;
+  }
+  const link = readJson(storage, LINK_KEY);
+  if (link?.mode !== 'cloud' ||
+      link.namespace !== namespace ||
+      normalizeBaseUrl(link.baseUrl) !== normalizeBaseUrl(baseUrl)) {
+    return null;
+  }
+  return migrateLegacyNamespaceState(storage, baseUrl, namespace);
 }
 
 export function loadPersistedBundle(storage) {
@@ -60,7 +94,11 @@ export function loadPersistedBundle(storage) {
   }
   const link = readJson(storage, LINK_KEY);
   if (link) {
-    return { link, data: readJson(storage, dataKeyFor(link)) };
+    let data = readJson(storage, dataKeyFor(link));
+    if (!data && link.mode === 'cloud' && link.baseUrl && link.namespace) {
+      data = migrateLegacyNamespaceState(storage, link.baseUrl, link.namespace);
+    }
+    return { link, data };
   }
   const legacy = readJson(storage, LEGACY_KEY);
   if (!legacy) {
@@ -73,9 +111,11 @@ export function loadPersistedBundle(storage) {
     theme: legacy.theme
   };
   const migratedData = pickData(legacy);
-  writeJson(storage, LINK_KEY, migratedLink);
-  writeJson(storage, dataKeyFor(migratedLink), migratedData);
-  storage.removeItem?.(LEGACY_KEY);
+  const linkSaved = writeJson(storage, LINK_KEY, migratedLink);
+  const dataSaved = writeJson(storage, dataKeyFor(migratedLink), migratedData);
+  if (linkSaved && dataSaved) {
+    storage.removeItem?.(LEGACY_KEY);
+  }
   return { link: migratedLink, data: migratedData };
 }
 

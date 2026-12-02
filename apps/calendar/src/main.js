@@ -55,12 +55,8 @@ import {
   syncQuickCardDom
 } from './ui/quick-card.js';
 import { renderSettingsView } from './ui/settings-view.js';
+import { syncShellChrome } from './ui/shell-chrome.js';
 import { renderTodoView } from './ui/todo-view.js';
-import {
-  buildTopbarMeta,
-  syncBottomNavDom,
-  syncUnderlayDom
-} from './ui/underlay.js';
 
 const KEY_PAGE_MAP = Object.freeze({
   d: 'agenda',
@@ -89,46 +85,6 @@ function renderActivePageHtml(state, ui) {
     return renderSettingsView(state, ui.prefs);
   }
   return renderAgendaView(state, undefined, ui.expandedItemKey, ui);
-}
-
-function syncHeaderStatus(ui, meta) {
-  const statusEl = ui.doc.querySelector('#header-status');
-  if (!statusEl) {
-    return;
-  }
-  statusEl.hidden = !meta.statusText;
-  statusEl.innerHTML = meta.statusText
-    ? `<i class="dot ${meta.statusDot}"></i>${meta.statusText}`
-    : '';
-}
-
-function syncShellChrome(ui, state) {
-  const meta = buildTopbarMeta(state);
-  ui.doc.body.dataset.theme = state.theme;
-  if (ui.chromeCache.theme !== state.theme) {
-    ui.chromeCache.theme = state.theme;
-    const themeMeta = ui.doc.querySelector('#theme-color-meta');
-    if (themeMeta) {
-      const hex = state.theme === 'black' ? '#171614' : '#f6f2e9';
-      themeMeta.setAttribute('content', hex);
-    }
-    const native = globalThis?.Capacitor?.Plugins?.PocketAlarm;
-    native?.setSystemTheme?.({ theme: state.theme }).catch?.(() => {});
-  }
-  if (state.motionOff) {
-    ui.doc.body.dataset.motion = 'off';
-  } else {
-    delete ui.doc.body.dataset.motion;
-  }
-  ui.doc.querySelector('#page-title').textContent = meta.title;
-  ui.doc.querySelector('#page-sub').textContent = meta.sub;
-  syncHeaderStatus(ui, meta);
-  syncUnderlayDom(ui.doc, ui.chromeCache, state);
-  ui.doc.querySelector('#back-button').hidden = state.page !== 'settings';
-  ui.doc.querySelector('#create-button').hidden = !meta.showCreate;
-  ui.doc.querySelector('#more-button').hidden = !meta.showMore;
-  syncMoreMenuDom(ui);
-  syncBottomNavDom(ui.doc, ui.chromeCache, state.page);
 }
 
 function renderContentPane(ui, animateClass) {
@@ -383,11 +339,9 @@ function bootBrowserApp() {
     window.addEventListener('popstate', (ev) => {
       store.setViewState({ page: ev.state?.page || 'agenda' });
     });
-    if (!boot.cloudUrl && !boot.namespace) {
-      window.history.replaceState(
-        { page: boot.page }, '', `?page=${boot.page}`
-      );
-    }
+    window.history.replaceState(
+      { page: boot.page }, '', `?page=${boot.page}`
+    );
   }
   if (boot.createKind) {
     const kind = boot.createKind === 'todo' ? 'todo' : 'event';

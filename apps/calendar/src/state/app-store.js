@@ -41,6 +41,7 @@ import {
   createSelectorCache,
   selectPublicState
 } from './state-cache.js';
+import { captureSessionGuard, isSessionGuardCurrent } from './session-guard.js';
 import {
   refreshMonthRangeAction,
   removeEventAction,
@@ -222,8 +223,10 @@ function handleBootFailure(ctx, err) {
 }
 
 function startInitialCloudBoot(ctx, query) {
-  if (query.cloudUrl && query.namespace) {
+  if (query.cloudUrl || query.namespace) {
     stripSensitiveUrlParams(query.page);
+  }
+  if (query.cloudUrl && query.namespace) {
     ctx.bootPromise = connectCloudSession(ctx, {
       baseUrl: query.cloudUrl,
       namespace: query.namespace
@@ -244,10 +247,10 @@ async function resyncCloudSnapshot(ctx) {
   if (ctx.state.mode !== 'cloud' || !ctx.state.identity) {
     return;
   }
-  const epoch = ctx.sessionEpoch;
+  const guard = captureSessionGuard(ctx);
   const snap = await fetchCloudSnapshot(ctx, ctx.state.identity)
     .catch(() => null);
-  if (snap && ctx.sessionEpoch === epoch && ctx.state.mode === 'cloud') {
+  if (snap && isSessionGuardCurrent(ctx, guard)) {
     ctx.state = reapplyOfflineOverlay({ ...ctx.state, ...snap });
     notifySubscribers(ctx);
   }
@@ -279,6 +282,7 @@ export function createAppStore(options) {
     lastBootError: null,
     lastBridgeError: null,
     flushingOffline: false,
+    activeFlushGuard: null,
     flushChain: Promise.resolve(),
     grantChain: Promise.resolve(),
     notify: () => notifySubscribers(ctx),

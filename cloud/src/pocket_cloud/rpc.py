@@ -81,7 +81,7 @@ SCOPED_METHODS = MappingProxyType(
 class RawRpcRequest:
     method: str
     body: dict
-    source: str
+    source: str | None
     raw_token: str | None
     namespace: str
 
@@ -133,8 +133,10 @@ HANDLERS = MappingProxyType(
 )
 
 
-def parse_source(body: dict) -> str:
-    source = body.get("source", "local")
+def parse_source(body: dict) -> str | None:
+    source = body.get("source")
+    if source is None:
+        return None
     if not isinstance(source, str) or source not in VALID_SOURCES:
         raise RpcError(
             422, "INVALID_SOURCE", "source must be local, web, or agent"
@@ -159,10 +161,11 @@ def check_permissions(method: str, identity) -> None:
 
 
 def extract_bearer_token(method: str, authorization: str | None) -> str | None:
-    has_bearer = isinstance(authorization, str) and authorization.startswith(
-        "Bearer "
-    )
-    if has_bearer:
+    if isinstance(authorization, str) and authorization.strip():
+        if not authorization.startswith("Bearer "):
+            # Never silently degrade a malformed credential to the
+            # anonymous namespace identity.
+            raise RpcError(401, "UNAUTHORIZED", "Valid bearer token required")
         return authorization.removeprefix("Bearer ")
     if method in BEARER_REQUIRED_METHODS:
         raise RpcError(401, "UNAUTHORIZED", "Valid bearer token required")
@@ -182,10 +185,14 @@ async def resolve_call(ctx, conn, req: RawRpcRequest) -> Call:
         raise RpcError(401, "UNAUTHORIZED", "Valid bearer token required")
     if raw_id is not None:
         identity = replace(
-            raw_id, source=req.source, namespace=req.namespace
+            raw_id,
+            source=req.source or "local",
+            namespace=req.namespace,
         )
     else:
-        identity = namespace_identity(req.namespace, req.source)
+        # Anonymous namespace identities must opt in to the advisory
+        # local source; the safe default is web.
+        identity = namespace_identity(req.namespace, req.source or "web")
     check_permissions(req.method, identity)
     return Call(ctx, req.method, identity, extract_params(req.body))
 
@@ -218,15 +225,23 @@ async def call_handler(call: Call, conn):
     return await result if hasattr(result, "__await__") else result
 
 
-def prepare_idempotency(call: Call, body: dict, source: str) -> tuple[str, str]:
+def prepare_idempotency(
+    call: Call, body: dict, declared_source: str | None
+) -> tuple[str, str]:
     request_id = require_text(
         body.get("request_id"), "REQUEST_ID_REQUIRED", "request_id is required"
     )
     token_id = call.identity.token_id if call.identity is not None else None
+    # namespace is intentionally NOT hashed: the (namespace, method,
+    # request_id) primary key already isolates replays per namespace, and
+    # keeping it out of the payload preserves replay of idempotency rows
+    # written before namespaces existed (default namespace).
+    # Likewise the hash keeps the legacy "local" default for requests
+    # that declare no source; the identity's effective source (web for
+    # anonymous namespace identities) is a permission concern only.
     payload = dict(
         token_id=token_id,
-        namespace=call.identity.namespace,
-        source=source,
+        source=declared_source or "local",
         params=call.params,
     )
     return request_id, hash_payload(payload)
@@ -325,7 +340,7 @@ async def dispatch_standalone_write(ctx, req: RawRpcRequest) -> dict:
     key = standalone_lock_key(req.body)
     if key is None:
         return await run_standalone_write_locked(ctx, req)
-    async with ctx.standalone_lock(req.method, key):
+    async with ctx.standalone_lock(req.method, req.namespace, key):
         return await run_standalone_write_locked(ctx, req)
 
 

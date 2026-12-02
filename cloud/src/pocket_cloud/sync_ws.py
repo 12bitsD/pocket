@@ -146,7 +146,9 @@ async def resolve_hello_identity(ctx, websocket, msg, namespace):
         )
         return None
     # No-auth mode: the namespace from the query param is the identity.
-    source = msg.get("source", "local")
+    # The advisory local source must be declared explicitly; anonymous
+    # sockets default to web so lock/alarm semantics stay opt-in.
+    source = msg.get("source", "web")
     if source not in VALID_SOURCES:
         await close_socket_quietly(websocket, 4422, "Invalid source")
         return None

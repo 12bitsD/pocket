@@ -44,6 +44,9 @@ async def run_migrations(pool):
 async def apply_migration(pool, path):
     async with pool.connection() as conn:
         async with conn.transaction():
+            # Serialize migrations across concurrent app startups; key 2
+            # avoids colliding with the write-path lock (key 1).
+            await conn.execute("SELECT pg_advisory_xact_lock(2)")
             cursor = await conn.execute(
                 "SELECT version FROM schema_migrations WHERE version = %s",
                 (path.name,),

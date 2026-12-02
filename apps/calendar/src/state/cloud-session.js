@@ -16,6 +16,7 @@ import {
   flushOfflineQueue,
   reapplyOfflineOverlay
 } from './offline-flush.js';
+import { captureSessionGuard, isSessionGuardCurrent } from './session-guard.js';
 import {
   EMPTY_OFFLINE_QUEUE,
   normalizeOfflineQueue
@@ -45,6 +46,7 @@ async function openAndSyncLink(ctx, epoch, cursorSpec) {
     ctx.notify();
     return;
   }
+  const guard = captureSessionGuard(ctx);
   ctx.helloCursor = cursorSpec.cursor;
   ctx.expectStaleCheck = cursorSpec.checkReset;
   let ack = null;
@@ -56,7 +58,7 @@ async function openAndSyncLink(ctx, epoch, cursorSpec) {
     }
     return;
   }
-  if (ctx.sessionEpoch !== epoch) {
+  if (!isSessionGuardCurrent(ctx, guard)) {
     return;
   }
   if (ctx.pendingHelloTask) {
@@ -124,7 +126,7 @@ export async function connectCloudSession(ctx, opts) {
   }
   const cachedTarget = same
     ? null
-    : loadNamespaceState(ctx.storage, namespace);
+    : loadNamespaceState(ctx.storage, baseUrl, namespace);
   // Cold bootstrap must not touch ctx.state: until the target snapshot is
   // applied, state (and any persistence it triggers) still belongs to the
   // previous namespace. The namespace rides on callOpts instead.
@@ -133,6 +135,7 @@ export async function connectCloudSession(ctx, opts) {
     boot = await loadColdBootstrap(ctx, baseUrl, namespace, opts);
   } catch (err) {
     if (ctx.sessionEpoch === epoch && ctx.state.mode === 'cloud' &&
+        ctx.state.baseUrl === baseUrl && ctx.state.namespace === namespace &&
         ctx.state.identity) {
       ctx.client.scheduleRetry();
     }

@@ -12,6 +12,7 @@ from .app_releases import (
     APK_PREFIX,
     APK_SUFFIX,
     require_bearer_auth,
+    require_bearer_or_namespace,
     resolve_local_apk,
     scan_local_latest,
     store_uploaded_apk,
@@ -75,13 +76,21 @@ def register_app_release_routes(app: FastAPI) -> None:
     @app.get("/v1/app/latest")
     async def app_latest(request: Request):
         ctx = app.state.ctx
-        await require_bearer_auth(ctx, request.headers.get("authorization"))
+        await require_bearer_or_namespace(
+            ctx,
+            request.headers.get("authorization"),
+            request.headers.get("x-pocket-namespace"),
+        )
         return dict(data=scan_local_latest(ctx.settings.releases_dir))
 
     @app.get("/v1/app/download/{version}")
     async def app_download(version: str, request: Request):
         ctx = app.state.ctx
-        await require_bearer_auth(ctx, request.headers.get("authorization"))
+        await require_bearer_or_namespace(
+            ctx,
+            request.headers.get("authorization"),
+            request.headers.get("x-pocket-namespace"),
+        )
         apk_path, hex_hash = resolve_local_apk(
             ctx.settings.releases_dir, version
         )
@@ -105,6 +114,9 @@ def register_app_release_routes(app: FastAPI) -> None:
             raw_bytes=raw_bytes,
             notes=notes,
         )
+        # APP_UPDATE is intentionally global: the frame carries no
+        # "namespace" key, which publish_many treats as an explicit
+        # broadcast to every namespace subscriber.
         ctx.hub.publish_many([dict(type="APP_UPDATE", release=meta)])
         return dict(data=meta)
 

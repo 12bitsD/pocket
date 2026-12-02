@@ -48,6 +48,11 @@ function routeMockRpc(method, body, state) {
       }
     });
   }
+  if (method === 'agent.set' && state.failAgentSet) {
+    return makeJsonRes(403, {
+      error: { code: 'FORBIDDEN', message: 'grant rejected' }
+    });
+  }
   if (method === 'todo.set' && body.params.todo_id === 'todo_locked') {
     state.todosPayload = [{
       todo_id: 'todo_locked',
@@ -292,5 +297,28 @@ test('recovers from latest_seq reset and halts on 4401 revoke', async () => {
   assert.equal(store.getState().connectionStatus, 'revoked');
   await new Promise((resolve) => setTimeout(resolve, 60));
   assert.equal(harness.sockets.length, countBefore);
+  store.destroy();
+});
+
+
+test('cloud scope grant failure does not apply local success', async () => {
+  const harness = createMockHarness(20);
+  harness.state.failAgentSet = true;
+  const store = createAppStore({
+    storage: createMemoryStorage(),
+    fetchImpl: harness.fetchImpl,
+    WebSocketImpl: harness.socketCtor,
+    clock: () => new Date(2026, 10, 24, 8, 0, 0)
+  });
+  await store.connectCloud({
+    baseUrl: 'http://127.0.0.1:8787',
+    namespace: 'alpha'
+  });
+
+  await assert.rejects(
+    () => store.setAgentScopeGrant('@bot', { canRead: true }),
+    (err) => err instanceof CloudRpcError && err.code === 'FORBIDDEN'
+  );
+  assert.equal(store.getState().agentGrants[0].canRead, false);
   store.destroy();
 });

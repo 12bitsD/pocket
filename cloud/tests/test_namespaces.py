@@ -360,6 +360,7 @@ async def test_ws_namespace_source_lock_semantics(client, app):
     await post_ns(
         client, "todo.set", "ns1",
         dict(todo_id="todo_ws_lock", text="locked", locked=True), "wsl-1",
+        source="local",
     )
 
     async def connect_src(base_url: str, source: str):
@@ -411,10 +412,12 @@ async def test_locked_todo_cross_namespace_and_source(client):
     await post_ns(
         client, "todo.set", "ns1",
         dict(todo_id="todo_locked", text="locked", locked=True), "lk-1",
+        source="local",
     )
     await post_ns(
         client, "todo.set", "ns2",
         dict(todo_id="todo_locked", text="locked", locked=True), "lk-2",
+        source="local",
     )
     # Non-local source cannot modify a locked todo, even in its namespace.
     res = await post_ns(

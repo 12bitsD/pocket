@@ -1,10 +1,15 @@
+import { captureSessionGuard, isSessionGuardCurrent } from './session-guard.js';
 import { hasScope } from './sync-reducer.js';
 
 export async function refreshAdminLists(ctx) {
   if (ctx.state.mode !== 'cloud' || !hasScope(ctx.state.identity, '*')) {
     return;
   }
+  const guard = captureSessionGuard(ctx);
   const agRes = await ctx.client.callRpc('agent.list', {});
+  if (!isSessionGuardCurrent(ctx, guard)) {
+    return;
+  }
   ctx.state = {
     ...ctx.state,
     agents: agRes.agents || []
@@ -44,14 +49,22 @@ export async function saveAgentAction(ctx, draft) {
     ctx.notify();
     return { agent_id: spec.agent_id, active: true };
   }
+  const guard = captureSessionGuard(ctx);
   const res = await ctx.client.callRpc('agent.set', spec);
+  if (!isSessionGuardCurrent(ctx, guard)) {
+    return res;
+  }
   await refreshAdminLists(ctx);
   return res;
 }
 
 export async function revokeAgentAction(ctx, agentId) {
   if (ctx.state.mode === 'cloud') {
+    const guard = captureSessionGuard(ctx);
     await ctx.client.callRpc('agent.revoke', { agent_id: agentId });
+    if (!isSessionGuardCurrent(ctx, guard)) {
+      return;
+    }
     await refreshAdminLists(ctx);
     return;
   }
@@ -87,6 +100,7 @@ async function runSingleScopeGrant(ctx, agentId, patch) {
     ctx.notify();
   };
   if (ctx.state.mode === 'cloud') {
+    const guard = captureSessionGuard(ctx);
     try {
       await ctx.client.callRpc('agent.set', {
         agent_id: agentId,
@@ -97,10 +111,17 @@ async function runSingleScopeGrant(ctx, agentId, patch) {
       });
     } catch (err) {
       ctx.lastGrantError = err;
+      throw err;
+    }
+    if (!isSessionGuardCurrent(ctx, guard)) {
+      return null;
     }
     await refreshAdminLists(ctx).catch((err) => {
       ctx.lastGrantError = err;
     });
+    if (!isSessionGuardCurrent(ctx, guard)) {
+      return null;
+    }
   }
   applyLocal();
   return { agent_id: agentId, canRead, canWrite };

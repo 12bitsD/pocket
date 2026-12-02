@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from .agents import list_agents
+from .auth import NAMESPACE_KIND
 from .calendar_svc import list_events
 from .feishu_sync import list_integrations
 from .todo_svc import list_todos
@@ -51,10 +52,13 @@ async def bootstrap_snapshot(ctx, conn, identity, params: dict) -> dict:
     integrations = []
     if "*" in identity.scopes:
         agents = (await list_agents(ctx, conn, identity, params))["agents"]
-        tokens = (await list_tokens(ctx, conn, identity, params))["tokens"]
         integrations = (await list_integrations(ctx, conn, identity, params))[
             "integrations"
         ]
+    # Tokens are server-global management data; anonymous namespace
+    # identities must never see them, even though their scopes are ["*"].
+    if "*" in identity.scopes and identity.kind != NAMESPACE_KIND:
+        tokens = (await list_tokens(ctx, conn, identity, params))["tokens"]
     return dict(
         identity=dict(
             kind=identity.kind,

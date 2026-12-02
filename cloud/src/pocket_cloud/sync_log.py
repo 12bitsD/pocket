@@ -71,6 +71,8 @@ class SyncHub:
         sub.queue.put_nowait(item)
 
     def publish_many(self, frames: list[dict]) -> None:
+        # A frame without a "namespace" key is an explicit broadcast to
+        # all namespace subscribers (e.g. APP_UPDATE release notices).
         for frame in frames:
             namespace = frame.get("namespace")
             targets = tuple(self._subscribers)
