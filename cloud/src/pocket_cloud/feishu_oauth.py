@@ -111,7 +111,10 @@ async def configure_feishu(ctx, conn, identity, params) -> dict:
             last_error = '',
             updated_at = EXCLUDED.updated_at
         """,
-        (identity.namespace, PROVIDER_FEISHU, app_id, secret_cipher, ctx.clock()),
+        (
+            identity.namespace, PROVIDER_FEISHU, app_id, secret_cipher,
+            ctx.clock(),
+        ),
     )
     row = await fetch_feishu_binding(conn, identity.namespace)
     count = await count_feishu_events(conn, identity.namespace)

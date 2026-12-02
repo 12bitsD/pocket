@@ -95,10 +95,12 @@ async function runSingleScopeGrant(ctx, agentId, patch) {
         can_read: canRead,
         can_write: canWrite
       });
-    } catch {
-      // Best effort: keep local grant flags even if the cloud rejects them.
+    } catch (err) {
+      ctx.lastGrantError = err;
     }
-    await refreshAdminLists(ctx).catch(() => {});
+    await refreshAdminLists(ctx).catch((err) => {
+      ctx.lastGrantError = err;
+    });
   }
   applyLocal();
   return { agent_id: agentId, canRead, canWrite };

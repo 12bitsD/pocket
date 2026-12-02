@@ -222,7 +222,9 @@ async function runHostWebEval(baseUrl, bootstrapToken) {
     assert.ok(buildTtyBarHtml(webStore.getState()).statHtml.includes('ONLINE'));
 
     await verifyEventsAndViews(webStore);
-    await verifyNamespaceLockAndReceipt(baseUrl, namespace, webStore, deviceStore);
+    await verifyNamespaceLockAndReceipt(
+      baseUrl, namespace, webStore, deviceStore
+    );
     await verifyAgentScopedWriteSync(baseUrl, namespace, webStore);
     await verifyNativeMobileOfflineFlush(baseUrl, namespace, webStore);
   } finally {

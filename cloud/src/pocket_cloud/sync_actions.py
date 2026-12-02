@@ -124,7 +124,9 @@ async def update_todo_alarm(
         """,
         (receipt.status, now, identity.namespace, receipt.entity_id),
     )
-    snapshot = await sync_todo_snapshot(tx, identity.namespace, receipt.entity_id)
+    snapshot = await sync_todo_snapshot(
+        tx, identity.namespace, receipt.entity_id
+    )
     return snapshot["revision"]
 
 

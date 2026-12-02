@@ -82,7 +82,9 @@ def serialize_todo(row) -> dict:
     )
 
 
-async def fetch_todo_snapshot(conn, namespace: str, todo_id: str) -> dict | None:
+async def fetch_todo_snapshot(
+    conn, namespace: str, todo_id: str
+) -> dict | None:
     cursor = await conn.execute(
         TODO_SNAPSHOT_SELECT
         + "WHERE t.namespace = %s AND t.todo_id = %s AND t.deleted_at IS NULL",

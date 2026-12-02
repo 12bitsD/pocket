@@ -142,7 +142,9 @@ def test_cli_base_url_flag(monkeypatch, capsys):
         raise KeyboardInterrupt
 
     monkeypatch.setattr(
-        cli_mod.sys, "argv", ["pocket-cloud", "--base-url", "http://x:1", "status"]
+        cli_mod.sys,
+        "argv",
+        ["pocket-cloud", "--base-url", "http://x:1", "status"],
     )
     monkeypatch.setattr(cli_mod.asyncio, "run", fake_run)
     with pytest.raises(SystemExit) as exc_info:

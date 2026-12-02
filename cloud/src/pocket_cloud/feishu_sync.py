@@ -67,7 +67,8 @@ async def upsert_pulled_event(
         + EVENT_COLUMNS
         + ", external_provider, external_calendar_id,"
         + " external_event_id, external_etag, deleted_at"
-        + ") VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NULL)"
+        + ") VALUES"
+        + " (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NULL)"
         + " ON CONFLICT (namespace, event_id) DO UPDATE SET"
         + " event_date=EXCLUDED.event_date, start_hhmm=EXCLUDED.start_hhmm,"
         + " end_hhmm=EXCLUDED.end_hhmm, title=EXCLUDED.title,"

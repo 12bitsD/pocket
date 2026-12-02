@@ -52,7 +52,9 @@ async def load_trigger_target(
     ensure_lock_access(identity, todo)
     if not is_agent_assignee(todo["assignee"]):
         raise RpcError(422, "NOT_AGENT_TODO", "Todo has no external Agent")
-    agent_pair = await ensure_active_agent(conn, identity.namespace, todo["assignee"])
+    agent_pair = await ensure_active_agent(
+        conn, identity.namespace, todo["assignee"]
+    )
     return todo, agent_pair
 
 
@@ -76,7 +78,7 @@ async def create_manual_claim(ctx, identity, todo_id: str) -> ClaimedDelivery:
                 scheduled_for, expires_at,
                 status, attempt_count, next_attempt_at, lease_until,
                 callback_token_hash, callback_token_ciphertext, created_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, 'DISPATCHING', 1, %s, %s, %s, %s, %s)
+            ) VALUES (%s,%s,%s,%s,%s,%s,'DISPATCHING',1,%s,%s,%s,%s,%s)
             """,
             (
                 delivery_id,

@@ -131,6 +131,38 @@ async def run_ws_reader(ctx, identity, sub: Subscriber) -> None:
         ctx.hub.enqueue(sub, reply)
 
 
+async def resolve_hello_identity(ctx, websocket, msg, namespace):
+    identity = await authenticate_token(ctx.pool, msg.get("token"))
+    if identity is not None:
+        if "*" not in identity.scopes:
+            await close_socket_quietly(
+                websocket, 4403, "Personal token required"
+            )
+            return None
+        return replace(identity, namespace=namespace)
+    if msg.get("token") is not None:
+        await close_socket_quietly(
+            websocket, WS_CLOSE_UNAUTHORIZED, "Unauthorized"
+        )
+        return None
+    # No-auth mode: the namespace from the query param is the identity.
+    source = msg.get("source", "local")
+    if source not in VALID_SOURCES:
+        await close_socket_quietly(websocket, 4422, "Invalid source")
+        return None
+    return namespace_identity(namespace, source)
+
+
+def apply_hello_source(identity):
+    if identity.kind == NAMESPACE_KIND:
+        # No-auth mode: keep the HELLO-declared source already validated
+        # in resolve_hello_identity so local/web/agent lock semantics
+        # stay intact.
+        return identity
+    src = "local" if identity.kind == "device" else "web"
+    return replace(identity, source=src)
+
+
 async def handshake_hello(
     ctx,
     websocket,
@@ -144,36 +176,16 @@ async def handshake_hello(
     if msg is None or msg.get("type") != "HELLO":
         await close_socket_quietly(websocket, 4422, "Expected HELLO")
         return None
-    identity = await authenticate_token(ctx.pool, msg.get("token"))
-    if identity is not None and "*" not in identity.scopes:
-        await close_socket_quietly(websocket, 4403, "Personal token required")
-        return None
+    identity = await resolve_hello_identity(ctx, websocket, msg, namespace)
     if identity is None:
-        if msg.get("token") is not None:
-            await close_socket_quietly(
-                websocket, WS_CLOSE_UNAUTHORIZED, "Unauthorized"
-            )
-            return None
-        # No-auth mode: the namespace from the query param is the identity.
-        source = msg.get("source", "local")
-        if source not in VALID_SOURCES:
-            await close_socket_quietly(websocket, 4422, "Invalid source")
-            return None
-        identity = namespace_identity(namespace, source)
-    else:
-        identity = replace(identity, namespace=namespace)
+        return None
     last_seq = msg.get("last_seq", 0)
     if isinstance(last_seq, bool) or not isinstance(last_seq, int) or (
         last_seq < 0
     ):
         await close_socket_quietly(websocket, 4422, "Invalid last_seq")
         return None
-    if identity.kind == NAMESPACE_KIND:
-        # No-auth mode: keep the HELLO-declared source already validated
-        # above so local/web/agent lock semantics stay intact.
-        return SessionHello(identity, last_seq)
-    src = "local" if identity.kind == "device" else "web"
-    return SessionHello(replace(identity, source=src), last_seq)
+    return SessionHello(apply_hello_source(identity), last_seq)
 
 
 async def load_initial_catchup(

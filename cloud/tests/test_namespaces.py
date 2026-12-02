@@ -8,9 +8,7 @@ import websockets
 
 from helpers import (
     MutableClock,
-    RpcCallSpec,
     attach_mock_http,
-    post_rpc,
     run_loopback_server,
 )
 from pocket_cloud.scheduler import run_scheduler_tick

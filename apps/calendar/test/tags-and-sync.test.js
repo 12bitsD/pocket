@@ -38,7 +38,7 @@ test('parses inline #tags, stacks todo decks, and edits tags', async () => {
   store.destroy();
 });
 
-test('renders collapsible folds, cloud link form, and Feishu sync entry', () => {
+test('renders cloud link form and Feishu sync entry', () => {
   const store = createAppStore({
     isNativeAndroid: true,
     clock: () => new Date(2026, 10, 27, 9, 0, 0)
