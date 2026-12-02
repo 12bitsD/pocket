@@ -203,7 +203,11 @@ test('stale cloud write response is not committed after session switch',
       if (method === 'todo.set') {
         await gate;
         return makeJsonResponse(200, {
-          data: { ...JSON.parse(init.body).params, todo_id: 'todo_a', revision: 1 }
+          data: {
+            ...JSON.parse(init.body).params,
+            todo_id: 'todo_a',
+            revision: 1
+          }
         });
       }
       return srvA.fetchImpl(url, init);

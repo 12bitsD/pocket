@@ -1,8 +1,6 @@
 import asyncio
 import json
 
-import httpx
-import pytest
 from psycopg.types.json import Jsonb
 
 from helpers import run_loopback_server

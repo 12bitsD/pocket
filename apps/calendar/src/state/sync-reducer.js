@@ -88,17 +88,21 @@ export function loadNamespaceState(storage, baseUrl, namespace) {
   return migrateLegacyNamespaceState(storage, baseUrl, namespace);
 }
 
+function loadLinkedBundle(storage, link) {
+  let data = readJson(storage, dataKeyFor(link));
+  if (!data && link.mode === 'cloud' && link.baseUrl && link.namespace) {
+    data = migrateLegacyNamespaceState(storage, link.baseUrl, link.namespace);
+  }
+  return { link, data };
+}
+
 export function loadPersistedBundle(storage) {
   if (!storage) {
     return null;
   }
   const link = readJson(storage, LINK_KEY);
   if (link) {
-    let data = readJson(storage, dataKeyFor(link));
-    if (!data && link.mode === 'cloud' && link.baseUrl && link.namespace) {
-      data = migrateLegacyNamespaceState(storage, link.baseUrl, link.namespace);
-    }
-    return { link, data };
+    return loadLinkedBundle(storage, link);
   }
   const legacy = readJson(storage, LEGACY_KEY);
   if (!legacy) {

@@ -107,14 +107,17 @@ function applyColdSessionState(ctx, auth, boot, same, cachedTarget) {
   };
 }
 
+function isSameCloudSession(state, baseUrl, namespace) {
+  return state.baseUrl === baseUrl && state.namespace === namespace;
+}
+
 export async function connectCloudSession(ctx, opts) {
   const baseUrl = normalizeBaseUrl(opts?.baseUrl);
   const namespace = normalizeNamespace(opts?.namespace);
   ctx.sessionEpoch += 1;
   const epoch = ctx.sessionEpoch;
   ctx.client.disconnect();
-  const same = ctx.state.baseUrl === baseUrl &&
-    ctx.state.namespace === namespace;
+  const same = isSameCloudSession(ctx.state, baseUrl, namespace);
   if (canResumeWarmSession(ctx, opts, same)) {
     ctx.state = { ...ctx.state, mode: 'cloud', connectionStatus: 'connecting' };
     ctx.notify();

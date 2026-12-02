@@ -20,5 +20,6 @@ export function isCurrentSessionFlushActive(ctx) {
   if (!ctx.flushingOffline) {
     return false;
   }
-  return !ctx.activeFlushGuard || isSessionGuardCurrent(ctx, ctx.activeFlushGuard);
+  return !ctx.activeFlushGuard ||
+    isSessionGuardCurrent(ctx, ctx.activeFlushGuard);
 }

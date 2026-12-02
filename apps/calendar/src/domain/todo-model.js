@@ -229,16 +229,20 @@ const KIND_LABELS = Object.freeze(
   Object.assign(Object.create(null), { daily: '每天', weekdays: '工作日' })
 );
 
+function plainTodoScheduleUiValue(todo, baseDate) {
+  if (todo?.once_date === baseDate) {
+    return '今天';
+  }
+  if (todo?.once_date === addDaysIso(baseDate, 1)) {
+    return '明天';
+  }
+  return todo?.once_date ? '指定日期' : '工作日';
+}
+
 export function todoScheduleUiValue(todo, todayIso) {
   const baseDate = todayIso || localDateIso(0);
   if (!todo || todo.assignee === 'none' || !todo.schedule_kind) {
-    if (todo?.once_date === baseDate) {
-      return '今天';
-    }
-    if (todo?.once_date === addDaysIso(baseDate, 1)) {
-      return '明天';
-    }
-    return todo?.once_date ? '指定日期' : '工作日';
+    return plainTodoScheduleUiValue(todo, baseDate);
   }
   const label = KIND_LABELS[todo.schedule_kind];
   if (label) {
