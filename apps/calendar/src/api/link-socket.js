@@ -128,7 +128,8 @@ function wireHandshakeSocket(ctx, ws, deps) {
       }
       ws.send(JSON.stringify({
         type: 'HELLO',
-        last_seq: deps.handshake.sentLastSeq
+        last_seq: deps.handshake.sentLastSeq,
+        source: deps.source || 'web'
       }));
     },
     onMessage: (ev) => {
@@ -165,7 +166,9 @@ export function openLinkSocket(ctx, makeError, buildWsUrl) {
   ctx.ws = ws;
   return new Promise((resolve, reject) => {
     const handshake = createHandshakeState(sentLastSeq, resolve, reject);
-    wireHandshakeSocket(ctx, ws, { handshake, makeError, buildWsUrl });
+    wireHandshakeSocket(ctx, ws, {
+      handshake, makeError, buildWsUrl, source: session.source
+    });
   });
 }
 
