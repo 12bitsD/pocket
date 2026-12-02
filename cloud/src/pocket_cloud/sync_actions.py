@@ -1,7 +1,7 @@
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from .auth import ensure_active_token
+from .auth import NAMESPACE_KIND, ensure_active_token
 from .calendar_svc import EVENT_COLUMNS, serialize_event
 from .errors import RpcError
 from .sync_log import log_upsert
@@ -21,13 +21,14 @@ class AlarmReceipt:
 
 
 async def find_past_due_me_todos(
-    conn, now: datetime
-) -> list[tuple[str, int]]:
+    conn, namespace: str, now: datetime
+) -> list[tuple[str, str, int]]:
     cursor = await conn.execute(
         """
         SELECT todo_id, time_hhmm, once_date, timezone, revision
         FROM todos
-        WHERE assignee = '@me'
+        WHERE namespace = %s
+          AND assignee = '@me'
           AND schedule_kind = 'once'
           AND done = FALSE
           AND enabled = TRUE
@@ -35,24 +36,26 @@ async def find_past_due_me_todos(
           AND deleted_at IS NULL
           AND once_date IS NOT NULL
           AND time_hhmm IS NOT NULL
-        """
+        """,
+        (namespace,),
     )
     rows = await cursor.fetchall()
     due_pairs = []
     for row in rows:
         win = ScheduleWindow("once", row[1], row[2], None, row[3])
         if compute_next_fire_at(win, now) < now:
-            due_pairs.append((row[0], row[4]))
+            due_pairs.append((namespace, row[0], row[4]))
     return due_pairs
 
 
 async def apply_past_due_me_todos(
-    ctx, due_pairs: list[tuple[str, int]]
+    ctx, due_pairs: list[tuple[str, str, int]]
 ) -> None:
     if not due_pairs:
         return
-    todo_ids = [pair[0] for pair in due_pairs]
-    revisions = [pair[1] for pair in due_pairs]
+    namespaces = [pair[0] for pair in due_pairs]
+    todo_ids = [pair[1] for pair in due_pairs]
+    revisions = [pair[2] for pair in due_pairs]
     async with ctx.write_tx() as tx:
         tx_now = ctx.clock()
         cursor = await tx.execute(
@@ -61,20 +64,22 @@ async def apply_past_due_me_todos(
             SET alarm_status = 'MISSED',
                 revision = t.revision + 1,
                 updated_at = %s
-            FROM unnest(%s::text[], %s::bigint[]) AS due(todo_id, rev)
-            WHERE t.todo_id = due.todo_id
+            FROM unnest(%s::text[], %s::text[], %s::bigint[])
+                AS due(ns, todo_id, rev)
+            WHERE t.namespace = due.ns
+              AND t.todo_id = due.todo_id
               AND t.revision = due.rev
               AND t.alarm_status = 'QUEUED'
               AND t.done = FALSE
               AND t.enabled = TRUE
               AND t.deleted_at IS NULL
-            RETURNING t.todo_id
+            RETURNING t.namespace, t.todo_id
             """,
-            (tx_now, todo_ids, revisions),
+            (tx_now, namespaces, todo_ids, revisions),
         )
         updated = await cursor.fetchall()
         for row in updated:
-            await sync_todo_snapshot(tx, row[0])
+            await sync_todo_snapshot(tx, row[0], row[1])
 
 
 def parse_alarm_receipt(msg: dict) -> AlarmReceipt:
@@ -98,9 +103,10 @@ async def update_todo_alarm(
     cursor = await tx.execute(
         """
         SELECT locked, assignee, done, enabled
-        FROM todos WHERE todo_id = %s AND deleted_at IS NULL
+        FROM todos
+        WHERE namespace = %s AND todo_id = %s AND deleted_at IS NULL
         """,
-        (receipt.entity_id,),
+        (identity.namespace, receipt.entity_id),
     )
     row = await cursor.fetchone()
     if row is None:
@@ -114,21 +120,21 @@ async def update_todo_alarm(
         """
         UPDATE todos
         SET alarm_status = %s, revision = revision + 1, updated_at = %s
-        WHERE todo_id = %s
+        WHERE namespace = %s AND todo_id = %s
         """,
-        (receipt.status, now, receipt.entity_id),
+        (receipt.status, now, identity.namespace, receipt.entity_id),
     )
-    snapshot = await sync_todo_snapshot(tx, receipt.entity_id)
+    snapshot = await sync_todo_snapshot(tx, identity.namespace, receipt.entity_id)
     return snapshot["revision"]
 
 
 async def update_event_alarm(
-    tx, receipt: AlarmReceipt, now: datetime
+    tx, identity, receipt: AlarmReceipt, now: datetime
 ) -> int:
     cursor = await tx.execute(
         "SELECT reminder_policy FROM events "
-        "WHERE event_id = %s AND deleted_at IS NULL",
-        (receipt.entity_id,),
+        "WHERE namespace = %s AND event_id = %s AND deleted_at IS NULL",
+        (identity.namespace, receipt.entity_id),
     )
     row = await cursor.fetchone()
     if row is None:
@@ -138,26 +144,32 @@ async def update_event_alarm(
     sql = (
         "UPDATE events "
         "SET alarm_status = %s, revision = revision + 1, updated_at = %s "
-        "WHERE event_id = %s RETURNING "
+        "WHERE namespace = %s AND event_id = %s RETURNING "
         + EVENT_COLUMNS
     )
-    upd = await tx.execute(sql, (receipt.status, now, receipt.entity_id))
+    upd = await tx.execute(
+        sql,
+        (receipt.status, now, identity.namespace, receipt.entity_id),
+    )
     snapshot = serialize_event(await upd.fetchone())
-    await log_upsert(tx, "event", snapshot)
+    await log_upsert(tx, identity.namespace, "event", snapshot)
     return snapshot["revision"]
 
 
 async def apply_alarm_receipt(ctx, identity, msg: dict) -> dict:
-    if identity.kind == "web":
+    if identity.kind == "web" or (
+        identity.kind == NAMESPACE_KIND and identity.source != "local"
+    ):
         raise RpcError(403, "FORBIDDEN", "Device token required")
     receipt = parse_alarm_receipt(msg)
     async with ctx.write_tx() as tx:
-        await ensure_active_token(tx, identity.token_id)
+        if identity.kind != NAMESPACE_KIND:
+            await ensure_active_token(tx, identity.token_id)
         now = ctx.clock()
         revision = (
             await update_todo_alarm(tx, identity, receipt, now)
             if receipt.entity_type == "todo"
-            else await update_event_alarm(tx, receipt, now)
+            else await update_event_alarm(tx, identity, receipt, now)
         )
     return dict(
         type="RECEIPT_ACK",
@@ -169,7 +181,10 @@ async def apply_alarm_receipt(ctx, identity, msg: dict) -> dict:
 
 
 async def apply_lock_override(ctx, identity, msg: dict) -> dict:
-    if identity.kind != "device":
+    is_namespace_local = (
+        identity.kind == NAMESPACE_KIND and identity.source == "local"
+    )
+    if identity.kind != "device" and not is_namespace_local:
         raise RpcError(403, "FORBIDDEN", "Device token required")
     raw_todo = msg.get("todo")
     if not isinstance(raw_todo, dict):
@@ -184,13 +199,14 @@ async def apply_lock_override(ctx, identity, msg: dict) -> dict:
     override_params["locked"] = True
     local_identity = replace(identity, source="local")
     async with ctx.write_tx() as tx:
-        await ensure_active_token(tx, identity.token_id)
+        if identity.kind != NAMESPACE_KIND:
+            await ensure_active_token(tx, identity.token_id)
         await tx.execute(
             """
             UPDATE todos SET deleted_at = NULL
-            WHERE todo_id = %s AND deleted_at IS NOT NULL
+            WHERE namespace = %s AND todo_id = %s AND deleted_at IS NOT NULL
             """,
-            (todo_id,),
+            (identity.namespace, todo_id),
         )
         snapshot = await set_todo(ctx, tx, local_identity, override_params)
     return dict(

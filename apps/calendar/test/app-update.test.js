@@ -64,7 +64,7 @@ test('receives live APP_UPDATE WS push and invokes SHA-256 native installer',
     });
     await store.connectCloud({
       baseUrl: 'https://pocket.local',
-      token: 'pck_test'
+      namespace: 'pocket'
     });
     const ws = h.sockets.at(-1);
     ws.emit('message', {
@@ -82,7 +82,7 @@ test('receives live APP_UPDATE WS push and invokes SHA-256 native installer',
     assert.equal(
       plugin.installs[0].url, 'https://pocket.local/v1/app/download/0.2.1'
     );
-    assert.equal(plugin.installs[0].token, 'pck_test');
+    assert.equal(plugin.installs[0].namespace, 'pocket');
     assert.equal(plugin.installs[0].sha256, 'deadbeef');
 
     store.dismissAppUpdate();
@@ -107,7 +107,7 @@ test('ignores older or equal APP_UPDATE versions', async () => {
   });
   await store.connectCloud({
     baseUrl: 'https://pocket.local',
-    token: 'pck_test'
+    namespace: 'pocket'
   });
   h.sockets.at(-1).emit('message', {
     data: JSON.stringify({

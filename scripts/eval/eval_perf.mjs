@@ -57,16 +57,10 @@ function waitForOnline(store, label) {
   });
 }
 
-async function seedPerfDataset(baseUrl, bootstrapToken) {
+async function seedPerfDataset(baseUrl, namespace) {
   const client = createCloudClient({
-    getSession: () => ({ baseUrl, token: bootstrapToken, source: 'web' })
+    getSession: () => ({ baseUrl, namespace, source: 'web' })
   });
-  const pair = await client.callRpc('pairing.create', {});
-  const claimed = await client.callRpc(
-    'pairing.claim',
-    { code: pair.code, name: 'PerfEvalPhone' },
-    { baseUrl, publicCall: true, source: 'local' }
-  );
   const todayIso = '2026-11-24';
   const tasks = [];
   for (let i = 0; i < 20; i += 1) {
@@ -86,7 +80,6 @@ async function seedPerfDataset(baseUrl, bootstrapToken) {
     }));
   }
   await Promise.all(tasks);
-  return claimed.token;
 }
 
 function buildSyntheticInstances(count) {
@@ -155,7 +148,7 @@ async function measureWarmBootMs(storage, fetchImpl, socketCtor) {
   return elapsed;
 }
 
-async function measureColdAndWarmBoot(baseUrl, deviceToken) {
+async function measureColdAndWarmBoot(baseUrl, namespace) {
   const storage = createMeasuredStorage();
   const tracker = { httpCalls: 0, openSockets: new Set() };
   const fetchImpl = (url, init) => {
@@ -172,7 +165,7 @@ async function measureColdAndWarmBoot(baseUrl, deviceToken) {
     WebSocketImpl: socketCtor,
     reconnectBaseMs: 150
   });
-  await coldStore.connectCloud({ baseUrl, token: deviceToken });
+  await coldStore.connectCloud({ baseUrl, namespace, source: 'local' });
   const coldBootMs = Number((performance.now() - tCold0).toFixed(2));
   assert.equal(tracker.httpCalls, 1, 'Cold boot must use 1 HTTP request');
   const cpuMetrics = benchmarkCpuHotPaths(coldStore);
@@ -193,11 +186,11 @@ async function measureColdAndWarmBoot(baseUrl, deviceToken) {
   };
 }
 
-async function verifyLiveGzipHeader(baseUrl, token) {
+async function verifyLiveGzipHeader(baseUrl, namespace) {
   const res = await globalThis.fetch(`${baseUrl}/v1/rpc/sync.bootstrap`, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${token}`,
+      'X-Pocket-Namespace': namespace,
       'Content-Type': 'application/json',
       'Accept-Encoding': 'gzip'
     },
@@ -210,13 +203,13 @@ async function verifyLiveGzipHeader(baseUrl, token) {
 async function main() {
   const env = process.env;
   const baseUrl = env.POCKET_EVAL_URL;
-  const token = env.POCKET_EVAL_TOKEN;
-  if (!baseUrl || !token) {
-    throw new Error('POCKET_EVAL_URL and POCKET_EVAL_TOKEN are required');
+  if (!baseUrl) {
+    throw new Error('POCKET_EVAL_URL is required');
   }
-  const deviceToken = await seedPerfDataset(baseUrl, token);
-  await verifyLiveGzipHeader(baseUrl, deviceToken);
-  const metrics = await measureColdAndWarmBoot(baseUrl, deviceToken);
+  const namespace = env.POCKET_EVAL_NAMESPACE || 'default';
+  await seedPerfDataset(baseUrl, namespace);
+  await verifyLiveGzipHeader(baseUrl, namespace);
+  const metrics = await measureColdAndWarmBoot(baseUrl, namespace);
   console.log(JSON.stringify({ ok: true, gate: 'eval_perf.mjs', metrics }));
 }
 

@@ -154,13 +154,19 @@ export function todoTimeSortKey(todo) {
     : '99:99';
 }
 
+function resolvePlainOnceDate(draft, existing) {
+  if (draft.once_date !== undefined) {
+    return draft.once_date;
+  }
+  if (draft.date !== undefined) {
+    return draft.date;
+  }
+  return existing?.once_date;
+}
+
 function resolveTodoWindow(assignee, draft, existing, todayIso) {
   if (assignee === 'none') {
-    const once = draft.once_date !== undefined
-      ? draft.once_date
-      : draft.date !== undefined
-        ? draft.date
-        : existing?.once_date;
+    const once = resolvePlainOnceDate(draft, existing);
     return {
       schedule_kind: null,
       time_hhmm: null,
@@ -314,26 +320,11 @@ export function describeTodoStatus(todo, todayIso) {
   return { dotClass: 'off', code: '', subtitle: whenLabel };
 }
 
-function matchesAgentToken(tok, agentId) {
-  return (
-    tok.kind === 'agent' &&
-    !tok.revoked_at &&
-    (tok.label === agentId || tok.label.startsWith(`${agentId}:`))
-  );
-}
-
-export function deriveAgentGrants(agents, tokens) {
-  const safeTokens = tokens || [];
-  return (agents || []).map((ag) => {
-    const matched = safeTokens.filter((t) => matchesAgentToken(t, ag.agent_id));
-    const scopeSet = new Set(matched.flatMap((t) => t.scopes || []));
-    const canRead = scopeSet.has('event.read') || scopeSet.has('todo.read');
-    const canWrite = scopeSet.has('event.write') || scopeSet.has('todo.write');
-    return {
-      ...ag,
-      canRead,
-      canWrite,
-      tokenIds: matched.map((t) => t.token_id)
-    };
-  });
+export function deriveAgentGrants(agents) {
+  return (agents || []).map((ag) => ({
+    ...ag,
+    canRead: Boolean(ag.canRead ?? ag.can_read),
+    canWrite: Boolean(ag.canWrite ?? ag.can_write),
+    tokenIds: []
+  }));
 }

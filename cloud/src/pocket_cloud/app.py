@@ -23,6 +23,7 @@ from .db import open_pool, run_migrations
 from .deliveries import record_delivery_result
 from .errors import RpcError
 from .feishu_sync import complete_feishu_callback
+from .namespace import normalize_namespace
 from .rpc import dispatch
 from .scheduler import scheduler_loop
 from .sync_ws import handle_sync_ws
@@ -144,7 +145,7 @@ def create_app(settings: Settings) -> FastAPI:
         allow_origins=list(settings.cors_origins),
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-Pocket-Namespace"],
     )
 
     @app.exception_handler(RpcError)
@@ -162,11 +163,15 @@ def create_app(settings: Settings) -> FastAPI:
     @app.post("/v1/rpc/{method}")
     async def rpc(method: str, request: Request):
         body = await parse_json_object(request)
+        namespace = normalize_namespace(
+            request.headers.get("x-pocket-namespace")
+        )
         return await dispatch(
             app.state.ctx,
             method,
             body,
             request.headers.get("authorization"),
+            namespace,
         )
 
     @app.post("/v1/deliveries/{delivery_id}/result")
@@ -181,6 +186,14 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.websocket("/v1/link")
     async def sync_link(websocket: WebSocket):
-        await handle_sync_ws(app.state.ctx, websocket)
+        try:
+            namespace = normalize_namespace(
+                websocket.query_params.get("namespace")
+            )
+        except RpcError:
+            await websocket.accept()
+            await websocket.close(code=4422, reason="Invalid namespace")
+            return
+        await handle_sync_ws(app.state.ctx, websocket, namespace)
 
     return app

@@ -12,8 +12,6 @@ function nextDefaultAlarmHhmm() {
 
 export function buildInitialUiState(doc, store) {
   const initState = store.getState();
-  const preferClaim = Boolean(initState.isNativeAndroid) ||
-    (initState.isLocalDevice && initState.mode === 'cloud');
   return {
     doc,
     store,
@@ -32,7 +30,6 @@ export function buildInitialUiState(doc, store) {
       underlay: null
     },
     prefs: {
-      authTab: preferClaim ? 'claim' : 'login',
       monthExpanded: false,
       showDone: false,
       agentMenuOpen: false,
@@ -153,27 +150,11 @@ function handleFeishuSyncClick(ui, btn) {
   });
 }
 
-function handleScanPairClick(ui, btn) {
-  runSafely(ui, ui.store.scanAndClaimPairing('My Phone'), '', {
-    trigger: btn,
-    onOk: (res) => {
-      if (!res?.cancelled) {
-        showToast(ui, '扫码配对成功，已连接 Pocket Cloud');
-      }
-    }
-  });
-}
-
 export function handleExtraContentClick(ui, event) {
   const filterBtn = event.target.closest('[data-filter-tag]');
   if (filterBtn) {
     ui.prefs.todoTagFilter = filterBtn.dataset.filterTag || '';
     ui.render();
-    return true;
-  }
-  const scanBtn = event.target.closest('[data-scan-pair-qr]');
-  if (scanBtn) {
-    handleScanPairClick(ui, scanBtn);
     return true;
   }
   const connBtn = event.target.closest('[data-feishu-connect]');
@@ -194,24 +175,4 @@ export function handleExtraContentClick(ui, event) {
     return true;
   }
   return false;
-}
-
-export function attachPairDeepLinkHandler(ui) {
-  const claim = (rawUri) => {
-    if (!rawUri) {
-      return;
-    }
-    runSafely(
-      ui,
-      ui.store.claimPairUri(rawUri, 'My Phone'),
-      '扫码配对成功，已连接 Pocket Cloud'
-    );
-  };
-  if (typeof window !== 'undefined') {
-    window.__pocketOnPairUri = claim;
-  }
-  const plugin = globalThis?.Capacitor?.Plugins?.PocketAlarm;
-  plugin?.consumePendingPairUri?.()
-    .then((res) => claim(res?.uri))
-    .catch(() => {});
 }

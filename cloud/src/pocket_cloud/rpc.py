@@ -6,7 +6,7 @@ from types import MappingProxyType
 from psycopg.types.json import Jsonb
 
 from .agents import list_agents, revoke_agent, set_agent
-from .auth import authenticate_raw_conn
+from .auth import authenticate_raw_conn, namespace_identity
 from .bootstrap_svc import bootstrap_snapshot
 from .calendar_svc import delete_event, list_events, set_event
 from .errors import RpcError
@@ -18,6 +18,7 @@ from .feishu_sync import (
     sync_feishu_rpc,
     unbind_feishu,
 )
+from .namespace import VALID_SOURCES
 from .pairing import (
     PairingAttemptFailed,
     claim_pairing,
@@ -29,8 +30,15 @@ from .todo_trigger import trigger_todo
 from .tokens import create_token, list_tokens, revoke_token
 from .validators import require_text
 
-VALID_SOURCES = ("local", "web", "agent")
 PUBLIC_METHODS = ("pairing.claim",)
+# Management surface keeps requiring a bearer token; everything else is
+# reachable with just a namespace (no-auth mode chosen by the operator).
+BEARER_REQUIRED_METHODS = (
+    "pairing.create",
+    "token.create",
+    "token.list",
+    "token.revoke",
+)
 READ_METHODS = (
     "auth.status",
     "sync.bootstrap",
@@ -75,6 +83,7 @@ class RawRpcRequest:
     body: dict
     source: str
     raw_token: str | None
+    namespace: str
 
 
 @dataclass(frozen=True)
@@ -155,7 +164,7 @@ def extract_bearer_token(method: str, authorization: str | None) -> str | None:
     )
     if has_bearer:
         return authorization.removeprefix("Bearer ")
-    if method not in PUBLIC_METHODS:
+    if method in BEARER_REQUIRED_METHODS:
         raise RpcError(401, "UNAUTHORIZED", "Valid bearer token required")
     return None
 
@@ -169,19 +178,24 @@ def extract_params(body: dict) -> dict:
 
 async def resolve_call(ctx, conn, req: RawRpcRequest) -> Call:
     raw_id = await authenticate_raw_conn(conn, req.raw_token)
-    identity = (
-        replace(raw_id, source=req.source) if raw_id is not None else None
-    )
+    if raw_id is None and req.raw_token is not None:
+        raise RpcError(401, "UNAUTHORIZED", "Valid bearer token required")
+    if raw_id is not None:
+        identity = replace(
+            raw_id, source=req.source, namespace=req.namespace
+        )
+    else:
+        identity = namespace_identity(req.namespace, req.source)
     check_permissions(req.method, identity)
     return Call(ctx, req.method, identity, extract_params(req.body))
 
 
-async def dispatch(ctx, method, body, authorization):
+async def dispatch(ctx, method, body, authorization, namespace):
     if method not in HANDLERS:
         raise RpcError(404, "METHOD_NOT_FOUND", "Unknown RPC method")
     source = parse_source(body)
     raw_token = extract_bearer_token(method, authorization)
-    req = RawRpcRequest(method, body, source, raw_token)
+    req = RawRpcRequest(method, body, source, raw_token, namespace)
     if method in READ_METHODS:
         async with ctx.pool.connection() as conn:
             call = await resolve_call(ctx, conn, req)
@@ -209,7 +223,12 @@ def prepare_idempotency(call: Call, body: dict, source: str) -> tuple[str, str]:
         body.get("request_id"), "REQUEST_ID_REQUIRED", "request_id is required"
     )
     token_id = call.identity.token_id if call.identity is not None else None
-    payload = dict(token_id=token_id, source=source, params=call.params)
+    payload = dict(
+        token_id=token_id,
+        namespace=call.identity.namespace,
+        source=source,
+        params=call.params,
+    )
     return request_id, hash_payload(payload)
 
 
@@ -219,10 +238,16 @@ async def store_idempotency(
     await conn.execute(
         """
         INSERT INTO idempotency (
-            method, request_id, payload_hash, response_body
-        ) VALUES (%s, %s, %s, %s)
+            namespace, method, request_id, payload_hash, response_body
+        ) VALUES (%s, %s, %s, %s, %s)
         """,
-        (call.method, request_id, entry["hash"], Jsonb(entry["response"])),
+        (
+            call.identity.namespace,
+            call.method,
+            request_id,
+            entry["hash"],
+            Jsonb(entry["response"]),
+        ),
     )
 
 
@@ -236,6 +261,7 @@ async def dispatch_write(ctx, req: RawRpcRequest) -> dict:
         )
         cached = await replay_response(
             tx,
+            namespace=call.identity.namespace,
             method=call.method,
             request_id=request_id,
             payload_hash=payload_hash,
@@ -253,7 +279,10 @@ async def dispatch_write(ctx, req: RawRpcRequest) -> dict:
         ev_id = response["data"].get("event_id")
         if ev_id:
             await mirror_event_to_feishu(
-                ctx, ev_id, deleted=call.method == "event.delete"
+                ctx,
+                call.identity.namespace,
+                ev_id,
+                deleted=call.method == "event.delete",
             )
     return response
 
@@ -276,6 +305,7 @@ async def run_standalone_write_locked(ctx, req: RawRpcRequest) -> dict:
         )
         cached = await replay_response(
             tx,
+            namespace=call.identity.namespace,
             method=call.method,
             request_id=request_id,
             payload_hash=payload_hash,
@@ -300,14 +330,14 @@ async def dispatch_standalone_write(ctx, req: RawRpcRequest) -> dict:
 
 
 async def replay_response(
-    conn, *, method: str, request_id: str, payload_hash: str
+    conn, *, namespace: str, method: str, request_id: str, payload_hash: str
 ):
     cursor = await conn.execute(
         """
         SELECT payload_hash, response_body FROM idempotency
-        WHERE method = %s AND request_id = %s
+        WHERE namespace = %s AND method = %s AND request_id = %s
         """,
-        (method, request_id),
+        (namespace, method, request_id),
     )
     row = await cursor.fetchone()
     if row is None:

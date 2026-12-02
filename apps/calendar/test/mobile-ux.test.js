@@ -314,16 +314,17 @@ test('renders empty states, past-event retreat, and offline queue badges',
       mode: 'cloud',
       connectionStatus: 'suspended',
       baseUrl: 'https://pocket.example.com',
+      namespace: 'default',
       identity: { kind: 'device', label: 'Phone', scopes: ['*'] },
       agentGrants: [],
-      activePairing: { code: '849201' },
       offlineQueue: { mutations: [{}], receipts: [{}] }
     };
     const tty = buildTopbarMeta(queuedState);
     assert.ok(tty.statusText.includes('IDLE · SAVING · queue 2'));
     const settingsHtml = renderSettingsView(queuedState);
     assert.ok(settingsHtml.includes('待同步队列 2 项'));
-    assert.ok(settingsHtml.includes('复制配对码'));
+    assert.ok(settingsHtml.includes('ns/default'));
+    assert.ok(settingsHtml.includes('断开切回本地'));
     assert.ok(settingsHtml.includes('尚未绑定外部 Agent'));
     store.destroy();
   });

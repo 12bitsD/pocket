@@ -26,16 +26,6 @@ function toggleAgentGrant(ui, btn, agentId, field) {
   }
 }
 
-function copyTokenToClipboard(ui, secret) {
-  if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-    showToast(ui, '当前环境不支持自动复制，请长按或全选复制');
-    return;
-  }
-  navigator.clipboard.writeText(secret)
-    .then(() => showToast(ui, '已复制到剪贴板'))
-    .catch(() => showToast(ui, '复制被拦截，请手动全选复制'));
-}
-
 export function stepMonthView(ui, delta) {
   const st = ui.store.getState();
   const dt = new Date(st.viewYear, st.viewMonth + delta, 1);
@@ -123,27 +113,6 @@ const CLICK_HANDLERS = [
   )],
   ['[data-toggle-secret]', (ui, btn) => toggleSecretInput(
     ui.doc.querySelector('#content'), btn
-  )],
-  ['[data-revoke-token]', (ui, btn) => runSafely(
-    ui, ui.store.revokeToken(btn.dataset.revokeToken), '令牌已吊销',
-    { trigger: btn }
-  )],
-  ['[data-mint-web-token]', (ui, btn) => runSafely(
-    ui,
-    ui.store.createScopedToken({ kind: 'web', label: 'Browser Web' }),
-    '已签发 Web 令牌',
-    { trigger: btn }
-  )],
-  ['[data-copy-token]', (ui, btn) => copyTokenToClipboard(
-    ui, btn.dataset.copyToken
-  )],
-  ['[data-dismiss-token]', (ui) => ui.store.clearMintedToken()],
-  ['[data-auth-tab]', (ui, btn) => {
-    ui.prefs.authTab = btn.dataset.authTab;
-    ui.render();
-  }],
-  ['[data-create-pair]', (ui, btn) => runSafely(
-    ui, ui.store.createPairingCode(), '已生成 6 位配对码', { trigger: btn }
   )],
   ['[data-disconnect-cloud]', (ui) => {
     ui.store.disconnectCloud();

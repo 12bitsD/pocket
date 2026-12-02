@@ -128,31 +128,13 @@ export function handleContentSubmit(ui, event) {
     submitQuickTodoForm(ui, trigger);
     return;
   }
-  if (formEl.id === 'cloud-login-form') {
+  if (formEl.id === 'cloud-link-form') {
     event.preventDefault();
     const fd = new FormData(formEl);
     const call = ui.store.connectCloud({
       baseUrl: fd.get('baseUrl'),
-      token: fd.get('token')
+      namespace: fd.get('namespace')
     });
     runSafely(ui, call, '已连接 Pocket Cloud', { trigger });
-    return;
-  }
-  if (formEl.id === 'pair-claim-form') {
-    event.preventDefault();
-    const fd = new FormData(formEl);
-    const call = ui.store.claimPairing({
-      baseUrl: fd.get('baseUrl'),
-      code: fd.get('code'),
-      name: fd.get('name')
-    });
-    runSafely(ui, call, '配对成功，本机设备密钥已激活', { trigger });
-    return;
-  }
-  if (formEl.id === 'pair-uri-form') {
-    event.preventDefault();
-    const fd = new FormData(formEl);
-    const call = ui.store.claimPairUri(fd.get('pairUri'), 'Web Client');
-    runSafely(ui, call, '配对成功，已连接 Pocket Cloud', { trigger });
   }
 }

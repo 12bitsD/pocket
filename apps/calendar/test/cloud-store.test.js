@@ -23,43 +23,7 @@ function makeJsonRes(status, payload) {
   };
 }
 
-function handleTokenMockRpc(method, body, state) {
-  if (method === 'token.list') {
-    return makeJsonRes(200, { data: { tokens: state.tokensPayload } });
-  }
-  if (method === 'token.create') {
-    state.mintCounter += 1;
-    const minted = {
-      token_id: `tok_ag_${state.mintCounter}`,
-      kind: body.params.kind,
-      label: body.params.label,
-      scopes: body.params.scopes,
-      token: `pck_test_${state.mintCounter}`
-    };
-    state.tokensPayload = [
-      ...state.tokensPayload,
-      { ...minted, revoked_at: null, created_at: '' }
-    ];
-    return makeJsonRes(200, { data: minted });
-  }
-  if (method === 'token.revoke') {
-    state.tokensPayload = state.tokensPayload.map((t) => (
-      t.token_id === body.params.token_id
-        ? { ...t, revoked_at: '2026-11-24T09:00:00Z' }
-        : t
-    ));
-    return makeJsonRes(200, {
-      data: { token_id: body.params.token_id, revoked: true }
-    });
-  }
-  return null;
-}
-
 function routeMockRpc(method, body, state) {
-  const tokRes = handleTokenMockRpc(method, body, state);
-  if (tokRes) {
-    return tokRes;
-  }
   if (method === 'auth.status') {
     return makeJsonRes(200, {
       data: { kind: 'web', label: 'UnitWeb', scopes: ['*'] }
@@ -152,7 +116,6 @@ function createMockHarness(initialSeq) {
   const rpcCalls = [];
   const state = {
     serverSeq: initialSeq ?? 10,
-    mintCounter: 0,
     eventsPayload: [{
       event_id: 'evt_1',
       event_date: '2026-11-24',
@@ -169,8 +132,7 @@ function createMockHarness(initialSeq) {
       revision: 1,
       updated_at: '2026-11-24T00:00:00Z'
     }],
-    todosPayload: [],
-    tokensPayload: []
+    todosPayload: []
   };
   const socketCtor = createMockSocketClass(sockets, () => state.serverSeq);
   const fetchImpl = async (url, init) => {
@@ -208,11 +170,11 @@ test('applies live SYNC_PUSH and survives async socket replace', async () => {
   });
   await store.connectCloud({
     baseUrl: 'http://127.0.0.1:8787/',
-    token: 'pck_web_1'
+    namespace: 'alpha'
   });
   await store.connectCloud({
     baseUrl: 'http://127.0.0.1:8787/',
-    token: 'pck_web_2'
+    namespace: 'alpha'
   });
   await new Promise((resolve) => setTimeout(resolve, 15));
   assert.equal(store.getState().connectionStatus, 'online');
@@ -254,7 +216,7 @@ test('refreshes on 409 conflict and serializes scope grants', async () => {
   });
   await store.connectCloud({
     baseUrl: 'http://127.0.0.1:8787',
-    token: 'pck_web_tok'
+    namespace: 'alpha'
   });
   sendSyncPush(harness.sockets.at(-1), {
     seq: 21,
@@ -283,12 +245,9 @@ test('refreshes on 409 conflict and serializes scope grants', async () => {
     store.setAgentScopeGrant('@bot', { canRead: true }),
     store.setAgentScopeGrant('@bot', { canWrite: true })
   ]);
-  assert.ok(firstGrant.token);
-  assert.ok(secondGrant.token);
-  const activeAgentTokens = store.getState().tokens.filter(
-    (t) => t.kind === 'agent' && !t.revoked_at
-  );
-  assert.equal(activeAgentTokens.length, 1);
+  assert.equal(firstGrant.canRead, true);
+  assert.equal(firstGrant.canWrite, false);
+  assert.equal(secondGrant.canWrite, true);
   assert.equal(store.getState().agentGrants[0].canRead, true);
   assert.equal(store.getState().agentGrants[0].canWrite, true);
   store.destroy();
@@ -324,6 +283,7 @@ test('recovers from latest_seq reset and halts on 4401 revoke', async () => {
   });
 
   await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(store.getState().namespace, 'default');
   assert.equal(store.getState().lastSeq, 3);
   assert.equal(store.getState().masterEvents.length, 0);
 

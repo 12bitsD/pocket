@@ -54,18 +54,23 @@ function updateTodoFormDom(form, box, fallbackDate) {
     `--at "${escapeHtml(whenText)} ${escapeHtml(time)}"${locked}`;
 }
 
+function resolveEventEnd(form, start) {
+  const rawEnd = form.querySelector('#ev-end')?.value || '10:00';
+  if (toMinutes(rawEnd) <= toMinutes(start)) {
+    return { end: minutesToHhmm(toMinutes(start) + 30), autoFixed: true };
+  }
+  return { end: rawEnd, autoFixed: false };
+}
+
 function updateEventPreviewDom(form, box, fallbackDate) {
   const date = form.querySelector('#ev-date')?.value || fallbackDate;
-  const startRaw = form.querySelector('#ev-start')?.value || '';
-  if (!startRaw) {
+  const start = form.querySelector('#ev-start')?.value || '';
+  if (!start) {
     box.innerHTML = `<b>$</b> todo.set --plain --date ${escapeHtml(date)} ` +
       '(仅待办，不设时间)';
     return;
   }
-  const start = startRaw;
-  const rawEnd = form.querySelector('#ev-end')?.value || '10:00';
-  const autoFixed = toMinutes(rawEnd) <= toMinutes(start);
-  const end = autoFixed ? minutesToHhmm(toMinutes(start) + 30) : rawEnd;
+  const { end, autoFixed } = resolveEventEnd(form, start);
   const rem = form.querySelector('input[name="reminder"]:checked')?.value;
   const repeat = form.querySelector('input[name="repeat"]:checked')?.value;
   const repTag = repeat && repeat !== '不重复'

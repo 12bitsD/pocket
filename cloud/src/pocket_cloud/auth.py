@@ -5,6 +5,9 @@ from uuid import uuid4
 from .crypto import hash_secret
 from .db import write_tx
 from .errors import RpcError
+from .namespace import DEFAULT_NAMESPACE
+
+NAMESPACE_KIND = "namespace"
 
 
 @dataclass(frozen=True)
@@ -14,6 +17,18 @@ class Identity:
     label: str
     scopes: list[str]
     source: str = "local"
+    namespace: str = DEFAULT_NAMESPACE
+
+
+def namespace_identity(namespace: str, source: str) -> Identity:
+    return Identity(
+        token_id=f"ns:{namespace}",
+        kind=NAMESPACE_KIND,
+        label=namespace,
+        scopes=["*"],
+        source=source,
+        namespace=namespace,
+    )
 
 
 async def sync_bootstrap(pool, bootstrap_key: str):

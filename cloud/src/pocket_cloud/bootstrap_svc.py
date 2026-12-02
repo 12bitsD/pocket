@@ -30,7 +30,8 @@ async def read_latest_seq(conn, identity) -> int:
     if "*" not in identity.scopes:
         return 0
     cursor = await conn.execute(
-        "SELECT COALESCE(MAX(seq), 0) FROM sync_log"
+        "SELECT COALESCE(MAX(seq), 0) FROM sync_log WHERE namespace = %s",
+        (identity.namespace,),
     )
     row = await cursor.fetchone()
     return int(row[0]) if row is not None else 0

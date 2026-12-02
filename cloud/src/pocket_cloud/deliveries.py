@@ -21,6 +21,7 @@ STATUS_COMPLETED = "COMPLETED"
 @dataclass(frozen=True)
 class ClaimedDelivery:
     delivery_id: str
+    namespace: str
     todo_id: str
     agent_id: str
     prompt: str
@@ -141,7 +142,7 @@ async def finalize_delivery(
             tx, claim.delivery_id, outcome, now
         )
         if changed:
-            await bump_todo_sync(tx, claim.todo_id, now)
+            await bump_todo_sync(tx, claim.namespace, claim.todo_id, now)
     return new_status
 
 
@@ -221,7 +222,7 @@ async def record_delivery_result(
             await cur.execute(
                 """
                 SELECT status, expires_at, callback_token_hash, todo_id,
-                       result_summary
+                       namespace, result_summary
                 FROM deliveries WHERE delivery_id = %s
                 """,
                 (delivery_id,),
@@ -242,7 +243,7 @@ async def record_delivery_result(
                 """,
                 (delivery_id,),
             )
-            await bump_todo_sync(tx, row["todo_id"], now)
+            await bump_todo_sync(tx, row["namespace"], row["todo_id"], now)
         elif error_to_raise is None:
             todo_id = row["todo_id"]
             await tx.execute(
@@ -254,7 +255,7 @@ async def record_delivery_result(
                 """,
                 (summary, payload_json, now, delivery_id),
             )
-            await bump_todo_sync(tx, todo_id, now)
+            await bump_todo_sync(tx, row["namespace"], todo_id, now)
     if error_to_raise is not None:
         raise error_to_raise
     info = dict(

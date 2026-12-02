@@ -47,7 +47,7 @@ function resumeSocketNow(ctx, makeError, buildWsUrl) {
 function enterBackgroundSuspend(ctx) {
   const session = ctx.getSession();
   if (ctx.stopped || ctx.revoked || ctx.suspended ||
-      !session.baseUrl || !session.token) {
+      !session.baseUrl || !session.namespace) {
     return;
   }
   clearReconnectTimer(ctx);
@@ -114,7 +114,7 @@ function handleSocketClose(ctx, ws, event, deps) {
   }
 }
 
-function wireHandshakeSocket(ctx, ws, token, deps) {
+function wireHandshakeSocket(ctx, ws, deps) {
   const frameDeps = {
     handshake: deps.handshake,
     makeError: deps.makeError,
@@ -128,7 +128,6 @@ function wireHandshakeSocket(ctx, ws, token, deps) {
       }
       ws.send(JSON.stringify({
         type: 'HELLO',
-        token,
         last_seq: deps.handshake.sentLastSeq
       }));
     },
@@ -145,7 +144,7 @@ function wireHandshakeSocket(ctx, ws, token, deps) {
 
 export function openLinkSocket(ctx, makeError, buildWsUrl) {
   const session = ctx.getSession();
-  if (!ctx.WebSocketImpl || !session.baseUrl || !session.token) {
+  if (!ctx.WebSocketImpl || !session.baseUrl || !session.namespace) {
     return Promise.resolve(null);
   }
   if (ctx.wantSuspend) {
@@ -160,13 +159,13 @@ export function openLinkSocket(ctx, makeError, buildWsUrl) {
   ctx.suspended = false;
   clearReconnectTimer(ctx);
   const sentLastSeq = Math.max(0, Math.trunc(Number(session.lastSeq || 0)));
-  const ws = new ctx.WebSocketImpl(buildWsUrl(session.baseUrl));
+  const ws = new ctx.WebSocketImpl(
+    buildWsUrl(session.baseUrl, session.namespace)
+  );
   ctx.ws = ws;
   return new Promise((resolve, reject) => {
     const handshake = createHandshakeState(sentLastSeq, resolve, reject);
-    wireHandshakeSocket(
-      ctx, ws, session.token, { handshake, makeError, buildWsUrl }
-    );
+    wireHandshakeSocket(ctx, ws, { handshake, makeError, buildWsUrl });
   });
 }
 

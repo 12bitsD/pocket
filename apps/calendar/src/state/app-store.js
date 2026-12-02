@@ -11,17 +11,13 @@ import {
   installAppUpdateAction
 } from '../native/update-bridge.js';
 import {
-  createPairingAction,
-  createTokenAction,
   refreshAdminLists,
   revokeAgentAction,
-  revokeTokenByIdAction,
   saveAgentAction,
   setAgentScopeGrantAction
 } from './admin-actions.js';
 import {
   buildInitialState,
-  claimPairingSession,
   connectCloudSession,
   disconnectCloudSession,
   fetchCloudSnapshot,
@@ -29,10 +25,8 @@ import {
   stripSensitiveUrlParams
 } from './cloud-session.js';
 import {
-  claimPairUriAction,
   configureFeishuAction,
   refreshIntegrationsAction,
-  scanAndClaimPairingAction,
   startFeishuOAuthAction,
   syncFeishuNowAction,
   unbindFeishuAction
@@ -87,7 +81,7 @@ function attachStoreClient(ctx, options) {
     reconnectBaseMs: options?.reconnectBaseMs,
     getSession: () => ({
       baseUrl: ctx.state.baseUrl,
-      token: ctx.state.token,
+      namespace: ctx.state.namespace,
       source: ctx.state.identity?.source || (ctx.isNative ? 'local' : 'web'),
       lastSeq: ctx.helloCursor ?? ctx.state.lastSeq
     }),
@@ -145,18 +139,12 @@ const BOUND_ACTIONS = Object.freeze({
   removeTodo: removeTodoAction,
   triggerAgentTodo: triggerAgentTodoAction,
   connectCloud: connectCloudSession,
-  claimPairing: claimPairingSession,
   disconnectCloud: disconnectCloudSession,
-  createPairingCode: createPairingAction,
   saveAgent: saveAgentAction,
   revokeAgent: revokeAgentAction,
   setAgentScopeGrant: setAgentScopeGrantAction,
-  createScopedToken: createTokenAction,
-  revokeToken: revokeTokenByIdAction,
   sendAlarmReceipt: dispatchOrQueueAlarmReceipt,
   refreshAdminSnapshot: refreshAdminLists,
-  scanAndClaimPairing: scanAndClaimPairingAction,
-  claimPairUri: claimPairUriAction,
   refreshIntegrations: refreshIntegrationsAction,
   configureFeishu: configureFeishuAction,
   startFeishuOAuth: startFeishuOAuthAction,
@@ -192,10 +180,6 @@ function buildStoreApi(ctx) {
     setViewState: (patch) => updateViewPatch(ctx, patch),
     setTheme: (theme) => {
       ctx.state = { ...ctx.state, theme };
-      notifySubscribers(ctx);
-    },
-    clearMintedToken: () => {
-      ctx.state = { ...ctx.state, lastMintedToken: null };
       notifySubscribers(ctx);
     },
     refreshMonthRange: (year, month, selectedDate) => refreshMonthRangeAction(
@@ -238,17 +222,18 @@ function handleBootFailure(ctx, err) {
 }
 
 function startInitialCloudBoot(ctx, query) {
-  if (query.cloudUrl && query.token) {
+  if (query.cloudUrl && query.namespace) {
     stripSensitiveUrlParams(query.page);
-    ctx.bootPromise = connectCloudSession(
-      ctx, { baseUrl: query.cloudUrl, token: query.token }
-    ).catch((err) => handleBootFailure(ctx, err));
+    ctx.bootPromise = connectCloudSession(ctx, {
+      baseUrl: query.cloudUrl,
+      namespace: query.namespace
+    }).catch((err) => handleBootFailure(ctx, err));
     return;
   }
   if (ctx.state.mode === 'cloud') {
     ctx.bootPromise = connectCloudSession(ctx, {
       baseUrl: ctx.state.baseUrl,
-      token: ctx.state.token,
+      namespace: ctx.state.namespace,
       source: ctx.state.identity?.source,
       resumeCached: true
     }).catch((err) => handleBootFailure(ctx, err));

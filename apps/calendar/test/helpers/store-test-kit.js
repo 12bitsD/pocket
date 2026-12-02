@@ -6,7 +6,9 @@ export function makeMemoryStorage() {
   const map = new Map();
   return {
     getItem: (key) => (map.has(key) ? map.get(key) : null),
-    setItem: (key, val) => map.set(key, String(val))
+    setItem: (key, val) => map.set(key, String(val)),
+    removeItem: (key) => map.delete(key),
+    dump: () => Object.fromEntries(map)
   };
 }
 
@@ -38,19 +40,27 @@ export function waitForStore(store, predicate, label) {
   });
 }
 
-function handleLockOverrideFrame(ws, msg, state) {
-  state.seq += 1;
+function nsState(state, namespace) {
+  const key = namespace || 'default';
+  if (!state.namespaces[key]) {
+    state.namespaces[key] = { seq: 1, nextId: 0, todos: [], events: [] };
+  }
+  return state.namespaces[key];
+}
+
+function handleLockOverrideFrame(ws, msg, state, ns) {
+  ns.seq += 1;
   const saved = {
     ...msg.todo,
     locked: true,
     alarm_status: msg.todo.assignee === '@me' ? 'QUEUED' : 'NONE',
     revision: 1
   };
-  state.todos.push(saved);
+  ns.todos.push(saved);
   ws.emit('message', {
     data: JSON.stringify({
       type: 'SYNC_PUSH',
-      seq: state.seq,
+      seq: ns.seq,
       entity_type: 'todo',
       entity_id: saved.todo_id,
       action: 'upsert',
@@ -67,8 +77,8 @@ function handleLockOverrideFrame(ws, msg, state) {
   });
 }
 
-function handleAlarmReceiptFrame(ws, msg, state) {
-  const td = state.todos.find((t) => t.todo_id === msg.entity_id);
+function handleAlarmReceiptFrame(ws, msg, state, ns) {
+  const td = ns.todos.find((t) => t.todo_id === msg.entity_id);
   const invalidTodo = msg.entity_type === 'todo' &&
     td && (td.done || !td.enabled);
   if (invalidTodo) {
@@ -95,23 +105,24 @@ function handleAlarmReceiptFrame(ws, msg, state) {
   });
 }
 
-function replyMockSocketFrame(ws, msg, state) {
+function replyMockSocketFrame(ws, msg, state, namespace) {
+  const ns = nsState(state, namespace);
   if (msg.type === 'HELLO') {
     ws.emit('message', {
       data: JSON.stringify({
         type: 'HELLO_ACK',
-        latest_seq: state.seq,
+        latest_seq: ns.seq,
         replayed: 0
       })
     });
     return;
   }
   if (msg.type === 'LOCK_OVERRIDE') {
-    handleLockOverrideFrame(ws, msg, state);
+    handleLockOverrideFrame(ws, msg, state, ns);
     return;
   }
   if (msg.type === 'ALARM_RECEIPT') {
-    handleAlarmReceiptFrame(ws, msg, state);
+    handleAlarmReceiptFrame(ws, msg, state, ns);
   }
 }
 
@@ -119,6 +130,8 @@ function createFakeSocketClass(sockets, wsFrames, state) {
   return class FakeSocket {
     constructor(url) {
       this.url = url;
+      this.namespace = new URL(url).searchParams.get('namespace') ||
+        'default';
       this.listeners = { open: [], message: [], close: [], error: [] };
       sockets.push(this);
       queueMicrotask(() => {
@@ -142,8 +155,10 @@ function createFakeSocketClass(sockets, wsFrames, state) {
 
     send(raw) {
       const msg = JSON.parse(raw);
-      wsFrames.push(msg);
-      queueMicrotask(() => replyMockSocketFrame(this, msg, state));
+      wsFrames.push({ ...msg, namespace: this.namespace });
+      queueMicrotask(() => {
+        replyMockSocketFrame(this, msg, state, this.namespace);
+      });
     }
 
     close(code, reason) {
@@ -155,60 +170,54 @@ function createFakeSocketClass(sockets, wsFrames, state) {
 }
 
 const MOCK_RPC_HANDLERS = Object.freeze({
-  'pairing.claim': () => ({
-    token_id: 'tok_dev_1',
-    token: 'pck_dev_secret',
-    kind: 'device'
-  }),
   'auth.status': () => ({ kind: 'device', label: 'Pixel8', scopes: ['*'] }),
-  'event.list': (params, st) => ({ events: st.events }),
-  'todo.list': (params, st) => ({ todos: st.todos }),
+  'event.list': (params, ns) => ({ events: ns.events }),
+  'todo.list': (params, ns) => ({ todos: ns.todos }),
   'agent.list': () => ({ agents: [] }),
-  'token.list': () => ({ tokens: [] }),
-  'event.set': (params, st) => {
-    st.nextId += 1;
+  'event.set': (params, ns) => {
+    ns.nextId += 1;
     const saved = {
       ...params,
-      event_id: params.event_id || `evt_srv_${st.nextId}`,
+      event_id: params.event_id || `evt_srv_${ns.nextId}`,
       alarm_status: params.reminder_policy === 'alarm' ? 'QUEUED' : 'NONE',
       source: 'local',
       revision: (params.base_revision || 0) + 1,
       updated_at: '2026-11-24T08:00:00Z'
     };
-    const idx = st.events.findIndex((e) => e.event_id === saved.event_id);
+    const idx = ns.events.findIndex((e) => e.event_id === saved.event_id);
     if (idx === -1) {
-      st.events.push(saved);
+      ns.events.push(saved);
     } else {
-      st.events[idx] = saved;
+      ns.events[idx] = saved;
     }
     return saved;
   },
-  'todo.set': (params, st) => {
-    const idx = st.todos.findIndex((t) => t.todo_id === params.todo_id);
+  'todo.set': (params, ns) => {
+    const idx = ns.todos.findIndex((t) => t.todo_id === params.todo_id);
     if (idx !== -1 && params.base_revision !== undefined &&
-        st.todos[idx].revision !== params.base_revision) {
+        ns.todos[idx].revision !== params.base_revision) {
       return { conflict: true };
     }
-    st.nextId += 1;
+    ns.nextId += 1;
     const saved = {
       ...params,
-      todo_id: params.todo_id || `todo_srv_${st.nextId}`,
+      todo_id: params.todo_id || `todo_srv_${ns.nextId}`,
       alarm_status: params.assignee === '@me' && !params.done && params.enabled
         ? 'QUEUED'
         : 'NONE',
-      revision: (idx !== -1 ? st.todos[idx].revision : 0) + 1,
+      revision: (idx !== -1 ? ns.todos[idx].revision : 0) + 1,
       updated_at: '2026-11-24T08:00:00Z'
     };
     if (idx === -1) {
-      st.todos.push(saved);
+      ns.todos.push(saved);
     } else {
-      st.todos[idx] = saved;
+      ns.todos[idx] = saved;
     }
     return saved;
   },
-  'todo.toggle': (params, st) => {
-    const idx = st.todos.findIndex((t) => t.todo_id === params.todo_id);
-    const cur = st.todos[idx];
+  'todo.toggle': (params, ns) => {
+    const idx = ns.todos.findIndex((t) => t.todo_id === params.todo_id);
+    const cur = ns.todos[idx];
     const toggled = {
       ...cur,
       done: true,
@@ -216,7 +225,7 @@ const MOCK_RPC_HANDLERS = Object.freeze({
       alarm_status: 'NONE',
       revision: (cur.revision || 1) + 1
     };
-    st.todos[idx] = toggled;
+    ns.todos[idx] = toggled;
     return toggled;
   }
 });
@@ -227,10 +236,7 @@ export function createDeviceServerHarness() {
   const wsFrames = [];
   const state = {
     networkUp: true,
-    seq: 1,
-    nextId: 0,
-    todos: [],
-    events: []
+    namespaces: {}
   };
   const socketCtor = createFakeSocketClass(sockets, wsFrames, state);
   const fetchImpl = async (url, init) => {
@@ -238,10 +244,12 @@ export function createDeviceServerHarness() {
       throw new TypeError('Network unreachable');
     }
     const method = url.split('/v1/rpc/')[1];
+    const namespace = init.headers?.['X-Pocket-Namespace'] || 'default';
     const body = JSON.parse(init.body);
-    rpcLog.push({ method, params: body.params });
+    rpcLog.push({ method, params: body.params, namespace });
+    const ns = nsState(state, namespace);
     const handler = MOCK_RPC_HANDLERS[method];
-    const data = handler ? handler(body.params, state) : {};
+    const data = handler ? handler(body.params, ns) : {};
     if (data?.conflict) {
       return makeJsonResponse(409, {
         error: { code: 'REVISION_CONFLICT', message: 'Stale base_revision' }

@@ -1,33 +1,6 @@
 import { escapeHtml } from '../domain/date-time.js';
 import { TODO_PRESET_TAGS, normalizeTodoTags } from '../domain/todo-model.js';
 
-export function buildPairBoxHtml(activePairing) {
-  if (!activePairing) {
-    return '';
-  }
-  const code = escapeHtml(activePairing.code);
-  const uri = escapeHtml(activePairing.pair_uri || '');
-  const qrHtml = activePairing.qr_svg
-    ? `<div class="pair-qr" aria-label="扫码配对二维码">${activePairing.qr_svg}</div>`
-    : '';
-  const copyUriBtn = uri
-    ? `<button class="cmd-quiet outlined mini" type="button" ` +
-      `data-copy-token="${uri}">复制扫码链接</button>`
-    : '';
-  return `<div class="pair-box">
-      ${qrHtml}
-      <div class="pair-meta-col">
-        <span class="pair-code">${code}</span>
-        <span class="jc-spec">手机扫码直连 · 5m 内有效</span>
-        <div class="inline-actions">
-          <button class="cmd-quiet outlined mini" type="button"
-            data-copy-token="${code}">复制配对码</button>
-          ${copyUriBtn}
-        </div>
-      </div>
-    </div>`;
-}
-
 function formatSyncShortTime(iso) {
   if (!iso) {
     return '尚未同步';
@@ -156,41 +129,4 @@ export function buildTodoTagPickerHtml(state, selectedTags, disAttr) {
       placeholder="自定义标签（空格分隔，如 采购 复盘）"
       value="${rawVal}" autocomplete="off">
   </div>`;
-}
-
-export function buildTokensFoldHtml(state, canAdmin, openFolds) {
-  if (!canAdmin) {
-    return '';
-  }
-  const activeTokens = state.tokens.filter((tok) => !tok.revoked_at);
-  const rows = activeTokens.map((tok) => {
-    const scopes = escapeHtml((tok.scopes || []).join(', '));
-    const kind = escapeHtml(tok.kind);
-    const id = escapeHtml(tok.token_id);
-    const revokeBtn = tok.kind !== 'bootstrap'
-      ? `<button class="cmd-quiet outlined mini" type="button" ` +
-        `data-revoke-token="${id}">吊销</button>`
-      : '<code>MASTER</code>';
-    return `<div class="row compact">
-      <span>
-        <span class="row-title">
-          ${escapeHtml(tok.label)}
-          <span class="mark-tag neutral">${kind}</span>
-        </span>
-        <span class="row-meta">${scopes}</span>
-      </span>
-      ${revokeBtn}
-    </div>`;
-  }).join('');
-  const openAttr = openFolds?.has('tokens') ? 'open' : '';
-  return `<details class="fold" data-fold-id="tokens" ${openAttr}>
-    <summary><span>TOKENS &amp; DEVICES (${activeTokens.length})</span></summary>
-    <div class="stack-sm fold-body">
-      <div class="inline-actions">
-        <button class="cmd-quiet outlined mini" type="button"
-          data-mint-web-token>+ 签发 Web 令牌</button>
-      </div>
-      <div class="rows">${rows}</div>
-    </div>
-  </details>`;
 }

@@ -181,7 +181,7 @@ test('cold login uses 1 sync.bootstrap HTTP call and warm boot uses 0',
     });
     await coldStore.connectCloud({
       baseUrl: 'http://127.0.0.1:8787',
-      token: 'pck_mobile_1'
+      namespace: 'mobile'
     });
     assert.equal(harness.rpcLog.length, 1);
     assert.equal(harness.rpcLog[0].method, 'sync.bootstrap');
@@ -242,7 +242,7 @@ test('suspends WS in background and pauses retry timers when offline',
     });
     await store.connectCloud({
       baseUrl: 'http://127.0.0.1:8787',
-      token: 'pck_mobile_bg'
+      namespace: 'mobile'
     });
     const firstSocket = harness.sockets.at(-1);
 
@@ -287,7 +287,7 @@ test('memoizes selectors and coalesces rapid localStorage writes',
     });
     await store.connectCloud({
       baseUrl: 'http://127.0.0.1:8787',
-      token: 'pck_memo'
+      namespace: 'memo'
     });
     await Promise.resolve();
     const writesAfterBoot = storage.getWrites();

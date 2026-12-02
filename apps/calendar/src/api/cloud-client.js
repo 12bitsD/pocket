@@ -9,11 +9,24 @@ import {
 const READ_METHODS = Object.freeze([
   'auth.status',
   'sync.bootstrap',
-  'token.list',
   'agent.list',
   'event.list',
   'todo.list'
 ]);
+
+const NAMESPACE_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+export function normalizeNamespace(raw) {
+  const ns = String(raw || '').trim().toLowerCase();
+  if (!NAMESPACE_RE.test(ns)) {
+    throw new CloudRpcError(
+      400,
+      'INVALID_NAMESPACE',
+      'Namespace 需为小写字母/数字开头，可含 _ 和 -，最长 32 位'
+    );
+  }
+  return ns;
+}
 
 export class CloudRpcError extends Error {
   constructor(status, code, message) {
@@ -29,20 +42,24 @@ function makeRpcError(status, code, message) {
 }
 
 export function normalizeBaseUrl(rawUrl) {
-  const trimmed = String(rawUrl || '').trim().replace(/\/+$/, '');
+  let trimmed = String(rawUrl || '').trim().replace(/\/+$/, '');
   if (!trimmed) {
     return '';
   }
   if (!/^https?:\/\//i.test(trimmed)) {
-    throw new CloudRpcError(400, 'INVALID_URL', 'Cloud URL must be http(s)');
+    if (!/^[a-z0-9.-]+(:\d+)?$/i.test(trimmed)) {
+      throw new CloudRpcError(400, 'INVALID_URL', 'Cloud URL must be http(s)');
+    }
+    trimmed = `http://${trimmed}`;
   }
   return trimmed;
 }
 
-export function buildWsUrl(baseUrl) {
+export function buildWsUrl(baseUrl, namespace) {
   const clean = normalizeBaseUrl(baseUrl);
   const wsBase = clean.replace(/^http/i, 'ws');
-  return `${wsBase}/v1/link`;
+  const ns = encodeURIComponent(namespace || '');
+  return `${wsBase}/v1/link?namespace=${ns}`;
 }
 
 function makeRequestId() {
@@ -64,9 +81,9 @@ async function parseJsonSafe(response) {
 
 function buildRpcInit(method, params, session, callOpts) {
   const headers = { 'Content-Type': 'application/json' };
-  const token = callOpts?.token ?? session.token;
-  if (!callOpts?.publicCall && token) {
-    headers.Authorization = `Bearer ${token}`;
+  const namespace = callOpts?.namespace ?? session.namespace;
+  if (namespace) {
+    headers['X-Pocket-Namespace'] = namespace;
   }
   const body = {
     params: params || {},
@@ -81,18 +98,10 @@ function buildRpcInit(method, params, session, callOpts) {
 async function executeRpc(ctx, method, params, callOpts) {
   const session = ctx.getSession();
   const baseUrl = normalizeBaseUrl(callOpts?.baseUrl ?? session.baseUrl);
-  const token = callOpts?.token ?? session.token;
   const init = buildRpcInit(method, params, session, callOpts);
   const res = await ctx.fetchImpl(`${baseUrl}/v1/rpc/${method}`, init);
   const payload = await parseJsonSafe(res);
   if (!res.ok) {
-    const isSessionAuth = !callOpts?.publicCall && token &&
-      token === session.token;
-    if (res.status === 401 && isSessionAuth) {
-      ctx.revoked = true;
-      clearTimeout(ctx.timer);
-      ctx.onStatusChange?.({ status: 'revoked', code: 401 });
-    }
     const code = payload?.error?.code || 'HTTP_ERROR';
     const message = payload?.error?.message || `HTTP ${res.status}`;
     throw new CloudRpcError(res.status, code, message);
@@ -104,8 +113,8 @@ async function executeGetLatestApp(ctx) {
   const session = ctx.getSession();
   const baseUrl = normalizeBaseUrl(session.baseUrl);
   const headers = {};
-  if (session.token) {
-    headers.Authorization = `Bearer ${session.token}`;
+  if (session.namespace) {
+    headers['X-Pocket-Namespace'] = session.namespace;
   }
   const res = await ctx.fetchImpl(`${baseUrl}/v1/app/latest`, {
     method: 'GET',

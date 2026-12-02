@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 import httpx
 import uvicorn
 
-from eval_step1 import EvalContext, RpcRequest, claim_device_token, rpc_call
+from eval_step1 import EvalContext, RpcRequest, rpc_call
 from pocket_cloud.cli import run as run_cli
 
 CLI_JSON = "--json"
@@ -131,11 +131,9 @@ async def verify_events_and_cli(
 async def verify_cloud_locked(
     ctx: EvalContext, client: httpx.AsyncClient
 ) -> None:
-    dev_token = await claim_device_token(ctx, client, "EvalDev2")
     deny_req = RpcRequest(
         RPC_TODO_SET,
         dict(text="Web cannot lock", locked=True),
-        token=ctx.bootstrap_key,
         source="web",
     )
     denied = await rpc_call(client, deny_req)
@@ -148,32 +146,26 @@ async def verify_cloud_locked(
     )
     dev_created = await rpc_call(
         client,
-        RpcRequest(RPC_TODO_SET, lock_params, token=dev_token, source="local"),
+        RpcRequest(RPC_TODO_SET, lock_params, source="local"),
     )
     todo_id = dev_created.json()["data"]["todo_id"]
     web_tog = await rpc_call(
         client,
-        RpcRequest(
-            "todo.toggle", dict(todo_id=todo_id),
-            token=ctx.bootstrap_key, source="web",
-        ),
+        RpcRequest("todo.toggle", dict(todo_id=todo_id), source="web"),
     )
     assert web_tog.status_code == 409
     dev_tog = await rpc_call(
         client,
-        RpcRequest(
-            "todo.toggle", dict(todo_id=todo_id),
-            token=dev_token, source="local",
-        ),
+        RpcRequest("todo.toggle", dict(todo_id=todo_id), source="local"),
     )
     assert dev_tog.status_code == 200 and dev_tog.json()["data"]["done"] is True
 
 
 async def wait_for_todo_summary(
-    client: httpx.AsyncClient, *, token: str, todo_id: str, expected: str
+    client: httpx.AsyncClient, *, todo_id: str, expected: str
 ) -> dict:
     for _ in range(45):
-        res = await rpc_call(client, RpcRequest("todo.list", token=token))
+        res = await rpc_call(client, RpcRequest("todo.list"))
         todos = res.json()["data"]["todos"]
         matched = [item for item in todos if item["todo_id"] == todo_id]
         if matched and matched[0]["result_summary"] == expected:
@@ -198,7 +190,6 @@ async def check_scheduled_503_retry(
                 once_date=past.date().isoformat(),
                 timezone="UTC",
             ),
-            token=ctx.bootstrap_key,
         ),
     )
     due_id = due_res.json()["data"]["todo_id"]
@@ -206,7 +197,6 @@ async def check_scheduled_503_retry(
 
     completed = await wait_for_todo_summary(
         client,
-        token=ctx.bootstrap_key,
         todo_id=due_id,
         expected="Mock executed: Auto retry job",
     )
@@ -220,33 +210,22 @@ async def check_scheduled_503_retry(
 async def verify_locked_trigger_guard(
     ctx: EvalContext, client: httpx.AsyncClient, todo_id: str
 ) -> None:
-    dev_tok = await claim_device_token(ctx, client, "LockedTrigPhone")
     base = dict(
         todo_id=todo_id, text="Manual trigger check", assignee=STEP2_BOT,
         schedule_kind="daily", time_hhmm="23:45", timezone="Asia/Shanghai",
     )
     await rpc_call(
         client,
-        RpcRequest(
-            RPC_TODO_SET, dict(base, locked=True), token=dev_tok, source="local"
-        ),
+        RpcRequest(RPC_TODO_SET, dict(base, locked=True), source="local"),
     )
     blocked = await rpc_call(
         client,
-        RpcRequest(
-            "todo.trigger", dict(todo_id=todo_id),
-            token=ctx.bootstrap_key, source="web",
-        ),
+        RpcRequest("todo.trigger", dict(todo_id=todo_id), source="web"),
     )
     assert blocked.status_code == 409
     await rpc_call(
         client,
-        RpcRequest(
-            RPC_TODO_SET,
-            dict(base, locked=False),
-            token=dev_tok,
-            source="local",
-        ),
+        RpcRequest(RPC_TODO_SET, dict(base, locked=False), source="local"),
     )
 
 
@@ -266,7 +245,6 @@ async def check_cli_todo_and_trigger(
     assert trig["status"] == "COMPLETED" and trig["http_status"] == 202
     await wait_for_todo_summary(
         client,
-        token=ctx.bootstrap_key,
         todo_id=todo_id,
         expected="Mock executed: Manual trigger check",
     )

@@ -133,7 +133,7 @@ export async function installAppUpdateAction(ctx) {
   const url = `${baseUrl}${release.download_path}`;
   return plugin.installAppUpdate({
     url,
-    token: ctx.state.token || '',
+    namespace: ctx.state.namespace || '',
     sha256: release.sha256 || '',
     versionName: release.version_name || ''
   });

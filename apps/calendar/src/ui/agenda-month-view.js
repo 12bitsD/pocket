@@ -88,12 +88,20 @@ function buildEventRowHtml(ev, nowMs, ctx, leftLabel) {
   </article>`;
 }
 
+function resolveTodoDotCls(todo) {
+  if (todo.assignee === '@me') {
+    return 'alarm';
+  }
+  if (todo.last_delivery_status === 'COMPLETED') {
+    return 'ok';
+  }
+  return '';
+}
+
 function buildTodoAgendaRowHtml(todo, nowMs, ctx, iso, leftLabel) {
   const timed = todo.assignee !== 'none' && Boolean(todo.time_hhmm);
   const past = timed && localDateTimeMs(iso, todo.time_hhmm) < nowMs;
-  const dotCls = todo.assignee === '@me'
-    ? 'alarm'
-    : todo.last_delivery_status === 'COMPLETED' ? 'ok' : '';
+  const dotCls = resolveTodoDotCls(todo);
   const timeText = timed ? todo.time_hhmm : '待办';
   const id = escapeHtml(todo.todo_id);
   const detail = ctx.expandedKey === `todo:${todo.todo_id}`

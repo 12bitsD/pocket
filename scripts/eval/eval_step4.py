@@ -8,7 +8,7 @@ import httpx
 
 from eval_step1 import EvalContext, RpcRequest, rpc_call
 from eval_step2 import MockAgentState, start_mock_server, stop_mock_server
-from eval_step3 import build_ws_url, issue_web_token, open_synced_ws, ws_recv
+from eval_step3 import namespace_ws_url, open_synced_ws, ws_recv
 
 ASSET_ATTR_RE = re.compile(r"""(?:src|href)=["']([^"']+)["']""")
 
@@ -45,7 +45,10 @@ async def verify_cors_preflight(client: httpx.AsyncClient) -> None:
         (
             ("Origin", "http://localhost:5173"),
             ("Access-Control-Request-Method", "POST"),
-            ("Access-Control-Request-Headers", "Authorization, Content-Type"),
+            (
+                "Access-Control-Request-Headers",
+                "Authorization, Content-Type, X-Pocket-Namespace",
+            ),
         )
     )
     resp = await client.options("/v1/rpc/todo.set", headers=headers)
@@ -55,6 +58,7 @@ async def verify_cors_preflight(client: httpx.AsyncClient) -> None:
     assert allow_origin in ("*", "http://localhost:5173")
     assert "authorization" in allow_headers
     assert "content-type" in allow_headers
+    assert "x-pocket-namespace" in allow_headers
 
 
 async def wait_for_ws_summary(
@@ -75,7 +79,7 @@ async def wait_for_ws_summary(
 
 
 async def setup_web_agent_todo(
-    client: httpx.AsyncClient, web_tok: str, port: int, secret: str
+    client: httpx.AsyncClient, port: int, secret: str
 ) -> str:
     agent_res = await rpc_call(
         client,
@@ -87,7 +91,6 @@ async def setup_web_agent_todo(
                 endpoint_url="http://127.0.0.1:%d" % port,
                 credential=secret,
             ),
-            token=web_tok,
             source="web",
         ),
     )
@@ -103,7 +106,6 @@ async def setup_web_agent_todo(
                 time_hhmm="23:50",
                 timezone="Asia/Shanghai",
             ),
-            token=web_tok,
             source="web",
         ),
     )
@@ -114,19 +116,17 @@ async def setup_web_agent_todo(
 async def run_web_agent_flow(
     ctx: EvalContext, client: httpx.AsyncClient, port: int, secret: str
 ) -> None:
-    web_tok = await issue_web_token(ctx, client, "Step4WebConsole")
-    ws_url = build_ws_url(ctx.base_url)
+    ws_url = namespace_ws_url(ctx.base_url)
     web_ws, _, ack = await open_synced_ws(
-        ws_url=ws_url, token=web_tok, last_seq=0
+        ws_url=ws_url, last_seq=0, source="web"
     )
     try:
-        todo_id = await setup_web_agent_todo(client, web_tok, port, secret)
+        todo_id = await setup_web_agent_todo(client, port, secret)
         trig_res = await rpc_call(
             client,
             RpcRequest(
                 "todo.trigger",
                 dict(todo_id=todo_id),
-                token=web_tok,
                 source="web",
             ),
         )

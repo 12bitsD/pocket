@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 import json
+from urllib.parse import urlencode
 
 import httpx
 import websockets
@@ -12,15 +13,14 @@ from eval_step1 import (
     EvalContext,
     RpcRequest,
     claim_device_pair,
-    claim_device_token,
     rpc_call,
 )
 from pocket_cloud.cli import run as run_cli
-from pocket_cloud.cli_sync import build_ws_url
 
 RPC_TODO_SET = "todo.set"
 STATUS_EXECUTED = "EXECUTED"
 STATUS_QUEUED = "QUEUED"
+EVAL_NAMESPACE = "default"
 
 
 async def ws_send(ws, payload: dict) -> None:
@@ -32,11 +32,28 @@ async def ws_recv(ws, timeout: float = 5.0) -> dict:
     return json.loads(raw)
 
 
+def namespace_ws_url(base_url: str, namespace: str = EVAL_NAMESPACE) -> str:
+    clean = base_url.rstrip("/")
+    if clean.startswith("https://"):
+        clean = "wss://" + clean.removeprefix("https://")
+    elif clean.startswith("http://"):
+        clean = "ws://" + clean.removeprefix("http://")
+    elif not clean.startswith(("ws://", "wss://")):
+        clean = "ws://" + clean
+    return f"{clean}/v1/link?{urlencode(dict(namespace=namespace))}"
+
+
 async def open_synced_ws(
-    *, ws_url: str, token: str, last_seq: int
+    *, ws_url: str, last_seq: int, token: str | None = None,
+    source: str | None = None,
 ) -> tuple[object, list[dict], dict]:
     ws = await websockets.connect(ws_url)
-    await ws_send(ws, dict(type="HELLO", token=token, last_seq=last_seq))
+    hello: dict = dict(type="HELLO", last_seq=last_seq)
+    if token is not None:
+        hello["token"] = token
+    if source is not None:
+        hello["source"] = source
+    await ws_send(ws, hello)
     replayed = []
     while True:
         frame = await ws_recv(ws)
@@ -48,6 +65,7 @@ async def open_synced_ws(
 async def issue_web_token(
     ctx: EvalContext, client: httpx.AsyncClient, label: str
 ) -> str:
+    # Retained admin surface: token.create still requires the bootstrap key.
     res = await rpc_call(
         client,
         RpcRequest(
@@ -60,15 +78,13 @@ async def issue_web_token(
     return res.json()["data"]["token"]
 
 
-async def fetch_latest_seq(ws_url: str, token: str) -> int:
-    ws, _, ack = await open_synced_ws(ws_url=ws_url, token=token, last_seq=0)
+async def fetch_latest_seq(ws_url: str) -> int:
+    ws, _, ack = await open_synced_ws(ws_url=ws_url, last_seq=0)
     await ws.close()
     return ack["latest_seq"]
 
 
-async def create_future_me_todo(
-    client: httpx.AsyncClient, web_tok: str
-) -> str:
+async def create_future_me_todo(client: httpx.AsyncClient) -> str:
     future_day = (datetime.now(timezone.utc) + timedelta(days=2)).date()
     created = await rpc_call(
         client,
@@ -82,7 +98,6 @@ async def create_future_me_todo(
                 once_date=future_day.isoformat(),
                 timezone="UTC",
             ),
-            token=web_tok,
             source="web",
         ),
     )
@@ -119,17 +134,15 @@ async def assert_receipt_roundtrip(
 async def verify_offline_catchup_and_alarm_receipt(
     ctx: EvalContext, client: httpx.AsyncClient
 ) -> None:
-    ws_url = build_ws_url(ctx.base_url)
-    base_seq = await fetch_latest_seq(ws_url, ctx.bootstrap_key)
-    phone_tok = await claim_device_token(ctx, client, "Step3AlarmPhone")
-    web_tok = await issue_web_token(ctx, client, "Step3WebClient")
-    todo_id = await create_future_me_todo(client, web_tok)
+    ws_url = namespace_ws_url(ctx.base_url)
+    base_seq = await fetch_latest_seq(ws_url)
+    todo_id = await create_future_me_todo(client)
 
     web_ws, _, web_ack = await open_synced_ws(
-        ws_url=ws_url, token=web_tok, last_seq=base_seq
+        ws_url=ws_url, last_seq=base_seq, source="web"
     )
     phone_ws, phone_replayed, _ = await open_synced_ws(
-        ws_url=ws_url, token=phone_tok, last_seq=base_seq
+        ws_url=ws_url, last_seq=base_seq, source="local"
     )
     try:
         assert web_ack["replayed"] >= 1
@@ -144,8 +157,8 @@ async def verify_offline_catchup_and_alarm_receipt(
 async def verify_past_due_auto_missed(
     ctx: EvalContext, client: httpx.AsyncClient
 ) -> None:
-    ws_url = build_ws_url(ctx.base_url)
-    base_seq = await fetch_latest_seq(ws_url, ctx.bootstrap_key)
+    ws_url = namespace_ws_url(ctx.base_url)
+    base_seq = await fetch_latest_seq(ws_url)
     yesterday = (datetime.now(timezone.utc) - timedelta(days=1)).date()
     created = await rpc_call(
         client,
@@ -159,14 +172,13 @@ async def verify_past_due_auto_missed(
                 once_date=yesterday.isoformat(),
                 timezone="UTC",
             ),
-            token=ctx.bootstrap_key,
         ),
     )
     todo_id = created.json()["data"]["todo_id"]
     assert created.json()["data"]["alarm_status"] == STATUS_QUEUED
 
     ws, replayed, _ = await open_synced_ws(
-        ws_url=ws_url, token=ctx.bootstrap_key, last_seq=base_seq
+        ws_url=ws_url, last_seq=base_seq, source="local"
     )
     await ws.close()
     for_todo = [item for item in replayed if item["entity_id"] == todo_id]
@@ -210,14 +222,10 @@ async def assert_override_exchange(
 async def verify_lock_override_and_forbidden(
     ctx: EvalContext, client: httpx.AsyncClient
 ) -> None:
-    ws_url = build_ws_url(ctx.base_url)
-    phone_tok = await claim_device_token(ctx, client, "Step3LockPhone")
-    web_tok = await issue_web_token(ctx, client, "Step3LockWeb")
+    ws_url = namespace_ws_url(ctx.base_url)
     created = await rpc_call(
         client,
-        RpcRequest(
-            RPC_TODO_SET, dict(text="Cloud draft"), token=web_tok, source="web"
-        ),
+        RpcRequest(RPC_TODO_SET, dict(text="Cloud draft"), source="web"),
     )
     todo_id = created.json()["data"]["todo_id"]
     await rpc_call(
@@ -225,16 +233,17 @@ async def verify_lock_override_and_forbidden(
         RpcRequest(
             RPC_TODO_SET,
             dict(todo_id=todo_id, text="Cloud edited", base_revision=1),
-            token=web_tok,
             source="web",
         ),
     )
-    base_seq = await fetch_latest_seq(ws_url, ctx.bootstrap_key)
+    base_seq = await fetch_latest_seq(ws_url)
+    # Retained token surface: a web-kind token still may not LOCK_OVERRIDE.
+    web_tok = await issue_web_token(ctx, client, "Step3LockWeb")
     web_ws, _, _ = await open_synced_ws(
-        ws_url=ws_url, token=web_tok, last_seq=base_seq
+        ws_url=ws_url, last_seq=base_seq, token=web_tok
     )
     phone_ws, _, _ = await open_synced_ws(
-        ws_url=ws_url, token=phone_tok, last_seq=base_seq
+        ws_url=ws_url, last_seq=base_seq, source="local"
     )
     try:
         await assert_override_exchange(todo_id, base_seq, web_ws, phone_ws)
@@ -246,8 +255,10 @@ async def verify_lock_override_and_forbidden(
 async def verify_token_revoke_kicks_ws(
     ctx: EvalContext, client: httpx.AsyncClient
 ) -> None:
-    ws_url = build_ws_url(ctx.base_url)
-    base_seq = await fetch_latest_seq(ws_url, ctx.bootstrap_key)
+    # Retained admin surface: pairing-issued device tokens are still revoked
+    # via token.revoke and active sockets are kicked with 4401.
+    ws_url = namespace_ws_url(ctx.base_url)
+    base_seq = await fetch_latest_seq(ws_url)
     token_id, phone_tok = await claim_device_pair(
         ctx, client, "Step3RevokePhone"
     )

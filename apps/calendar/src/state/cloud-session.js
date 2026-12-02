@@ -1,4 +1,7 @@
-import { normalizeBaseUrl } from '../api/cloud-client.js';
+import {
+  normalizeBaseUrl,
+  normalizeNamespace
+} from '../api/cloud-client.js';
 import {
   dateViewPatch,
   localDateIso
@@ -20,7 +23,8 @@ import {
 import {
   applySyncBatch,
   hasScope,
-  loadPersistedState,
+  loadNamespaceState,
+  loadPersistedBundle,
   parseUrlBootstrap
 } from './sync-reducer.js';
 
@@ -73,8 +77,10 @@ function canResumeWarmSession(ctx, opts, same) {
   );
 }
 
-function applyColdSessionState(ctx, auth, boot, same) {
-  const prevSeq = same ? ctx.state.lastSeq : 0;
+function applyColdSessionState(ctx, auth, boot, same, cachedTarget) {
+  const prevSeq = same
+    ? ctx.state.lastSeq
+    : Number(cachedTarget?.lastSeq || 0);
   const initSeq = boot.hasLatestSeq
     ? Math.max(prevSeq, boot.latestSeq)
     : prevSeq;
@@ -83,10 +89,12 @@ function applyColdSessionState(ctx, auth, boot, same) {
     mode: 'cloud',
     connectionStatus: 'connecting',
     baseUrl: auth.baseUrl,
-    token: auth.token,
+    namespace: auth.namespace,
     identity: boot.identity,
     lastSeq: initSeq,
-    offlineQueue: same ? ctx.state.offlineQueue : EMPTY_OFFLINE_QUEUE,
+    offlineQueue: same
+      ? ctx.state.offlineQueue
+      : normalizeOfflineQueue(cachedTarget?.offlineQueue),
     ...boot.snapshot
   };
   ctx.state = reapplyOfflineOverlay(baseState);
@@ -99,11 +107,12 @@ function applyColdSessionState(ctx, auth, boot, same) {
 
 export async function connectCloudSession(ctx, opts) {
   const baseUrl = normalizeBaseUrl(opts?.baseUrl);
-  const token = String(opts?.token || '').trim();
+  const namespace = normalizeNamespace(opts?.namespace);
   ctx.sessionEpoch += 1;
   const epoch = ctx.sessionEpoch;
   ctx.client.disconnect();
-  const same = ctx.state.baseUrl === baseUrl && ctx.state.token === token;
+  const same = ctx.state.baseUrl === baseUrl &&
+    ctx.state.namespace === namespace;
   if (canResumeWarmSession(ctx, opts, same)) {
     ctx.state = { ...ctx.state, mode: 'cloud', connectionStatus: 'connecting' };
     ctx.notify();
@@ -113,12 +122,27 @@ export async function connectCloudSession(ctx, opts) {
     });
     return ctx.getPublicState();
   }
-  const boot = await loadColdBootstrap(ctx, baseUrl, token, opts);
+  const cachedTarget = same
+    ? null
+    : loadNamespaceState(ctx.storage, namespace);
+  // Cold bootstrap must not touch ctx.state: until the target snapshot is
+  // applied, state (and any persistence it triggers) still belongs to the
+  // previous namespace. The namespace rides on callOpts instead.
+  let boot = null;
+  try {
+    boot = await loadColdBootstrap(ctx, baseUrl, namespace, opts);
+  } catch (err) {
+    if (ctx.sessionEpoch === epoch && ctx.state.mode === 'cloud' &&
+        ctx.state.identity) {
+      ctx.client.scheduleRetry();
+    }
+    throw err;
+  }
   if (ctx.sessionEpoch !== epoch) {
     return ctx.getPublicState();
   }
   const cursorSpec = applyColdSessionState(
-    ctx, { baseUrl, token }, boot, same
+    ctx, { baseUrl, namespace }, boot, same, cachedTarget
   );
   ctx.notify();
   await openAndSyncLink(ctx, epoch, cursorSpec);
@@ -183,21 +207,6 @@ export function handleHelloAckSession(ctx, ack) {
   return trackPendingHelloTask(ctx, flushOfflineQueue(ctx));
 }
 
-export async function claimPairingSession(ctx, opts) {
-  const baseUrl = normalizeBaseUrl(opts?.baseUrl || ctx.state.baseUrl);
-  const code = String(opts?.code || '').trim();
-  const name = opts?.name || 'Pocket Phone';
-  const claimed = await ctx.client.callRpc(
-    'pairing.claim',
-    { code, name },
-    { baseUrl, publicCall: true, source: 'local' }
-  );
-  await connectCloudSession(
-    ctx, { baseUrl, token: claimed.token, source: 'local' }
-  );
-  return claimed;
-}
-
 export function disconnectCloudSession(ctx) {
   ctx.sessionEpoch += 1;
   ctx.syncBuffer = null;
@@ -209,11 +218,9 @@ export function disconnectCloudSession(ctx) {
     mode: 'demo',
     connectionStatus: 'demo',
     baseUrl: '',
-    token: '',
+    namespace: '',
     identity: null,
     lastSeq: 0,
-    activePairing: null,
-    lastMintedToken: null,
     integrations: [],
     appUpdate: null,
     appUpdateDismissed: false,
@@ -223,22 +230,24 @@ export function disconnectCloudSession(ctx) {
   ctx.notify();
 }
 
-function selectCachedConnection(cached) {
-  if (cached?.mode === 'cloud' && cached.baseUrl && cached.token) {
+function selectCachedConnection(bundle) {
+  const link = bundle?.link;
+  const data = bundle?.data;
+  if (link?.mode === 'cloud' && link.baseUrl && link.namespace) {
     return {
       mode: 'cloud',
       connectionStatus: 'offline',
-      baseUrl: cached.baseUrl,
-      token: cached.token,
-      identity: cached.identity || null,
-      lastSeq: Number(cached.lastSeq || 0)
+      baseUrl: link.baseUrl,
+      namespace: link.namespace,
+      identity: data?.identity || null,
+      lastSeq: Number(data?.lastSeq || 0)
     };
   }
   return {
     mode: 'demo',
     connectionStatus: 'demo',
     baseUrl: '',
-    token: '',
+    namespace: '',
     identity: null,
     lastSeq: 0
   };
@@ -246,15 +255,16 @@ function selectCachedConnection(cached) {
 
 export function buildInitialState(options, clock) {
   const todayIso = localDateIso(0, clock());
-  const cached = loadPersistedState(options?.storage);
+  const bundle = loadPersistedBundle(options?.storage);
   const query = parseUrlBootstrap(options?.initialQuery);
   const demo = createDemoSeed(todayIso);
-  const conn = selectCachedConnection(cached);
+  const conn = selectCachedConnection(bundle);
+  const cached = bundle?.data;
   return {
     query,
     state: {
       ...conn,
-      theme: query.theme || cached?.theme || 'white',
+      theme: query.theme || bundle?.link?.theme || 'white',
       motionOff: query.motionOff,
       page: query.page,
       lastMainPage: query.page === 'settings' ? 'agenda' : query.page,
@@ -262,12 +272,9 @@ export function buildInitialState(options, clock) {
       masterEvents: cached?.masterEvents || demo.masterEvents,
       todos: cached?.todos || demo.todos,
       agents: cached?.agents || demo.agents,
-      tokens: cached?.tokens || [],
       integrations: [],
       offlineQueue: normalizeOfflineQueue(cached?.offlineQueue),
-      nativePermissions: null,
-      activePairing: null,
-      lastMintedToken: null
+      nativePermissions: null
     }
   };
 }

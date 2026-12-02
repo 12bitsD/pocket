@@ -20,7 +20,6 @@ import {
   buildTodoDialogHtml
 } from './ui/dialogs.js';
 import {
-  attachPairDeepLinkHandler,
   buildInitialUiState,
   closeMoreMenu,
   handleFoldToggle,
@@ -353,7 +352,6 @@ export function createCalendarApp(doc, store) {
   bindTopChromeListeners(ui);
   bindPaneAndFormEvents(ui);
   bindGlobalShortcuts(ui);
-  attachPairDeepLinkHandler(ui);
   const detachMobile = attachMobileUx(ui, {
     onNavigate: (page) => navigateToPage(ui, page, { replaceHistory: true }),
     onMonthDelta: (delta) => stepCalendarRange(
@@ -385,7 +383,7 @@ function bootBrowserApp() {
     window.addEventListener('popstate', (ev) => {
       store.setViewState({ page: ev.state?.page || 'agenda' });
     });
-    if (!boot.cloudUrl && !boot.token) {
+    if (!boot.cloudUrl && !boot.namespace) {
       window.history.replaceState(
         { page: boot.page }, '', `?page=${boot.page}`
       );

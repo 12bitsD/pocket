@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from croniter import croniter
 
+from .auth import NAMESPACE_KIND
 from .errors import RpcError
 from .validators import (
     parse_bool_field,
@@ -74,10 +75,13 @@ def window_from_row(row: dict) -> ScheduleWindow | None:
 
 
 def is_local_device(identity) -> bool:
+    # In no-auth namespace mode there is no device token; a namespace
+    # identity claiming the local source is trusted for lock overrides,
+    # but only inside its own namespace (queries are namespace-scoped).
     return (
         identity is not None
-        and identity.kind == "device"
         and identity.source == "local"
+        and identity.kind in ("device", NAMESPACE_KIND)
     )
 
 

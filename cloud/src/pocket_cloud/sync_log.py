@@ -17,6 +17,7 @@ class SyncEntry:
     action: str
     revision: int
     payload: dict
+    namespace: str = "default"
 
 
 def make_bounded_queue() -> asyncio.Queue:
@@ -27,6 +28,7 @@ def make_bounded_queue() -> asyncio.Queue:
 class Subscriber:
     token_id: str
     websocket: object
+    namespace: str = "default"
     queue: asyncio.Queue = field(default_factory=make_bounded_queue)
     kicked: bool = False
 
@@ -44,8 +46,12 @@ class SyncHub:
     def __init__(self) -> None:
         self._subscribers: set[Subscriber] = set()
 
-    def register(self, token_id: str, websocket) -> Subscriber:
-        sub = Subscriber(token_id=token_id, websocket=websocket)
+    def register(
+        self, token_id: str, websocket, namespace: str = "default"
+    ) -> Subscriber:
+        sub = Subscriber(
+            token_id=token_id, websocket=websocket, namespace=namespace
+        )
         self._subscribers.add(sub)
         return sub
 
@@ -65,10 +71,12 @@ class SyncHub:
         sub.queue.put_nowait(item)
 
     def publish_many(self, frames: list[dict]) -> None:
-        targets = tuple(self._subscribers)
         for frame in frames:
+            namespace = frame.get("namespace")
+            targets = tuple(self._subscribers)
             for sub in targets:
-                self.enqueue(sub, frame)
+                if namespace is None or sub.namespace == namespace:
+                    self.enqueue(sub, frame)
 
     async def kick_token(self, token_id: str) -> None:
         matched = [
@@ -89,6 +97,7 @@ def make_sync_frame(seq: int, entry: SyncEntry) -> dict:
     return dict(
         type="SYNC_PUSH",
         seq=seq,
+        namespace=entry.namespace,
         entity_type=entry.entity_type,
         entity_id=entry.entity_id,
         action=entry.action,
@@ -101,11 +110,12 @@ async def append_sync_log(tx: WriteTx, entry: SyncEntry) -> dict:
     cursor = await tx.execute(
         """
         INSERT INTO sync_log (
-            entity_type, entity_id, action, revision, payload
-        ) VALUES (%s, %s, %s, %s, %s)
+            namespace, entity_type, entity_id, action, revision, payload
+        ) VALUES (%s, %s, %s, %s, %s, %s)
         RETURNING seq
         """,
         (
+            entry.namespace,
             entry.entity_type,
             entry.entity_id,
             entry.action,
@@ -119,7 +129,9 @@ async def append_sync_log(tx: WriteTx, entry: SyncEntry) -> dict:
     return frame
 
 
-async def log_upsert(tx: WriteTx, entity_type: str, snapshot: dict) -> dict:
+async def log_upsert(
+    tx: WriteTx, namespace: str, entity_type: str, snapshot: dict
+) -> dict:
     id_key = entity_type + "_id"
     entry = SyncEntry(
         entity_type=entity_type,
@@ -127,43 +139,48 @@ async def log_upsert(tx: WriteTx, entity_type: str, snapshot: dict) -> dict:
         action="upsert",
         revision=snapshot["revision"],
         payload=snapshot,
+        namespace=namespace,
     )
     return await append_sync_log(tx, entry)
 
 
 async def log_delete(
-    tx: WriteTx, entity_type: str, entity_id: str, revision: int
+    tx: WriteTx, namespace: str, entity_type: str, entity_id: str, revision: int
 ) -> dict:
     id_key = entity_type + "_id"
     payload = dict(
         ((id_key, entity_id), ("deleted", True), ("revision", revision))
     )
-    entry = SyncEntry(entity_type, entity_id, "delete", revision, payload)
+    entry = SyncEntry(
+        entity_type, entity_id, "delete", revision, payload, namespace
+    )
     return await append_sync_log(tx, entry)
 
 
 async def fetch_sync_catchup(
-    conn, last_seq: int
+    conn, namespace: str, last_seq: int
 ) -> tuple[int, list[dict]]:
     cursor = await conn.execute(
         """
         WITH head AS (
             SELECT COALESCE(MAX(seq), 0) AS latest_seq FROM sync_log
+            WHERE namespace = %s
         )
         SELECT
             h.latest_seq, s.seq, s.entity_type, s.entity_id,
             s.action, s.revision, s.payload
         FROM head h
-        LEFT JOIN sync_log s ON s.seq > %s
+        LEFT JOIN sync_log s ON s.namespace = %s AND s.seq > %s
         ORDER BY s.seq ASC
         """,
-        (last_seq,),
+        (namespace, namespace, last_seq),
     )
     rows = await cursor.fetchall()
     latest_seq = rows[0][0] if rows else 0
     frames = [
         make_sync_frame(
-            row[1], SyncEntry(row[2], row[3], row[4], row[5], row[6])
+            row[1],
+            SyncEntry(row[2], row[3], row[4], row[5], row[6], namespace),
         )
         for row in rows
         if row[1] is not None

@@ -1,11 +1,7 @@
 import { describeConnection } from '../domain/calendar-model.js';
 import { escapeHtml } from '../domain/date-time.js';
 import { buildAppUpdateRowHtml } from '../native/update-bridge.js';
-import {
-  buildExternalCalendarsFoldHtml,
-  buildPairBoxHtml,
-  buildTokensFoldHtml
-} from './settings-sections.js';
+import { buildExternalCalendarsFoldHtml } from './settings-sections.js';
 
 const PERMISSION_ITEMS = Object.freeze([
   Object.freeze(['exactAlarm', '精确闹钟权限', 'SCHEDULE_EXACT_ALARM']),
@@ -25,29 +21,22 @@ function buildConnectionBadge(state) {
     `${escapeHtml(conn.label)}</span>`;
 }
 
-function buildConnectedCloudBody(state, canAdmin) {
-  const pairBtn = canAdmin
-    ? '<button class="cmd-quiet outlined" type="button" data-create-pair>' +
-      '生成配对二维码</button>'
-    : '';
+function buildConnectedCloudBody(state) {
   const qLen = (state.offlineQueue?.mutations?.length || 0) +
     (state.offlineQueue?.receipts?.length || 0);
   const queueNotice = qLen > 0
     ? `<div class="mark-tag lock">待同步队列 ${qLen} 项 · 恢复在线后自动重放</div>`
     : '';
   const label = state.identity?.label || 'Pocket Session';
-  const src = state.identity?.source || 'web';
   const seq = escapeHtml(state.lastSeq);
   return `<div class="stack-sm fold-body">
     <div class="jc-spec">
-      ${escapeHtml(state.baseUrl)} · ${escapeHtml(label)} (${escapeHtml(src)})
-      · seq #${seq}
+      ${escapeHtml(state.baseUrl)} · ns/${escapeHtml(state.namespace)}
+      · ${escapeHtml(label)} · seq #${seq}
     </div>
     ${queueNotice}
-    ${buildPairBoxHtml(state.activePairing)}
     <div class="hero-foot">
       <div class="inline-actions">
-        ${pairBtn}
         <button class="cmd-quiet outlined" type="button" data-disconnect-cloud>
           断开切回本地
         </button>
@@ -57,74 +46,32 @@ function buildConnectedCloudBody(state, canAdmin) {
   </div>`;
 }
 
-function buildClaimFormHtml(urlVal) {
-  return `<form class="stack-sm" id="pair-claim-form">
-    <div class="field">
-      <label for="claim-url-input">CLOUD URL</label>
-      <input id="claim-url-input" name="baseUrl" type="url" inputmode="url"
-        autocapitalize="off" spellcheck="false" value="${urlVal}" required>
-    </div>
-    <div class="dialog-split">
-      <div class="field">
-        <label for="claim-code-input">6-DIGIT CODE</label>
-        <input class="date-input" id="claim-code-input" name="code"
-          inputmode="numeric" autocomplete="one-time-code" enterkeyhint="go"
-          pattern="\\d{6}" maxlength="6" placeholder="123456" required>
-      </div>
-      <div class="field">
-        <label for="claim-name-input">DEVICE NAME</label>
-        <input id="claim-name-input" name="name" value="My Phone" required>
-      </div>
-    </div>
-    <button class="btn-block primary" type="submit">用配对码绑定本机</button>
-  </form>`;
-}
-
-function buildLoginFormHtml(urlVal) {
-  return `<form class="stack-sm" id="cloud-login-form">
+function buildCloudLinkFormHtml(state) {
+  const urlVal = escapeHtml(state.baseUrl || 'http://127.0.0.1:8787');
+  const nsVal = escapeHtml(state.namespace || '');
+  return `<form class="stack-sm" id="cloud-link-form">
     <div class="field">
       <label for="cloud-url-input">CLOUD URL</label>
-      <input id="cloud-url-input" name="baseUrl" type="url" inputmode="url"
+      <input id="cloud-url-input" name="baseUrl" type="text" inputmode="url"
         autocapitalize="off" spellcheck="false"
-        placeholder="https://pocket.example.com" value="${urlVal}" required>
+        placeholder="https://pocket.example.com 或 192.168.1.10:8787"
+        value="${urlVal}" required>
     </div>
     <div class="field">
-      <label for="cloud-token-input">BOOTSTRAP / WEB TOKEN</label>
-      <div class="secret-row">
-        <input id="cloud-token-input" name="token" type="password"
-          autocapitalize="off" spellcheck="false" autocomplete="off"
-          placeholder="输入主密钥或 pck_ 令牌" required>
-        <button class="cmd-quiet outlined mini" type="button"
-          data-toggle-secret="cloud-token-input">显示</button>
-      </div>
+      <label for="cloud-ns-input">NAMESPACE</label>
+      <input id="cloud-ns-input" name="namespace"
+        autocapitalize="off" spellcheck="false" autocomplete="off"
+        pattern="[a-z0-9][a-z0-9_-]{0,31}" maxlength="32"
+        placeholder="如 family 或 team-a" value="${nsVal}" required>
     </div>
+    <p class="row-meta">Namespace 即访问凭据，知道它的人可以操作此账户。</p>
     <button class="btn-block primary" type="submit">连接 Pocket Cloud</button>
   </form>`;
 }
 
-function buildDisconnectedCloudBody(state, authTab) {
-  const urlVal = escapeHtml(state.baseUrl || 'http://127.0.0.1:8787');
-  const isClaim = authTab === 'claim';
-  const formHtml = isClaim
-    ? buildClaimFormHtml(urlVal)
-    : buildLoginFormHtml(urlVal);
-  const scanBtn = state.isNativeAndroid
-    ? '<button class="btn-block primary" type="button" data-scan-pair-qr>' +
-      '扫码一键连接 Pocket Cloud</button>'
-    : '<form class="secret-row" id="pair-uri-form">' +
-      '<input name="pairUri" placeholder="粘贴 pocket://pair?... 配对链接" ' +
-      'autocapitalize="off" spellcheck="false" required>' +
-      '<button class="cmd-quiet outlined mini" type="submit">直连</button>' +
-      '</form>';
+function buildDisconnectedCloudBody(state) {
   return `<div class="stack-sm fold-body">
-    ${scanBtn}
-    <div class="seg-bar">
-      <button type="button" data-auth-tab="login"
-        aria-pressed="${!isClaim}">密钥登录</button>
-      <button type="button" data-auth-tab="claim"
-        aria-pressed="${isClaim}">6 位码绑定本机</button>
-    </div>
-    ${formHtml}
+    ${buildCloudLinkFormHtml(state)}
   </div>`;
 }
 
@@ -177,26 +124,6 @@ function buildPermissionsCardHtml(perms, openFolds) {
       </div>
     </div>
   </details>`;
-}
-
-function buildMintedTokenBanner(state) {
-  const minted = state.lastMintedToken;
-  if (!minted?.token) {
-    return '';
-  }
-  const secret = escapeHtml(minted.token);
-  return `<div class="token-banner" role="region" aria-label="新签发令牌">
-    <div class="jc-head">
-      <span><b>一次性明文密钥</b> · ${escapeHtml(minted.label)}</span>
-      <div class="inline-actions">
-        <button class="cmd-quiet outlined mini" type="button"
-          data-copy-token="${secret}">复制</button>
-        <button class="cmd-quiet mini" type="button"
-          data-dismiss-token>关闭</button>
-      </div>
-    </div>
-    <div class="token-secret">${secret}</div>
-  </div>`;
 }
 
 function buildAgentCardHtml(ag, canAdmin) {
@@ -259,15 +186,13 @@ function buildAgentsSectionHtml(state, canAdmin) {
 }
 
 export function renderSettingsView(state, uiPrefs) {
-  const authTab = uiPrefs?.authTab ||
-    (state.isNativeAndroid ? 'claim' : 'login');
   const openFolds = uiPrefs?.openFolds || null;
   const connected = state.mode === 'cloud' &&
     state.connectionStatus !== 'revoked';
   const canAdmin = Boolean(state.canAdmin);
   const heroBody = connected
-    ? buildConnectedCloudBody(state, canAdmin)
-    : buildDisconnectedCloudBody(state, authTab);
+    ? buildConnectedCloudBody(state)
+    : buildDisconnectedCloudBody(state);
   const cloudOpen = openFolds?.has('cloud') ? 'open' : '';
   return `<div class="foreground-stack">
     <article class="hero">
@@ -281,7 +206,6 @@ export function renderSettingsView(state, uiPrefs) {
     </article>
     ${buildPermissionsCardHtml(state.nativePermissions, openFolds)}
     ${buildExternalCalendarsFoldHtml(state, openFolds)}
-    ${buildMintedTokenBanner(state)}
     <div class="rows">
       ${buildThemeRowHtml(state.theme)}${buildAppUpdateRowHtml(state)}
     </div>
@@ -291,7 +215,6 @@ export function renderSettingsView(state, uiPrefs) {
         data-open-agent>+ 绑定 Agent</button>
     </div>
     ${buildAgentsSectionHtml(state, canAdmin)}
-    ${buildTokensFoldHtml(state, state.mode === 'cloud' && canAdmin, openFolds)}
     <p class="man-line kbd-hint">
       快捷键：[d] 今日 · [m] 月历 · [t] Todo · [c] 配置 · [n] 新建 · [b] 纸色
     </p>

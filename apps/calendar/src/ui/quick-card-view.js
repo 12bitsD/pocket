@@ -217,13 +217,19 @@ function buildTodoMoreHtml(draft, state) {
   </div>`;
 }
 
+function buildRouteSummary(draft) {
+  if (draft.route === 'event') {
+    return `${formatReminderSummary(draft)} · ${draft.repeat}`;
+  }
+  if (draft.route === 'none') {
+    return '仅待办 · 不设唤醒';
+  }
+  return `${draft.repeat}${draft.locked ? ' · 本机锁' : ''}`;
+}
+
 function buildOptionsFooterHtml(card, state) {
   const draft = card.draft;
-  const summary = draft.route === 'event'
-    ? `${formatReminderSummary(draft)} · ${draft.repeat}`
-    : draft.route === 'none'
-      ? '仅待办 · 不设唤醒'
-      : `${draft.repeat}${draft.locked ? ' · 本机锁' : ''}`;
+  const summary = buildRouteSummary(draft);
   let more = '';
   if (card.moreOpen) {
     more = draft.route === 'event'

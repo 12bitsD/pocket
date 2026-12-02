@@ -84,17 +84,11 @@ async function verifyAlarmReceiptTransition(todoId, webStore, deviceStore) {
   assert.ok(afterHtml.includes(ALARM_EXECUTED));
 }
 
-async function verifyPairingLockAndReceipt(baseUrl, webStore, deviceStore) {
-  const pair = await webStore.createPairingCode();
-  assert.match(pair.code, /^\d{6}$/);
-  assert.ok(renderSettingsView(webStore.getState()).includes(pair.code));
-
-  await deviceStore.claimPairing({
-    baseUrl,
-    code: pair.code,
-    name: 'HostEvalDevice'
-  });
-  assert.equal(deviceStore.getState().identity.kind, 'device');
+async function verifyNamespaceLockAndReceipt(
+  baseUrl, namespace, webStore, deviceStore
+) {
+  await deviceStore.connectCloud({ baseUrl, namespace, source: 'local' });
+  assert.equal(deviceStore.getState().identity.kind, 'namespace');
   assert.equal(deviceStore.getState().identity.source, 'local');
 
   const futureDate = addDaysIso(webStore.getState().todayIso, 2);
@@ -117,7 +111,7 @@ async function verifyPairingLockAndReceipt(baseUrl, webStore, deviceStore) {
   await verifyAlarmReceiptTransition(created.todo_id, webStore, deviceStore);
 }
 
-async function verifyAgentScopedWriteSync(baseUrl, webStore) {
+async function verifyAgentScopedWriteSync(baseUrl, namespace, webStore) {
   await webStore.saveAgent({
     agentId: '@host-eval-agent',
     name: 'Host Eval Agent',
@@ -135,14 +129,11 @@ async function verifyAgentScopedWriteSync(baseUrl, webStore) {
     webStore.setAgentScopeGrant('@host-eval-agent', { canWrite: true })
   ]);
   void m1;
-  assert.ok(minted.token.startsWith('pck_'));
+  assert.equal(minted.agent_id, '@host-eval-agent');
+  assert.equal(minted.canWrite, true);
 
   const agentClient = createCloudClient({
-    getSession: () => ({
-      baseUrl,
-      token: minted.token,
-      source: 'agent'
-    })
+    getSession: () => ({ baseUrl, namespace, source: 'agent' })
   });
   const todayIso = webStore.getState().todayIso;
   const agentEv = await agentClient.callRpc('event.set', {
@@ -167,29 +158,59 @@ async function verifyAgentScopedWriteSync(baseUrl, webStore) {
   assert.ok(agendaHtml.includes('@agent'));
 }
 
+async function adminRpc(baseUrl, namespace, bootstrapToken, method, params) {
+  // Retained management surface: the bootstrap key is sent as an explicit
+  // Bearer header via raw fetch. The normal cloud client never sends
+  // Authorization, so admin calls must not go through createCloudClient.
+  const res = await globalThis.fetch(`${baseUrl}/v1/rpc/${method}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${bootstrapToken}`,
+      'Content-Type': 'application/json',
+      'X-Pocket-Namespace': namespace
+    },
+    body: JSON.stringify({
+      params: params || {},
+      source: 'web',
+      request_id: `eval_${Date.now()}_${Math.random().toString(16).slice(2)}`
+    })
+  });
+  const payload = await res.json();
+  assert.equal(res.status, 200, `${method} failed: ${JSON.stringify(payload)}`);
+  return payload.data;
+}
+
+async function verifyAdminTokenSurface(baseUrl, namespace, bootstrapToken) {
+  const status = await adminRpc(
+    baseUrl, namespace, bootstrapToken, 'auth.status', {}
+  );
+  assert.equal(status.kind, 'bootstrap');
+  const minted = await adminRpc(
+    baseUrl, namespace, bootstrapToken, 'token.create',
+    { kind: 'web', label: 'HostEvalAdminCompat' }
+  );
+  assert.ok(minted.token.startsWith('pck_'));
+  const revoked = await adminRpc(
+    baseUrl, namespace, bootstrapToken, 'token.revoke',
+    { token_id: minted.token_id }
+  );
+  assert.equal(revoked.revoked, true);
+}
+
 async function runHostWebEval(baseUrl, bootstrapToken) {
-  const adminClient = createCloudClient({
-    getSession: () => ({ baseUrl, token: bootstrapToken, source: 'web' })
-  });
-  const webTok = await adminClient.callRpc('token.create', {
-    kind: 'web',
-    label: 'HostEvalWebSession'
-  });
+  const namespace = process.env.POCKET_EVAL_NAMESPACE || 'default';
+  await verifyAdminTokenSurface(baseUrl, namespace, bootstrapToken);
   const webStore = createAppStore({ reconnectBaseMs: 200 });
   const deviceStore = createAppStore({ reconnectBaseMs: 200 });
   try {
-    await webStore.connectCloud({
-      baseUrl,
-      token: webTok.token,
-      source: 'web'
-    });
+    await webStore.connectCloud({ baseUrl, namespace, source: 'web' });
     assert.equal(webStore.getState().connectionStatus, 'online');
     assert.ok(buildTtyBarHtml(webStore.getState()).statHtml.includes('ONLINE'));
 
     await verifyEventsAndViews(webStore);
-    await verifyPairingLockAndReceipt(baseUrl, webStore, deviceStore);
-    await verifyAgentScopedWriteSync(baseUrl, webStore);
-    await verifyNativeMobileOfflineFlush(baseUrl, webStore);
+    await verifyNamespaceLockAndReceipt(baseUrl, namespace, webStore, deviceStore);
+    await verifyAgentScopedWriteSync(baseUrl, namespace, webStore);
+    await verifyNativeMobileOfflineFlush(baseUrl, namespace, webStore);
   } finally {
     webStore.destroy();
     deviceStore.destroy();

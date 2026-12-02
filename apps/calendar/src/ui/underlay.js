@@ -89,6 +89,16 @@ function buildConnectionStatus(state) {
   };
 }
 
+export function buildTtyBarHtml(state) {
+  const meta = PAGE_META[state.page] || PAGE_META.agenda;
+  const pathHtml = `<b>$</b>pocket/${escapeHtml(meta[1].slice(1))}`;
+  const { statusText, statusDot } = buildConnectionStatus(state);
+  const statHtml = statusText
+    ? `<i class="dot ${statusDot}"></i>${escapeHtml(statusText)}`
+    : '';
+  return { pathHtml, statHtml };
+}
+
 export function buildTopbarMeta(state) {
   const page = state.page || 'agenda';
   const summary = state.todoSummary || summarizeTodos(state.todos);

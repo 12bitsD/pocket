@@ -20,24 +20,25 @@ async def set_agent(ctx, conn, identity, params):
     )
     credential = params.get("credential")
     cursor = await conn.execute(
-        "SELECT credential_ciphertext FROM agents WHERE agent_id = %s",
-        (agent_id,),
+        "SELECT credential_ciphertext FROM agents"
+        " WHERE namespace = %s AND agent_id = %s",
+        (identity.namespace, agent_id),
     )
     row = await cursor.fetchone()
     ciphertext = resolve_ciphertext(ctx.settings.secret_key, credential, row)
     await conn.execute(
         """
         INSERT INTO agents (
-            agent_id, name, endpoint_url, credential_ciphertext
-        ) VALUES (%s, %s, %s, %s)
-        ON CONFLICT (agent_id) DO UPDATE SET
+            namespace, agent_id, name, endpoint_url, credential_ciphertext
+        ) VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (namespace, agent_id) DO UPDATE SET
             name = EXCLUDED.name,
             endpoint_url = EXCLUDED.endpoint_url,
             credential_ciphertext = EXCLUDED.credential_ciphertext,
             active = TRUE,
             updated_at = now()
         """,
-        (agent_id, name, endpoint_url, ciphertext),
+        (identity.namespace, agent_id, name, endpoint_url, ciphertext),
     )
     return dict(agent_id=agent_id, active=True)
 
@@ -92,13 +93,15 @@ def validate_endpoint(settings, endpoint_url) -> None:
         raise RpcError(422, "INVALID_ENDPOINT", "HTTPS endpoint is required")
 
 
-async def ensure_active_agent(conn, agent_id: str) -> tuple[str, str]:
+async def ensure_active_agent(
+    conn, namespace: str, agent_id: str
+) -> tuple[str, str]:
     cursor = await conn.execute(
         """
         SELECT active, endpoint_url, credential_ciphertext
-        FROM agents WHERE agent_id = %s
+        FROM agents WHERE namespace = %s AND agent_id = %s
         """,
-        (agent_id,),
+        (namespace, agent_id),
     )
     row = await cursor.fetchone()
     if row is None:
@@ -112,8 +115,9 @@ async def list_agents(ctx, conn, identity, params):
     cursor = await conn.execute(
         """
         SELECT agent_id, name, endpoint_url, active, updated_at
-        FROM agents ORDER BY agent_id
-        """
+        FROM agents WHERE namespace = %s ORDER BY agent_id
+        """,
+        (identity.namespace,),
     )
     rows = await cursor.fetchall()
     agents = [
@@ -136,9 +140,9 @@ async def revoke_agent(ctx, conn, identity, params):
     cursor = await conn.execute(
         """
         UPDATE agents SET active = FALSE, updated_at = now()
-        WHERE agent_id = %s RETURNING agent_id
+        WHERE namespace = %s AND agent_id = %s RETURNING agent_id
         """,
-        (agent_id,),
+        (identity.namespace, agent_id),
     )
     if await cursor.fetchone() is None:
         raise RpcError(404, ERR_AGENT_NOT_FOUND, "Agent not found")

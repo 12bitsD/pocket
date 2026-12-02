@@ -25,7 +25,6 @@ export function createSelectorCache() {
     todosRef: null,
     todoSummary: null,
     agentsRef: null,
-    tokensRef: null,
     agentGrants: [],
     stateRef: null,
     publicTodayIso: '',
@@ -62,10 +61,9 @@ function selectTodoAndAgentDerived(cache, st) {
     cache.todosRef = st.todos;
     cache.todoSummary = summarizeTodos(st.todos);
   }
-  if (cache.agentsRef !== st.agents || cache.tokensRef !== st.tokens) {
+  if (cache.agentsRef !== st.agents) {
     cache.agentsRef = st.agents;
-    cache.tokensRef = st.tokens;
-    cache.agentGrants = deriveAgentGrants(st.agents, st.tokens);
+    cache.agentGrants = deriveAgentGrants(st.agents);
   }
 }
 
@@ -103,14 +101,13 @@ export function selectPublicState(ctx) {
 const DURABLE_KEYS = Object.freeze([
   'mode',
   'baseUrl',
-  'token',
+  'namespace',
   'identity',
   'lastSeq',
   'theme',
   'masterEvents',
   'todos',
   'agents',
-  'tokens',
   'offlineQueue'
 ]);
 

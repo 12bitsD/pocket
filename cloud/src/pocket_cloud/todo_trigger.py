@@ -16,11 +16,12 @@ from .validators import parse_required_id
 
 
 async def next_unique_schedule(
-    conn, todo_id: str, now: datetime, planned: datetime | None
+    conn, namespace: str, todo_id: str, now: datetime, planned: datetime | None
 ) -> datetime:
     cursor = await conn.execute(
-        "SELECT MAX(scheduled_for) FROM deliveries WHERE todo_id = %s",
-        (todo_id,),
+        "SELECT MAX(scheduled_for) FROM deliveries"
+        " WHERE namespace = %s AND todo_id = %s",
+        (namespace, todo_id),
     )
     max_sched = (await cursor.fetchone())[0]
     candidate = (
@@ -40,9 +41,10 @@ async def load_trigger_target(
         await cur.execute(
             """
             SELECT todo_id, text, assignee, ttl_seconds, locked, next_fire_at
-            FROM todos WHERE todo_id = %s AND deleted_at IS NULL
+            FROM todos
+            WHERE namespace = %s AND todo_id = %s AND deleted_at IS NULL
             """,
-            (todo_id,),
+            (identity.namespace, todo_id),
         )
         todo = await cur.fetchone()
     if todo is None:
@@ -50,7 +52,7 @@ async def load_trigger_target(
     ensure_lock_access(identity, todo)
     if not is_agent_assignee(todo["assignee"]):
         raise RpcError(422, "NOT_AGENT_TODO", "Todo has no external Agent")
-    agent_pair = await ensure_active_agent(conn, todo["assignee"])
+    agent_pair = await ensure_active_agent(conn, identity.namespace, todo["assignee"])
     return todo, agent_pair
 
 
@@ -59,7 +61,7 @@ async def create_manual_claim(ctx, identity, todo_id: str) -> ClaimedDelivery:
     async with ctx.write_tx() as tx:
         todo, agent_pair = await load_trigger_target(tx, identity, todo_id)
         scheduled = await next_unique_schedule(
-            tx, todo_id, now, todo["next_fire_at"]
+            tx, identity.namespace, todo_id, now, todo["next_fire_at"]
         )
         expires = scheduled + timedelta(seconds=todo["ttl_seconds"])
         lease_until = now + timedelta(seconds=LEASE_SECONDS)
@@ -70,13 +72,15 @@ async def create_manual_claim(ctx, identity, todo_id: str) -> ClaimedDelivery:
         await tx.execute(
             """
             INSERT INTO deliveries (
-                delivery_id, todo_id, agent_id, scheduled_for, expires_at,
+                delivery_id, namespace, todo_id, agent_id,
+                scheduled_for, expires_at,
                 status, attempt_count, next_attempt_at, lease_until,
                 callback_token_hash, callback_token_ciphertext, created_at
-            ) VALUES (%s, %s, %s, %s, %s, 'DISPATCHING', 1, %s, %s, %s, %s, %s)
+            ) VALUES (%s, %s, %s, %s, %s, %s, 'DISPATCHING', 1, %s, %s, %s, %s, %s)
             """,
             (
                 delivery_id,
+                identity.namespace,
                 todo_id,
                 todo["assignee"],
                 scheduled,
@@ -90,6 +94,7 @@ async def create_manual_claim(ctx, identity, todo_id: str) -> ClaimedDelivery:
         )
         return ClaimedDelivery(
             delivery_id=delivery_id,
+            namespace=identity.namespace,
             todo_id=todo_id,
             agent_id=todo["assignee"],
             prompt=todo["text"],

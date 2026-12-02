@@ -149,7 +149,7 @@ function assertFlushedServerLog(srv, offlineTd, offlineEv, editedOnlineId) {
   assert.equal(coalescedTodoRpc.params.done, true);
 }
 
-test('renders Android claim tab default and 4-permission card', async () => {
+test('renders cloud link form and 4-permission card', async () => {
   const nativeHarness = createFakeNativePlugin();
   const store = createAppStore({
     isNativeAndroid: true,
@@ -165,7 +165,11 @@ test('renders Android claim tab default and 4-permission card', async () => {
   const settingsHtml = renderSettingsView(store.getState());
   assert.equal(countHero(settingsHtml), 1);
   assert.ok(!settingsHtml.includes('<article class="job-card">'));
-  assert.ok(settingsHtml.includes('id="pair-claim-form"'));
+  assert.ok(settingsHtml.includes('id="cloud-link-form"'));
+  assert.ok(settingsHtml.includes('id="cloud-ns-input"'));
+  assert.ok(settingsHtml.includes('Namespace 即访问凭据'));
+  assert.ok(!settingsHtml.includes('pair-claim-form'));
+  assert.ok(!settingsHtml.includes('data-scan-pair-qr'));
   assert.ok(settingsHtml.includes('DEVICE ALARM PERMISSIONS (4)'));
   assert.ok(settingsHtml.includes('aria-label="去开启：后台省电白名单'));
   assert.ok(settingsHtml.includes('READY'));
@@ -195,10 +199,9 @@ test('arms alarms, dedupes syncs, and drains ringing events', async () => {
     clock: () => new Date(2026, 10, 24, 8, 0, 0),
     reconnectBaseMs: 25
   });
-  await store.claimPairing({
+  await store.connectCloud({
     baseUrl: 'http://127.0.0.1:8787',
-    code: '654321',
-    name: 'TestPhone'
+    namespace: 'default'
   });
 
   const ids = await seedArmedItems(store);
@@ -282,10 +285,9 @@ test('queues locked todo and coalesced edits then flushes', async () => {
     clock: () => new Date(2026, 10, 24, 8, 0, 0),
     reconnectBaseMs: 30
   });
-  await store.claimPairing({
+  await store.connectCloud({
     baseUrl: 'http://127.0.0.1:8787',
-    code: '112233',
-    name: 'OfflinePhone'
+    namespace: 'default'
   });
   const seededOnline = await store.saveTodo({
     text: 'Initial Cloud Todo',
