@@ -1,0 +1,62 @@
+name: deploy-production
+
+on:
+  workflow_run:
+    workflows: [test]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pocket-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://43.143.237.222
+    env:
+      DEPLOY_HOST: ${{ vars.POCKET_DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.POCKET_DEPLOY_USER }}
+    steps:
+      - name: Install SSH credentials
+        env:
+          SSH_KEY: ${{ secrets.POCKET_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.POCKET_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+      - name: Deploy tested main commit
+        env:
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          ssh -o BatchMode=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "TARGET_SHA='$TARGET_SHA' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/pocket
+          git fetch origin main
+          git checkout main
+          git reset --hard "$TARGET_SHA"
+          sudo docker compose -f cloud/docker-compose.yml \
+            --env-file cloud/.env up -d --build --no-deps pocket-cloud
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8787/healthz >/dev/null; then
+              echo "Pocket Cloud healthy at $TARGET_SHA"
+              exit 0
+            fi
+            sleep 2
+          done
+          sudo docker compose -f cloud/docker-compose.yml \
+            --env-file cloud/.env logs --tail=80 pocket-cloud
+          echo "Pocket Cloud health check failed at $TARGET_SHA" >&2
+          exit 1
+          REMOTE
