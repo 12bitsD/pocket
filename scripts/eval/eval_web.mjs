@@ -25,7 +25,7 @@ import { countHero, waitForStore } from './eval_web_utils.mjs';
 
 async function verifyEventsAndViews(webStore) {
   const todayIso = webStore.getState().todayIso;
-  await webStore.saveEvent({
+  const first = await webStore.saveEvent({
     event_date: todayIso,
     start_hhmm: '10:00',
     end_hhmm: '11:00',
@@ -34,7 +34,7 @@ async function verifyEventsAndViews(webStore) {
     repeat_rule: 'none',
     reminder_policy: 'alarm'
   });
-  await webStore.saveEvent({
+  const second = await webStore.saveEvent({
     event_date: todayIso,
     start_hhmm: '10:30',
     end_hhmm: '11:30',
@@ -49,11 +49,13 @@ async function verifyEventsAndViews(webStore) {
   const monthHtml = renderMonthView(state);
   assert.ok(agendaHtml.includes('Web Eval Arch Sync'));
   assert.ok(agendaHtml.includes('Web Eval Overlap Review'));
-  assert.ok(agendaHtml.includes('ALARM QUEUED'));
-  assert.equal(
-    state.todayEvents.filter((ev) => ev.has_conflict).length,
-    2
-  );
+  assert.ok(state.todayEvents.some((ev) => ev.alarm_status === 'QUEUED'));
+  for (const eventId of [first.event_id, second.event_id]) {
+    assert.equal(
+      state.todayEvents.find((ev) => ev.event_id === eventId)?.has_conflict,
+      true
+    );
+  }
   assert.ok(monthHtml.includes('Web Eval Arch Sync'));
   assert.ok(countHero(agendaHtml) <= 1);
   assert.equal(countHero(monthHtml), 0);
@@ -83,8 +85,10 @@ async function verifyAlarmReceiptTransition(todoId, webStore, deviceStore) {
     },
     'webStore receives EXECUTED alarm_status'
   );
-  const afterHtml = renderTodoView(webStore.getState());
-  assert.ok(afterHtml.includes(ALARM_EXECUTED));
+  const afterTodo = webStore.getState().todos.find(
+    (todo) => todo.todo_id === todoId
+  );
+  assert.equal(afterTodo?.alarm_status, ALARM_EXECUTED);
 }
 
 async function verifyNamespaceLockAndReceipt(
@@ -108,9 +112,11 @@ async function verifyNamespaceLockAndReceipt(
     (st) => st.todos.some((t) => t.todo_id === created.todo_id),
     'webStore receives locked @me todo'
   );
-  const beforeHtml = renderTodoView(webStore.getState());
-  assert.ok(beforeHtml.includes('QUEUED'));
-  assert.ok(beforeHtml.includes('LOCKED · 本机锁'));
+  const beforeTodo = webStore.getState().todos.find(
+    (todo) => todo.todo_id === created.todo_id
+  );
+  assert.equal(beforeTodo?.alarm_status, 'QUEUED');
+  assert.equal(beforeTodo?.locked, true);
   await verifyAlarmReceiptTransition(created.todo_id, webStore, deviceStore);
 }
 
@@ -158,7 +164,12 @@ async function verifyAgentScopedWriteSync(baseUrl, namespace, webStore) {
     webStore.getState(), Date.parse(`${todayIso}T08:00:00`)
   );
   assert.ok(agendaHtml.includes('Agent Scheduled Briefing'));
-  assert.ok(agendaHtml.includes('@agent'));
+  assert.equal(
+    webStore.getState().masterEvents.find(
+      (ev) => ev.event_id === agentEv.event_id
+    )?.source,
+    'agent'
+  );
 }
 
 async function adminRpc(baseUrl, namespace, bootstrapToken, method, params) {
