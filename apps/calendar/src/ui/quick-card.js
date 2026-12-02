@@ -98,6 +98,7 @@ function applyRouteChange(ui, route) {
   const isEvent = route === 'event';
   card.kind = isEvent ? 'event' : 'todo';
   card.draft.route = route;
+  card.draft.timeless = route === 'none';
   if (isEvent && !card.draft.end) {
     card.draft.end = minutesToHhmm(
       Math.min(MAX_END_MINS, toMinutes(card.draft.start) + 60)
@@ -143,9 +144,19 @@ function cycleEventDuration(ui) {
 const QC_ACTIONS = Object.freeze({
   close: (ui) => closeQuickCard(ui),
   route: (ui) => { ui.quickCard.routeMenuOpen = !ui.quickCard.routeMenuOpen; },
-  time: (ui) => { ui.quickCard.timeOpen = !ui.quickCard.timeOpen; },
+  time: (ui) => {
+    if (ui.quickCard.draft.route === 'none') {
+      ui.quickCard.calendarOpen = !ui.quickCard.calendarOpen;
+      return;
+    }
+    ui.quickCard.timeOpen = !ui.quickCard.timeOpen;
+  },
   'time-done': (ui) => { ui.quickCard.timeOpen = false; },
   calendar: (ui) => { ui.quickCard.calendarOpen = !ui.quickCard.calendarOpen; },
+  'clear-date': (ui) => {
+    ui.quickCard.draft.date = null;
+    ui.quickCard.calendarOpen = false;
+  },
   more: (ui) => { ui.quickCard.moreOpen = !ui.quickCard.moreOpen; },
   'cycle-dur': (ui) => cycleEventDuration(ui)
 });
@@ -238,6 +249,15 @@ function buildQuickCardSaveCall(ui) {
     });
   }
   const isLocal = isLocalSessionState(ui.store.getState());
+  if (draft.route === 'none') {
+    return ui.store.saveTodo({
+      todo_id: editId,
+      text: draft.title,
+      assignee: 'none',
+      once_date: draft.date || null,
+      tags: draft.tags
+    });
+  }
   const isOnce = ONCE_REPEATS.includes(draft.repeat);
   return ui.store.saveTodo({
     todo_id: editId,

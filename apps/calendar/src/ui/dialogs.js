@@ -62,7 +62,7 @@ function resolveEventDefaults(state, existing) {
   };
 }
 
-function buildEventDateAndTimeFields(vals, todayIso) {
+function buildEventDateAndTimeFields(vals, todayIso, allowTimeless) {
   const dateField = buildDateFieldHtml({
     id: 'ev-date', name: 'date', value: vals.date, ariaLabel: '日程日期'
   });
@@ -85,6 +85,14 @@ function buildEventDateAndTimeFields(vals, todayIso) {
     return `<button class="ghost-chip" type="button" ` +
       `aria-pressed="${active}" data-dur-mins="${m}">${l}</button>`;
   }).join('');
+  const timelessBtn = allowTimeless
+    ? '<button class="ghost-chip" type="button" ' +
+      'aria-pressed="false" data-timeless-todo>无时间 · 记为待办</button>'
+    : '';
+  const timelessHint = allowTimeless
+    ? '<div class="row-meta" data-timeless-hint hidden>' +
+      '将保存为普通 Todo：仅按日期出现在今日与月历，不设时间与提醒</div>'
+    : '';
   return `<div class="field">
       <div class="field-head">
         <label>日期</label>
@@ -95,11 +103,12 @@ function buildEventDateAndTimeFields(vals, todayIso) {
     <div class="field">
       <div class="field-head">
         <label>时间</label>
-        <div class="ghost-row">${durBtns}</div>
+        <div class="ghost-row">${durBtns}${timelessBtn}</div>
       </div>
       <div class="time-range-row">
         ${startField}<span class="range-sep">→</span>${endField}
       </div>
+      ${timelessHint}
       <div class="picker-slot" data-picker-slot="ev-start" hidden></div>
       <div class="picker-slot" data-picker-slot="ev-end" hidden></div>
     </div>`;
@@ -124,7 +133,7 @@ export function buildEventDialogHtml(state, editId) {
         placeholder="日程名称…" enterkeyhint="done"
         value="${escapeHtml(vals.title)}" required>
     </div>
-    ${buildEventDateAndTimeFields(vals, state.todayIso)}
+    ${buildEventDateAndTimeFields(vals, state.todayIso, !existing)}
     <fieldset><legend>提醒</legend>
       <div class="seg-choices cols-3">${remHtml}</div></fieldset>
     <button class="btn-block primary" type="submit">保存</button>

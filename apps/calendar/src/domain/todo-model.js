@@ -1,5 +1,10 @@
 import { describeAlarmStatus } from './calendar-model.js';
-import { addDaysIso, DOW_LABELS } from './date-time.js';
+import {
+  addDaysIso,
+  DOW_LABELS,
+  isoWeekday,
+  mondayIndexFromIso
+} from './date-time.js';
 import { normalizeTodoTags } from './todo-inline-parser.js';
 
 export {
@@ -120,12 +125,46 @@ function resolveWeeklyDow(rawSched, draft, existing) {
   return Number.isInteger(num) && num >= 0 && num <= 6 ? num : 5;
 }
 
+export function todoAppliesOnDate(todo, iso) {
+  if (!todo) {
+    return false;
+  }
+  if (todo.assignee === 'none') {
+    return !todo.done && Boolean(todo.once_date) && todo.once_date === iso;
+  }
+  if (!isTodoActive(todo)) {
+    return false;
+  }
+  const kind = todo.schedule_kind;
+  if (kind === 'daily') {
+    return true;
+  }
+  if (kind === 'weekdays') {
+    return mondayIndexFromIso(iso) < 5;
+  }
+  if (kind === 'weekly') {
+    return isoWeekday(iso) === Number(todo.weekly_dow ?? 5);
+  }
+  return Boolean(todo.once_date) && todo.once_date === iso;
+}
+
+export function todoTimeSortKey(todo) {
+  return todo.assignee !== 'none' && todo.time_hhmm
+    ? todo.time_hhmm
+    : '99:99';
+}
+
 function resolveTodoWindow(assignee, draft, existing, todayIso) {
   if (assignee === 'none') {
+    const once = draft.once_date !== undefined
+      ? draft.once_date
+      : draft.date !== undefined
+        ? draft.date
+        : existing?.once_date;
     return {
       schedule_kind: null,
       time_hhmm: null,
-      once_date: null,
+      once_date: once || null,
       weekly_dow: null
     };
   }
@@ -249,8 +288,15 @@ function describeAgentTodo(todo, whenLabel) {
 
 export function describeTodoStatus(todo, todayIso) {
   if (todo.assignee === 'none') {
-    const text = todo.done ? '已完成' : '普通待办 · 不设唤醒';
-    return { dotClass: 'off', code: '', subtitle: text };
+    if (todo.done) {
+      return { dotClass: 'off', code: '', subtitle: '已完成' };
+    }
+    const dated = todo.once_date ? ` · ${todo.once_date.slice(5)}` : '';
+    return {
+      dotClass: 'off',
+      code: '',
+      subtitle: `普通待办 · 不设唤醒${dated}`
+    };
   }
   const whenLabel = formatTodoWhenLabel(todo, todayIso);
   if (isRecurringTodo(todo) && !todo.enabled) {

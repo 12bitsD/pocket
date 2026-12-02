@@ -173,7 +173,7 @@ async def write_todo_row(conn, entry: TodoWriteEntry) -> dict:
         entry.todo_id, spec.text, spec.assignee,
         win.schedule_kind if win else None,
         win.time_hhmm if win else None,
-        win.once_date if win else None,
+        win.once_date if win else spec.once_date,
         win.weekly_dow if win else None,
         spec.timezone_name, spec.done, spec.enabled, spec.locked,
         spec.skip_next, spec.alarm_status, spec.next_fire_at,

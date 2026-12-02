@@ -56,7 +56,13 @@ function updateTodoFormDom(form, box, fallbackDate) {
 
 function updateEventPreviewDom(form, box, fallbackDate) {
   const date = form.querySelector('#ev-date')?.value || fallbackDate;
-  const start = form.querySelector('#ev-start')?.value || '09:00';
+  const startRaw = form.querySelector('#ev-start')?.value || '';
+  if (!startRaw) {
+    box.innerHTML = `<b>$</b> todo.set --plain --date ${escapeHtml(date)} ` +
+      '(仅待办，不设时间)';
+    return;
+  }
+  const start = startRaw;
   const rawEnd = form.querySelector('#ev-end')?.value || '10:00';
   const autoFixed = toMinutes(rawEnd) <= toMinutes(start);
   const end = autoFixed ? minutesToHhmm(toMinutes(start) + 30) : rawEnd;
@@ -109,6 +115,28 @@ function syncDialogShortcutStates(form, todayIso) {
   }
 }
 
+function syncEventTimelessDom(form) {
+  const startEl = form.querySelector('#ev-start');
+  if (!startEl) {
+    return;
+  }
+  const timeless = !startEl.value;
+  const hint = form.querySelector('[data-timeless-hint]');
+  if (hint) {
+    hint.hidden = !timeless;
+  }
+  const chip = form.querySelector('[data-timeless-todo]');
+  chip?.setAttribute('aria-pressed', String(timeless));
+  const durChips = form.querySelectorAll?.('[data-dur-mins]') || [];
+  for (const btn of durChips) {
+    btn.disabled = timeless;
+  }
+  const remRadios = form.querySelectorAll?.('input[name="reminder"]') || [];
+  for (const radio of remRadios) {
+    radio.disabled = timeless;
+  }
+}
+
 export function updateFormDialogDom(form, fallbackDate) {
   if (form.dataset.kind === 'todo') {
     const target = form.querySelector(
@@ -120,6 +148,7 @@ export function updateFormDialogDom(form, fallbackDate) {
     syncTodoFieldVisibility(form, target, sched);
   }
   syncDialogShortcutStates(form, fallbackDate);
+  syncEventTimelessDom(form);
   const box = form.querySelector('#cli-preview');
   if (!box) {
     return;

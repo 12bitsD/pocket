@@ -19,7 +19,10 @@ import { handlePickerClick, syncPickerDisplay } from './pickers.js';
 export { syncEventEndOnStartEdit, updateFormDialogDom };
 
 function applyDurationShortcut(ui, form, durBtn) {
-  const startVal = form.querySelector('#ev-start')?.value || '10:00';
+  const startVal = form.querySelector('#ev-start')?.value || '';
+  if (!startVal) {
+    return true;
+  }
   const endEl = form.querySelector('#ev-end');
   if (endEl) {
     const mins = Number(durBtn.dataset.durMins);
@@ -31,7 +34,32 @@ function applyDurationShortcut(ui, form, durBtn) {
   return true;
 }
 
+function applyTimelessTodoClick(ui, form) {
+  const startEl = form.querySelector('#ev-start');
+  const endEl = form.querySelector('#ev-end');
+  if (!startEl || !endEl) {
+    return;
+  }
+  if (startEl.value) {
+    startEl.value = '';
+    endEl.value = '';
+    syncPickerDisplay(form, 'ev-start', '', 'time');
+    syncPickerDisplay(form, 'ev-end', '', 'time');
+  } else {
+    startEl.value = '10:00';
+    endEl.value = '11:00';
+    syncPickerDisplay(form, 'ev-start', '10:00', 'time');
+    syncPickerDisplay(form, 'ev-end', '11:00', 'time');
+  }
+  updateFormDialogDom(form, ui.store.getState().todayIso);
+}
+
 function applyDateShortcutClick(ui, form, event) {
+  const timelessBtn = event.target.closest('[data-timeless-todo]');
+  if (timelessBtn) {
+    applyTimelessTodoClick(ui, form);
+    return true;
+  }
   const durBtn = event.target.closest('[data-dur-mins]');
   if (durBtn) {
     return applyDurationShortcut(ui, form, durBtn);
@@ -164,6 +192,23 @@ function submitTodoDialog(ui, fd, submitBtn) {
 
 function submitEventDialog(ui, fd, submitBtn) {
   const date = String(fd.get('date') || ui.store.getState().selectedDate);
+  const start = String(fd.get('start') || '');
+  if (!start && !ui.editingId) {
+    const call = ui.store.saveTodo({
+      text: fd.get('title'),
+      assignee: 'none',
+      once_date: date,
+      time_hhmm: null
+    });
+    runSafely(ui, call, 'Todo 已保存', {
+      trigger: submitBtn,
+      onOk: () => {
+        closeFormDialog(ui);
+        selectCalendarDate(ui, date);
+      }
+    });
+    return;
+  }
   const draft = {
     event_id: ui.editingId,
     event_date: date,

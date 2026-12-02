@@ -169,7 +169,9 @@ function buildTodoRightMeta(item) {
   const timeHtml = item.assignee !== 'none' && item.time_hhmm
     ? `<span class="todo-time ${dotCls === 'alarm' ? 'alarm' : ''}">` +
       `${escapeHtml(item.time_hhmm)}</span>`
-    : '';
+    : item.assignee === 'none' && item.once_date
+      ? `<span class="todo-time">${escapeHtml(item.once_date.slice(5))}</span>`
+      : '';
   return `<span class="todo-tail">${timeHtml}` +
     `<i class="state-dot ${dotCls}" aria-hidden="true"></i></span>`;
 }

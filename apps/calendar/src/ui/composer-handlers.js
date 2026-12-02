@@ -106,7 +106,7 @@ function submitQuickTodoForm(ui, trigger) {
     assignee: ui.composer.target,
     schedule: ui.composer.schedule,
     time_hhmm: ui.composer.time,
-    once_date: ui.composer.date,
+    once_date: ui.composer.target === 'none' ? null : ui.composer.date,
     weekly_dow: ui.composer.weeklyDow,
     tags: parseInlineTags(ui.composer.text)
   };
