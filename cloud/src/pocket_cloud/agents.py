@@ -94,7 +94,7 @@ def validate_endpoint(settings, endpoint_url) -> None:
 
 
 async def ensure_active_agent(
-    conn, namespace: str, agent_id: str
+    conn, *, namespace: str, agent_id: str
 ) -> tuple[str, str]:
     cursor = await conn.execute(
         """

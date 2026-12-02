@@ -8,6 +8,7 @@ from .db import WriteTx
 
 MAX_WS_QUEUE = 256
 WS_CLOSE_UNAUTHORIZED = 4401
+WS_CLOSE_INVALID_REQUEST = 4422
 
 
 @dataclass(frozen=True)
@@ -132,7 +133,7 @@ async def append_sync_log(tx: WriteTx, entry: SyncEntry) -> dict:
 
 
 async def log_upsert(
-    tx: WriteTx, namespace: str, entity_type: str, snapshot: dict
+    tx: WriteTx, *, namespace: str, entity_type: str, snapshot: dict
 ) -> dict:
     id_key = entity_type + "_id"
     entry = SyncEntry(
@@ -147,7 +148,12 @@ async def log_upsert(
 
 
 async def log_delete(
-    tx: WriteTx, namespace: str, entity_type: str, entity_id: str, revision: int
+    tx: WriteTx,
+    *,
+    namespace: str,
+    entity_type: str,
+    entity_id: str,
+    revision: int,
 ) -> dict:
     id_key = entity_type + "_id"
     payload = dict(

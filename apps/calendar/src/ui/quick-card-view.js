@@ -66,7 +66,7 @@ function resolveRouteLabel(route, state) {
   if (route === 'none') {
     return '仅待办';
   }
-  const ag = state.agentGrants.find((a) => a.agent_id === route);
+  const ag = state.agents.find((a) => a.agent_id === route);
   return ag?.name ? `${route}` : route;
 }
 
@@ -86,7 +86,7 @@ function buildRouteMenuHtml(state, card) {
     pairs.push(['event', '日程']);
   }
   pairs.push(['@me', '@me 响铃'], ['none', '仅待办']);
-  for (const ag of state.agentGrants.filter((a) => a.active !== false)) {
+  for (const ag of state.agents.filter((a) => a.active !== false)) {
     pairs.push([ag.agent_id, ag.agent_id]);
   }
   const items = pairs.map(([val, label]) => (

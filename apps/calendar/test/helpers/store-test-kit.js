@@ -230,16 +230,8 @@ const MOCK_RPC_HANDLERS = Object.freeze({
   }
 });
 
-export function createDeviceServerHarness() {
-  const sockets = [];
-  const rpcLog = [];
-  const wsFrames = [];
-  const state = {
-    networkUp: true,
-    namespaces: {}
-  };
-  const socketCtor = createFakeSocketClass(sockets, wsFrames, state);
-  const fetchImpl = async (url, init) => {
+function createDeviceFetchHandler(state, rpcLog) {
+  return async (url, init) => {
     if (!state.networkUp) {
       throw new TypeError('Network unreachable');
     }
@@ -257,5 +249,17 @@ export function createDeviceServerHarness() {
     }
     return makeJsonResponse(200, { data });
   };
+}
+
+export function createDeviceServerHarness() {
+  const sockets = [];
+  const rpcLog = [];
+  const wsFrames = [];
+  const state = {
+    networkUp: true,
+    namespaces: {}
+  };
+  const socketCtor = createFakeSocketClass(sockets, wsFrames, state);
+  const fetchImpl = createDeviceFetchHandler(state, rpcLog);
   return { state, sockets, rpcLog, wsFrames, socketCtor, fetchImpl };
 }

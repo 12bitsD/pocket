@@ -4,11 +4,11 @@ import {
 } from '../domain/calendar-model.js';
 import { escapeHtml } from '../domain/date-time.js';
 import {
-  describeTodoStatus,
   isLocalSessionState,
   isRecurringTodo,
   normalizeTodoTags
 } from '../domain/todo-model.js';
+import { describeTodoStatus } from '../domain/todo-presenters.js';
 import { buildInlineEditorHtml } from './inline-editors.js';
 
 function formatEventReminder(ev) {

@@ -142,7 +142,12 @@ async def finalize_delivery(
             tx, claim.delivery_id, outcome, now
         )
         if changed:
-            await bump_todo_sync(tx, claim.namespace, claim.todo_id, now)
+            await bump_todo_sync(
+                tx,
+                namespace=claim.namespace,
+                todo_id=claim.todo_id,
+                now=now,
+            )
     return new_status
 
 
@@ -208,6 +213,53 @@ def check_callback_preconditions(
     return None
 
 
+async def _expire_delivery(tx, row, delivery_id, now) -> None:
+    await tx.execute(
+        """
+        UPDATE deliveries SET status = 'EXPIRED', lease_until = NULL
+        WHERE delivery_id = %s
+        """,
+        (delivery_id,),
+    )
+    await bump_todo_sync(
+        tx,
+        namespace=row["namespace"],
+        todo_id=row["todo_id"],
+        now=now,
+    )
+
+
+@dataclass
+class DeliveryCompletion:
+    delivery_id: str
+    summary: str
+    payload_json: str
+    now: datetime
+
+
+async def _complete_delivery(tx, row, completion: DeliveryCompletion) -> None:
+    await tx.execute(
+        """
+        UPDATE deliveries SET
+            status = 'COMPLETED', lease_until = NULL,
+            result_summary = %s, result_payload = %s, completed_at = %s
+        WHERE delivery_id = %s
+        """,
+        (
+            completion.summary,
+            completion.payload_json,
+            completion.now,
+            completion.delivery_id,
+        ),
+    )
+    await bump_todo_sync(
+        tx,
+        namespace=row["namespace"],
+        todo_id=row["todo_id"],
+        now=completion.now,
+    )
+
+
 async def record_delivery_result(
     ctx, delivery_id: str, body: dict, authorization: str | None
 ) -> dict:
@@ -236,26 +288,16 @@ async def record_delivery_result(
             and row["status"] != STATUS_COMPLETED
         )
         if should_expire:
-            await tx.execute(
-                """
-                UPDATE deliveries SET status = 'EXPIRED', lease_until = NULL
-                WHERE delivery_id = %s
-                """,
-                (delivery_id,),
-            )
-            await bump_todo_sync(tx, row["namespace"], row["todo_id"], now)
+            await _expire_delivery(tx, row, delivery_id, now)
         elif error_to_raise is None:
             todo_id = row["todo_id"]
-            await tx.execute(
-                """
-                UPDATE deliveries SET
-                    status = 'COMPLETED', lease_until = NULL,
-                    result_summary = %s, result_payload = %s, completed_at = %s
-                WHERE delivery_id = %s
-                """,
-                (summary, payload_json, now, delivery_id),
+            await _complete_delivery(
+                tx,
+                row,
+                DeliveryCompletion(
+                    delivery_id, summary, payload_json, now
+                ),
             )
-            await bump_todo_sync(tx, row["namespace"], todo_id, now)
     if error_to_raise is not None:
         raise error_to_raise
     info = dict(

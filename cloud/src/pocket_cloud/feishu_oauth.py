@@ -171,7 +171,7 @@ async def unbind_feishu(ctx, conn, identity, params) -> dict:
 
 
 async def save_refreshed_tokens(
-    ctx, tok_data: dict, fallback_ref: str, namespace: str
+    ctx, tok_data: dict, *, fallback_ref: str, namespace: str
 ) -> str:
     now = ctx.clock()
     access_tok = str(tok_data["access_token"])
@@ -218,12 +218,12 @@ async def ensure_fresh_user_token(ctx, row: dict) -> str:
         ctx.http_client, app_token=app_tok, refresh_token=ref_tok
     )
     return await save_refreshed_tokens(
-        ctx, tok_data, ref_tok, row["namespace"]
+        ctx, tok_data, fallback_ref=ref_tok, namespace=row["namespace"]
     )
 
 
 async def persist_feishu_binding(
-    ctx, creds: tuple[str, str], cal_id: str, tok_data: dict, namespace: str
+    ctx, creds: tuple[str, str], cal_id: str, tok_data: dict, *, namespace: str
 ) -> None:
     now = ctx.clock()
     ttl = max(60, int(tok_data.get("expires_in") or 7200))
@@ -279,5 +279,7 @@ async def exchange_feishu_callback(ctx, *, code: str, state: str) -> str:
     cal_id = await fetch_primary_calendar_id(
         ctx.http_client, str(tok_data["access_token"])
     )
-    await persist_feishu_binding(ctx, creds, cal_id, tok_data, namespace)
+    await persist_feishu_binding(
+        ctx, creds, cal_id, tok_data, namespace=namespace
+    )
     return namespace

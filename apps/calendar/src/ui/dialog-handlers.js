@@ -18,38 +18,49 @@ import { handlePickerClick, syncPickerDisplay } from './pickers.js';
 
 export { syncEventEndOnStartEdit, updateFormDialogDom };
 
+const EVENT_START_ID = 'ev-start';
+const EVENT_END_ID = 'ev-end';
+
+function eventField(form, fieldId) {
+  return form.querySelector(`#${fieldId}`);
+}
+
+function syncEventTimeField(form, fieldId, value) {
+  syncPickerDisplay(form, fieldId, value, 'time');
+}
+
 function applyDurationShortcut(ui, form, durBtn) {
-  const startVal = form.querySelector('#ev-start')?.value || '';
+  const startVal = eventField(form, EVENT_START_ID)?.value || '';
   if (!startVal) {
     return true;
   }
-  const endEl = form.querySelector('#ev-end');
+  const endEl = eventField(form, EVENT_END_ID);
   if (endEl) {
     const mins = Number(durBtn.dataset.durMins);
     const nextEnd = minutesToHhmm(toMinutes(startVal) + mins);
     endEl.value = nextEnd;
-    syncPickerDisplay(form, 'ev-end', nextEnd, 'time');
+    syncEventTimeField(form, EVENT_END_ID, nextEnd);
     updateFormDialogDom(form, ui.store.getState().todayIso);
   }
   return true;
 }
 
 function applyTimelessTodoClick(ui, form) {
-  const startEl = form.querySelector('#ev-start');
-  const endEl = form.querySelector('#ev-end');
+  const startEl = eventField(form, EVENT_START_ID);
+  const endEl = eventField(form, EVENT_END_ID);
   if (!startEl || !endEl) {
     return;
   }
   if (startEl.value) {
     startEl.value = '';
     endEl.value = '';
-    syncPickerDisplay(form, 'ev-start', '', 'time');
-    syncPickerDisplay(form, 'ev-end', '', 'time');
+    syncEventTimeField(form, EVENT_START_ID, '');
+    syncEventTimeField(form, EVENT_END_ID, '');
   } else {
     startEl.value = '10:00';
     endEl.value = '11:00';
-    syncPickerDisplay(form, 'ev-start', '10:00', 'time');
-    syncPickerDisplay(form, 'ev-end', '11:00', 'time');
+    syncEventTimeField(form, EVENT_START_ID, '10:00');
+    syncEventTimeField(form, EVENT_END_ID, '11:00');
   }
   updateFormDialogDom(form, ui.store.getState().todayIso);
 }

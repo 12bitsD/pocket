@@ -33,7 +33,7 @@ function applyInlineSchedulePatch(ui, rawText) {
 }
 
 function syncInlineComposerTokens(ui, target) {
-  const agentIds = ui.store.getState().agentGrants.map((a) => a.agent_id);
+  const agentIds = ui.store.getState().agents.map((a) => a.agent_id);
   const parsed = parseInlineTokens(ui.composer.text, agentIds);
   let rerender = applyInlineSchedulePatch(ui, ui.composer.text);
   if (parsed.target && parsed.target !== ui.composer.target) {
@@ -95,7 +95,7 @@ export function handleComposerInput(ui, event) {
 }
 
 function submitQuickTodoForm(ui, trigger) {
-  const agentIds = ui.store.getState().agentGrants.map((a) => a.agent_id);
+  const agentIds = ui.store.getState().agents.map((a) => a.agent_id);
   const text = cleanInlineTokens(ui.composer.text, agentIds) ||
     ui.composer.text.trim();
   if (!text) {

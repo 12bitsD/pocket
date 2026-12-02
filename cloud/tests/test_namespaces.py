@@ -18,11 +18,12 @@ async def post_ns(
     client,
     method: str,
     namespace: str | None,
-    params: dict | None = None,
-    request_id: str | None = None,
-    token: str | None = None,
-    source: str | None = None,
+    **options,
 ) -> httpx.Response:
+    params = options.get("params")
+    request_id = options.get("request_id")
+    token = options.get("token")
+    source = options.get("source")
     body = dict(params=params or dict())
     if request_id is not None:
         body["request_id"] = request_id
@@ -71,158 +72,184 @@ def event_params(title: str, event_id: str | None = None) -> dict:
 
 async def test_namespace_validation_and_default(client):
     res = await post_ns(
-        client, "event.set", "bad/ns", event_params("X"), "ns-bad-1"
+        client, "event.set", "bad/ns", params=event_params("X"),
+        request_id="ns-bad-1",
     )
     assert res.status_code == 422
     assert res.json()["error"]["code"] == "INVALID_NAMESPACE"
     res = await post_ns(
-        client, "event.set", "-leading", event_params("X"), "ns-bad-2"
+        client, "event.set", "-leading", params=event_params("X"),
+        request_id="ns-bad-2",
     )
     assert res.status_code == 422
     res = await post_ns(
-        client, "event.set", "a" * 33, event_params("X"), "ns-bad-3"
+        client, "event.set", "a" * 33, params=event_params("X"),
+        request_id="ns-bad-3",
     )
     assert res.status_code == 422
     # Uppercase is normalized to lowercase.
     res = await post_ns(
-        client, "event.set", "Team-A", event_params("Norm"), "ns-norm-1"
+        client, "event.set", "Team-A", params=event_params("Norm"),
+        request_id="ns-norm-1",
     )
     assert res.status_code == 200
-    res = await post_ns(client, "event.list", "team-a", dict(
+    res = await post_ns(client, "event.list", "team-a", params=dict(
         start_date="2026-12-01", end_date="2026-12-31"
-    ))
+    )
+)
     titles = [ev["title"] for ev in res.json()["data"]["events"]]
     assert titles == ["Norm"]
     # No namespace header falls back to default (old-client compatible).
-    res = await post_ns(client, "event.list", None, dict(
+    res = await post_ns(client, "event.list", None, params=dict(
         start_date="2026-12-01", end_date="2026-12-31"
-    ))
+    )
+)
     assert res.json()["data"]["events"] == []
 
 
 async def test_same_event_id_isolated_crud(client):
     for ns, title in (("ns1", "One"), ("ns2", "Two")):
         res = await post_ns(
-            client, "event.set", ns, event_params(title, "evt_shared"),
-            f"ev-{ns}-1",
+            client, "event.set", ns, params=event_params(title, "evt_shared"),
+            request_id=f"ev-{ns}-1",
         )
         assert res.status_code == 200
-    res = await post_ns(client, "event.list", "ns1", dict(
+    res = await post_ns(client, "event.list", "ns1", params=dict(
         start_date="2026-12-01", end_date="2026-12-31"
-    ))
+    )
+)
     assert [ev["title"] for ev in res.json()["data"]["events"]] == ["One"]
-    res = await post_ns(client, "event.list", "ns2", dict(
+    res = await post_ns(client, "event.list", "ns2", params=dict(
         start_date="2026-12-01", end_date="2026-12-31"
-    ))
+    )
+)
     assert [ev["title"] for ev in res.json()["data"]["events"]] == ["Two"]
     # Update in ns1 only.
     res = await post_ns(
         client, "event.set", "ns1",
-        event_params("One-edited", "evt_shared"), "ev-ns1-2",
+        params=event_params("One-edited", "evt_shared"), request_id="ev-ns1-2",
     )
     assert res.json()["data"]["revision"] == 2
-    res = await post_ns(client, "event.list", "ns2", dict(
+    res = await post_ns(client, "event.list", "ns2", params=dict(
         start_date="2026-12-01", end_date="2026-12-31"
-    ))
+    )
+)
     assert [ev["title"] for ev in res.json()["data"]["events"]] == ["Two"]
     # Delete in ns1 only.
     res = await post_ns(
-        client, "event.delete", "ns1", dict(event_id="evt_shared"),
-        "ev-ns1-del",
+        client, "event.delete", "ns1", params=dict(event_id="evt_shared"),
+        request_id="ev-ns1-del",
     )
     assert res.json()["data"]["deleted"] is True
     res = await post_ns(
-        client, "event.delete", "ns1", dict(event_id="evt_shared"),
-        "ev-ns1-del2",
+        client, "event.delete", "ns1", params=dict(event_id="evt_shared"),
+        request_id="ev-ns1-del2",
     )
     assert res.status_code == 404
-    res = await post_ns(client, "event.list", "ns2", dict(
+    res = await post_ns(client, "event.list", "ns2", params=dict(
         start_date="2026-12-01", end_date="2026-12-31"
-    ))
+    )
+)
     assert [ev["title"] for ev in res.json()["data"]["events"]] == ["Two"]
 
 
 async def test_same_todo_id_and_idempotency_key(client):
     params = dict(todo_id="todo_shared", text="shared")
     res1 = await post_ns(
-        client, "todo.set", "ns1", params, "same-request-id"
+        client, "todo.set", "ns1", params=params, request_id="same-request-id"
     )
     res2 = await post_ns(
-        client, "todo.set", "ns2", params, "same-request-id"
+        client, "todo.set", "ns2", params=params, request_id="same-request-id"
     )
     assert res1.status_code == 200 and res2.status_code == 200
     assert res1.json()["data"]["todo_id"] == res2.json()["data"]["todo_id"]
     # Replaying the same key inside one namespace returns the cached write.
     replay = await post_ns(
-        client, "todo.set", "ns1", params, "same-request-id"
+        client, "todo.set", "ns1", params=params, request_id="same-request-id"
     )
     assert replay.json()["data"]["revision"] == 1
     # Same key with a different payload inside ns1 conflicts; ns2 can keep
     # using the key for its own writes independently.
     conflict = await post_ns(
-        client, "todo.set", "ns1", dict(todo_id="todo_shared", text="x"),
-        "same-request-id",
+        client, "todo.set", "ns1", params=dict(todo_id="todo_shared", text="x"),
+        request_id="same-request-id",
     )
     assert conflict.status_code == 409
     other = await post_ns(
-        client, "todo.set", "ns2", dict(todo_id="todo_shared", text="x"),
-        "same-request-id-2",
+        client, "todo.set", "ns2", params=dict(todo_id="todo_shared", text="x"),
+        request_id="same-request-id-2",
     )
     assert other.status_code == 200
     assert other.json()["data"]["revision"] == 2
     # Toggle in ns1 does not touch ns2.
     res = await post_ns(
-        client, "todo.toggle", "ns1", dict(todo_id="todo_shared"),
-        "tg-ns1",
+        client, "todo.toggle", "ns1", params=dict(todo_id="todo_shared"),
+        request_id="tg-ns1",
     )
     assert res.json()["data"]["done"] is True
     res = await post_ns(client, "todo.list", "ns2")
     assert res.json()["data"]["todos"][0]["done"] is False
     # Delete in ns1 leaves ns2 intact.
     res = await post_ns(
-        client, "todo.delete", "ns1", dict(todo_id="todo_shared"),
-        "del-ns1",
+        client, "todo.delete", "ns1", params=dict(todo_id="todo_shared"),
+        request_id="del-ns1",
     )
     assert res.json()["data"]["deleted"] is True
     res = await post_ns(client, "todo.list", "ns2")
     assert len(res.json()["data"]["todos"]) == 1
 
 
-async def test_agents_and_trigger_isolated(client, app):
-    seen = []
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(json.loads(request.content))
-        return httpx.Response(200, json=dict(ok=True))
-
+async def register_namespaced_agents(client):
     for ns, port in (("ns1", 18081), ("ns2", 18082)):
         res = await post_ns(
             client, "agent.set", ns,
-            dict(
+            params=dict(
                 agent_id="@bot", name=f"Bot-{ns}",
                 endpoint_url=f"http://127.0.0.1:{port}",
                 credential=f"secret-{ns}",
             ),
-            f"agent-{ns}",
+            request_id=f"agent-{ns}",
         )
         assert res.status_code == 200
+
+
+async def test_agents_isolated(client):
+    await register_namespaced_agents(client)
     res = await post_ns(client, "agent.list", "ns1")
     agents = res.json()["data"]["agents"]
     assert [a["endpoint_url"] for a in agents] == ["http://127.0.0.1:18081"]
     res = await post_ns(client, "agent.list", "ns2")
     agents = res.json()["data"]["agents"]
     assert [a["endpoint_url"] for a in agents] == ["http://127.0.0.1:18082"]
+    # ns2's agent can be revoked without affecting ns1's.
+    res = await post_ns(
+        client, "agent.revoke", "ns2", params=dict(agent_id="@bot"),
+        request_id="rev-ns2",
+    )
+    assert res.status_code == 200
+    res = await post_ns(client, "agent.list", "ns1")
+    assert res.json()["data"]["agents"][0]["active"] is True
+
+
+async def test_todo_trigger_isolated(client, app):
+    seen = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json=dict(ok=True))
+
+    await register_namespaced_agents(client)
     # Same todo id assigned to @bot in both namespaces.
     todo = dict(
         todo_id="todo_agent", text="ping", assignee="@bot",
         schedule_kind="daily", time_hhmm="08:00",
     )
-    await post_ns(client, "todo.set", "ns1", todo, "t-ns1")
-    await post_ns(client, "todo.set", "ns2", todo, "t-ns2")
+    await post_ns(client, "todo.set", "ns1", params=todo, request_id="t-ns1")
+    await post_ns(client, "todo.set", "ns2", params=todo, request_id="t-ns2")
     async with attach_mock_http(app, handler):
         res = await post_ns(
-            client, "todo.trigger", "ns1", dict(todo_id="todo_agent"),
-            "trg-ns1",
+            client, "todo.trigger", "ns1", params=dict(todo_id="todo_agent"),
+            request_id="trg-ns1",
         )
         assert res.status_code == 200
         assert res.json()["data"]["status"] == "COMPLETED"
@@ -234,13 +261,6 @@ async def test_agents_and_trigger_isolated(client, app):
     )
     res = await post_ns(client, "todo.list", "ns2")
     assert res.json()["data"]["todos"][0]["last_delivery_id"] is None
-    # ns2's agent can be revoked without affecting ns1's.
-    res = await post_ns(
-        client, "agent.revoke", "ns2", dict(agent_id="@bot"), "rev-ns2"
-    )
-    assert res.status_code == 200
-    res = await post_ns(client, "agent.list", "ns1")
-    assert res.json()["data"]["agents"][0]["active"] is True
 
 
 async def test_sync_bootstrap_and_ws_push_isolated(client, app):
@@ -249,8 +269,8 @@ async def test_sync_bootstrap_and_ws_push_isolated(client, app):
         ws2, _, ack2 = await connect_ns(base_url, "ns2")
         assert ack1["replayed"] == 0 and ack2["replayed"] == 0
         res = await post_ns(
-            client, "event.set", "ns1", event_params("Only-ns1"),
-            "ws-ev-1",
+            client, "event.set", "ns1", params=event_params("Only-ns1"),
+            request_id="ws-ev-1",
         )
         assert res.status_code == 200
         frame = await recv_json(ws1)
@@ -261,7 +281,8 @@ async def test_sync_bootstrap_and_ws_push_isolated(client, app):
             await recv_json(ws2, timeout=0.3)
         # A write in ns2 reaches only ns2.
         await post_ns(
-            client, "todo.set", "ns2", dict(text="ns2 todo"), "ws-td-1"
+            client, "todo.set", "ns2", params=dict(text="ns2 todo"),
+            request_id="ws-td-1",
         )
         frame = await recv_json(ws2)
         assert frame["type"] == "SYNC_PUSH"
@@ -294,21 +315,23 @@ async def test_scheduler_dispatch_isolated(client, app):
     for ns in ("ns1", "ns2"):
         await post_ns(
             client, "agent.set", ns,
-            dict(
+            params=dict(
                 agent_id="@bot", name="Bot",
                 endpoint_url="http://127.0.0.1:18090",
                 credential="s",
-            ),
-            f"ag-{ns}",
+            )
+,
+            request_id=f"ag-{ns}",
         )
         await post_ns(
             client, "todo.set", ns,
-            dict(
+            params=dict(
                 todo_id="todo_due", text=f"due-{ns}", assignee="@bot",
                 schedule_kind="once", time_hhmm="08:00",
                 once_date="2026-12-01", timezone="UTC",
-            ),
-            f"td-{ns}",
+            )
+,
+            request_id=f"td-{ns}",
         )
     clock.advance(minutes=481)
     async with attach_mock_http(app, handler):
@@ -331,7 +354,7 @@ async def test_admin_surface_still_requires_bearer(client):
     assert res.status_code == 401
     res = await post_ns(
         client, "token.create", "ns1",
-        dict(kind="web", label="W"), "adm-2",
+        params=dict(kind="web", label="W"), request_id="adm-2",
     )
     assert res.status_code == 401
     res = await post_ns(
@@ -346,7 +369,8 @@ async def test_admin_surface_still_requires_bearer(client):
     assert res.status_code == 401
     # Bootstrap bearer + explicit namespace scopes data to that namespace.
     res = await post_ns(
-        client, "todo.set", "ns1", dict(text="via token"), "adm-4",
+        client, "todo.set", "ns1", params=dict(text="via token"),
+        request_id="adm-4",
         token="test-bootstrap-key",
     )
     assert res.status_code == 200
@@ -359,7 +383,8 @@ async def test_admin_surface_still_requires_bearer(client):
 async def test_ws_namespace_source_lock_semantics(client, app):
     await post_ns(
         client, "todo.set", "ns1",
-        dict(todo_id="todo_ws_lock", text="locked", locked=True), "wsl-1",
+        params=dict(todo_id="todo_ws_lock", text="locked", locked=True),
+        request_id="wsl-1",
         source="local",
     )
 
@@ -411,30 +436,35 @@ async def test_ws_namespace_source_lock_semantics(client, app):
 async def test_locked_todo_cross_namespace_and_source(client):
     await post_ns(
         client, "todo.set", "ns1",
-        dict(todo_id="todo_locked", text="locked", locked=True), "lk-1",
+        params=dict(todo_id="todo_locked", text="locked", locked=True),
+        request_id="lk-1",
         source="local",
     )
     await post_ns(
         client, "todo.set", "ns2",
-        dict(todo_id="todo_locked", text="locked", locked=True), "lk-2",
+        params=dict(todo_id="todo_locked", text="locked", locked=True),
+        request_id="lk-2",
         source="local",
     )
     # Non-local source cannot modify a locked todo, even in its namespace.
     res = await post_ns(
-        client, "todo.toggle", "ns1", dict(todo_id="todo_locked"), "lk-3",
+        client, "todo.toggle", "ns1", params=dict(todo_id="todo_locked"),
+        request_id="lk-3",
         source="web",
     )
     assert res.status_code == 409
     assert res.json()["error"]["code"] == "CLOUD_LOCKED"
     # Local source inside its own namespace may.
     res = await post_ns(
-        client, "todo.toggle", "ns1", dict(todo_id="todo_locked"), "lk-4",
+        client, "todo.toggle", "ns1", params=dict(todo_id="todo_locked"),
+        request_id="lk-4",
         source="local",
     )
     assert res.status_code == 200
     # ns2's locked todo is untouched by ns1's local override.
     res = await post_ns(
-        client, "todo.toggle", "ns2", dict(todo_id="todo_locked"), "lk-5",
+        client, "todo.toggle", "ns2", params=dict(todo_id="todo_locked"),
+        request_id="lk-5",
         source="local",
     )
     assert res.status_code == 200

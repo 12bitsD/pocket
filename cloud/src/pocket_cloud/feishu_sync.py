@@ -47,7 +47,7 @@ __all__ = [
 
 
 async def upsert_pulled_event(
-    tx, namespace: str, cal_id: str, mapped: dict, now: datetime
+    tx, *, namespace: str, cal_id: str, mapped: dict, now: datetime
 ):
     ext_id = mapped["external_event_id"]
     cur = await tx.execute(
@@ -85,13 +85,16 @@ async def upsert_pulled_event(
         ),
     )
     await log_upsert(
-        tx, namespace, "event", serialize_event(await res.fetchone())
+        tx,
+        namespace=namespace,
+        entity_type="event",
+        snapshot=serialize_event(await res.fetchone()),
     )
     return kind
 
 
 async def prune_removed_events(
-    tx, namespace: str, cal_id: str, seen_ids: set[str], now: datetime
+    tx, *, namespace: str, cal_id: str, seen_ids: set[str], now: datetime
 ) -> int:
     cursor = await tx.execute(
         "SELECT event_id, revision, external_event_id FROM events "
@@ -108,7 +111,13 @@ async def prune_removed_events(
                 "WHERE namespace=%s AND event_id=%s",
                 (now, new_rev, now, namespace, ev_id),
             )
-            await log_delete(tx, namespace, "event", ev_id, new_rev)
+            await log_delete(
+                tx,
+                namespace=namespace,
+                entity_type="event",
+                entity_id=ev_id,
+                revision=new_rev,
+            )
             deleted += 1
     return deleted
 
@@ -136,11 +145,19 @@ async def sync_feishu_pull(ctx, namespace: str) -> dict:
             if mapped is not None:
                 seen_ids.add(mapped["external_event_id"])
                 kind = await upsert_pulled_event(
-                    tx, namespace, target.calendar_id, mapped, now
+                    tx,
+                    namespace=namespace,
+                    cal_id=target.calendar_id,
+                    mapped=mapped,
+                    now=now,
                 )
                 stats[kind] += 1
         stats["deleted"] = await prune_removed_events(
-            tx, namespace, target.calendar_id, seen_ids, now
+            tx,
+            namespace=namespace,
+            cal_id=target.calendar_id,
+            seen_ids=seen_ids,
+            now=now,
         )
         await tx.execute(
             "UPDATE external_calendar_bindings SET last_synced_at=%s, "
@@ -161,7 +178,7 @@ async def complete_feishu_callback(ctx, *, code: str, state: str) -> dict:
     return await sync_feishu_pull(ctx, namespace)
 
 
-async def load_mirror_context(ctx, namespace: str, event_id: str):
+async def load_mirror_context(ctx, *, namespace: str, event_id: str):
     async with ctx.pool.connection() as conn:
         binding = await fetch_feishu_binding(conn, namespace)
         if not is_feishu_connected(binding):
@@ -177,9 +194,11 @@ async def load_mirror_context(ctx, namespace: str, event_id: str):
 
 
 async def mirror_event_to_feishu(
-    ctx, namespace: str, event_id: str, deleted: bool = False
+    ctx, *, namespace: str, event_id: str, deleted: bool = False
 ) -> None:
-    binding, ev_row = await load_mirror_context(ctx, namespace, event_id)
+    binding, ev_row = await load_mirror_context(
+        ctx, namespace=namespace, event_id=event_id
+    )
     if binding is None or ev_row is None:
         return
     ext_id = ev_row[13]

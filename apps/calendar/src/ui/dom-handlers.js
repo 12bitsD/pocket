@@ -17,15 +17,6 @@ import { handlePickerClick } from './pickers.js';
 export { handleComposerInput, handleContentSubmit };
 export { runSafely, showToast, showUndoToast, toggleSecretInput };
 
-function toggleAgentGrant(ui, btn, agentId, field) {
-  const cur = ui.store.getState().agentGrants
-    .find((a) => a.agent_id === agentId);
-  if (cur) {
-    const call = ui.store.setAgentScopeGrant(agentId, { [field]: !cur[field] });
-    runSafely(ui, call, 'Agent 权限已更新', { trigger: btn });
-  }
-}
-
 export function stepMonthView(ui, delta) {
   const st = ui.store.getState();
   const dt = new Date(st.viewYear, st.viewMonth + delta, 1);
@@ -104,12 +95,6 @@ const CLICK_HANDLERS = [
   ['[data-perm-jump]', (ui, btn) => runSafely(
     ui, ui.store.openNativePermission(btn.dataset.permJump), '',
     { trigger: btn }
-  )],
-  ['[data-grant-read]', (ui, btn) => toggleAgentGrant(
-    ui, btn, btn.dataset.grantRead, 'canRead'
-  )],
-  ['[data-grant-write]', (ui, btn) => toggleAgentGrant(
-    ui, btn, btn.dataset.grantWrite, 'canWrite'
   )],
   ['[data-toggle-secret]', (ui, btn) => toggleSecretInput(
     ui.doc.querySelector('#content'), btn

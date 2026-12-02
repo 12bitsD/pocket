@@ -169,9 +169,15 @@ async def test_ws_default_source_is_web(client, app):
 
 def test_standalone_lock_key_includes_namespace():
     ctx = AppContext(settings=None, pool=None)
-    lock_a = ctx.standalone_lock("todo.trigger", "ns1", "same-key")
-    lock_b = ctx.standalone_lock("todo.trigger", "ns2", "same-key")
-    lock_a2 = ctx.standalone_lock("todo.trigger", "ns1", "same-key")
+    lock_a = ctx.standalone_lock(
+        "todo.trigger", namespace="ns1", request_id="same-key"
+    )
+    lock_b = ctx.standalone_lock(
+        "todo.trigger", namespace="ns2", request_id="same-key"
+    )
+    lock_a2 = ctx.standalone_lock(
+        "todo.trigger", namespace="ns1", request_id="same-key"
+    )
     assert lock_a is lock_a2
     assert lock_a is not lock_b
 

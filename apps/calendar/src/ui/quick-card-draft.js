@@ -4,9 +4,9 @@ import {
   minutesToHhmm
 } from '../domain/date-time.js';
 import {
-  normalizeTodoTags,
-  todoScheduleUiValue
+  normalizeTodoTags
 } from '../domain/todo-model.js';
+import { todoScheduleUiValue } from '../domain/todo-presenters.js';
 
 const MAX_END_MINS = 23 * 60 + 45;
 

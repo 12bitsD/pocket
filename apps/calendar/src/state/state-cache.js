@@ -3,10 +3,7 @@ import {
   computeMonthFetchRange,
   localDateIso
 } from '../domain/date-time.js';
-import {
-  deriveAgentGrants,
-  summarizeTodos
-} from '../domain/todo-model.js';
+import { summarizeTodos } from '../domain/todo-model.js';
 import {
   hasScope,
   resolveLocalDeviceFlag,
@@ -24,8 +21,6 @@ export function createSelectorCache() {
     monthEvents: [],
     todosRef: null,
     todoSummary: null,
-    agentsRef: null,
-    agentGrants: [],
     stateRef: null,
     publicTodayIso: '',
     publicNative: null,
@@ -56,14 +51,10 @@ function selectMonthEvents(cache, masterEvents, range) {
   return cache.monthEvents;
 }
 
-function selectTodoAndAgentDerived(cache, st) {
+function selectTodoDerived(cache, st) {
   if (cache.todosRef !== st.todos || !cache.todoSummary) {
     cache.todosRef = st.todos;
     cache.todoSummary = summarizeTodos(st.todos);
-  }
-  if (cache.agentsRef !== st.agents) {
-    cache.agentsRef = st.agents;
-    cache.agentGrants = deriveAgentGrants(st.agents);
   }
 }
 
@@ -79,7 +70,7 @@ export function selectPublicState(ctx) {
     return cache.publicSnapshot;
   }
   const monthRange = computeMonthFetchRange(st.viewYear, st.viewMonth);
-  selectTodoAndAgentDerived(cache, st);
+  selectTodoDerived(cache, st);
   const snapshot = {
     ...st,
     todayIso,
@@ -88,8 +79,7 @@ export function selectPublicState(ctx) {
     canAdmin: st.mode !== 'cloud' || hasScope(st.identity, '*'),
     todoSummary: cache.todoSummary,
     todayEvents: selectTodayEvents(cache, st.masterEvents, todayIso),
-    monthEvents: selectMonthEvents(cache, st.masterEvents, monthRange),
-    agentGrants: cache.agentGrants
+    monthEvents: selectMonthEvents(cache, st.masterEvents, monthRange)
   };
   cache.stateRef = st;
   cache.publicTodayIso = todayIso;

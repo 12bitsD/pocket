@@ -22,6 +22,76 @@ const dataKey = (baseUrl, namespace) =>
   `pocket.calendar.ns.v2.${encodeURIComponent(baseUrl)}.` +
   `${encodeURIComponent(namespace)}`;
 
+function createRoutedFetch(srvA, srvB, fetchA = srvA.fetchImpl) {
+  return (url, init) => (
+    String(url).startsWith('https://a.example')
+      ? fetchA(url, init)
+      : srvB.fetchImpl(url, init)
+  );
+}
+
+function createRoutedWebSocket(srvA, srvB) {
+  return class RoutedWebSocket {
+    constructor(url) {
+      const srv = String(url).startsWith('wss://a.example') ? srvA : srvB;
+      return new srv.socketCtor(url);
+    }
+  };
+}
+
+function createDeferred() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function createDelayedTodoFetch(srv, gate, onStart = () => {}) {
+  return async (url, init) => {
+    const method = String(url).split('/v1/rpc/')[1];
+    if (method !== 'todo.set') {
+      return srv.fetchImpl(url, init);
+    }
+    onStart();
+    await gate;
+    return makeJsonResponse(200, {
+      data: {
+        ...JSON.parse(init.body).params,
+        todo_id: 'todo_a',
+        revision: 1
+      }
+    });
+  };
+}
+
+function createRoutedStore({
+  srvA,
+  srvB,
+  fetchA,
+  storage,
+  plugin,
+  reconnectBaseMs = 20
+}) {
+  return createAppStore({
+    storage,
+    fetchImpl: createRoutedFetch(srvA, srvB, fetchA),
+    WebSocketImpl: createRoutedWebSocket(srvA, srvB),
+    nativeAlarmPlugin: plugin,
+    reconnectBaseMs
+  });
+}
+
+function assertFailedSwitchKeptA(storage, todoA) {
+  const dump = storage.dump();
+  assert.equal(dump[dataKey('http://127.0.0.1:8787', 'bbb')], undefined);
+  assert.equal(JSON.parse(dump['pocket.calendar.link.v1']).namespace, 'aaa');
+  assert.ok(
+    dump[dataKey('http://127.0.0.1:8787', 'aaa')].includes('A only')
+  );
+  return dump;
+}
+
 test('normalizeBaseUrl accepts bare host:port and keeps http(s) URLs', () => {
   assert.equal(normalizeBaseUrl('127.0.0.1:8787'), 'http://127.0.0.1:8787');
   assert.equal(normalizeBaseUrl('pocket.local:9000/'), 'http://pocket.local:9000');
@@ -120,16 +190,7 @@ test('failed switch to B never persists A data into B keys', async () => {
     })
   );
 
-  const dump = storage.dump();
-  assert.equal(
-    dump[dataKey('http://127.0.0.1:8787', 'bbb')],
-    undefined
-  );
-  const link = JSON.parse(dump['pocket.calendar.link.v1']);
-  assert.equal(link.namespace, 'aaa');
-  assert.ok(
-    dump[dataKey('http://127.0.0.1:8787', 'aaa')].includes('A only')
-  );
+  assertFailedSwitchKeptA(storage, todoA);
   const st = store.getState();
   assert.equal(st.namespace, 'aaa');
   assert.equal(st.baseUrl, 'http://127.0.0.1:8787');
@@ -194,52 +255,18 @@ test('stale cloud write response is not committed after session switch',
   async () => {
     const srvA = createDeviceServerHarness();
     const srvB = createDeviceServerHarness();
-    let releaseA;
-    const gate = new Promise((resolve) => {
-      releaseA = resolve;
-    });
-    const fetchA = async (url, init) => {
-      const method = String(url).split('/v1/rpc/')[1];
-      if (method === 'todo.set') {
-        await gate;
-        return makeJsonResponse(200, {
-          data: {
-            ...JSON.parse(init.body).params,
-            todo_id: 'todo_a',
-            revision: 1
-          }
-        });
-      }
-      return srvA.fetchImpl(url, init);
-    };
-    const fetchImpl = (url, init) => (
-      String(url).startsWith('https://a.example')
-        ? fetchA(url, init)
-        : srvB.fetchImpl(url, init)
-    );
-    const WebSocketImpl = class {
-      constructor(url) {
-        const srv = String(url).startsWith('wss://a.example') ? srvA : srvB;
-        return new srv.socketCtor(url);
-      }
-    };
-    const store = createAppStore({
-      fetchImpl,
-      WebSocketImpl,
-      reconnectBaseMs: 20
+    const gate = createDeferred();
+    const store = createRoutedStore({
+      srvA,
+      srvB,
+      fetchA: createDelayedTodoFetch(srvA, gate.promise)
     });
 
-    await store.connectCloud({
-      baseUrl: 'https://a.example',
-      namespace: 'aaa'
-    });
+    await store.connectCloud({ baseUrl: 'https://a.example', namespace: 'aaa' });
     const pendingSave = store.saveTodo({ text: 'A only', assignee: 'none' });
     await new Promise((resolve) => setImmediate(resolve));
-    await store.connectCloud({
-      baseUrl: 'https://b.example',
-      namespace: 'bbb'
-    });
-    releaseA();
+    await store.connectCloud({ baseUrl: 'https://b.example', namespace: 'bbb' });
+    gate.resolve();
     await pendingSave;
 
     assert.equal(store.getState().namespace, 'bbb');
@@ -251,71 +278,38 @@ test('pending flush from A does not block or contaminate B writes',
   async () => {
     const srvA = createDeviceServerHarness();
     const srvB = createDeviceServerHarness();
-    let releaseA;
-    let markFlushStarted;
-    const gate = new Promise((resolve) => {
-      releaseA = resolve;
-    });
-    const flushStarted = new Promise((resolve) => {
-      markFlushStarted = resolve;
-    });
-    const fetchA = async (url, init) => {
-      const method = String(url).split('/v1/rpc/')[1];
-      if (method === 'todo.set') {
-        markFlushStarted();
-        await gate;
-        return makeJsonResponse(200, {
-          data: {
-            ...JSON.parse(init.body).params,
-            todo_id: 'todo_a',
-            revision: 1
-          }
-        });
-      }
-      return srvA.fetchImpl(url, init);
-    };
-    const fetchImpl = (url, init) => (
-      String(url).startsWith('https://a.example')
-        ? fetchA(url, init)
-        : srvB.fetchImpl(url, init)
-    );
-    const WebSocketImpl = class {
-      constructor(url) {
-        const srv = String(url).startsWith('wss://a.example') ? srvA : srvB;
-        return new srv.socketCtor(url);
-      }
-    };
+    const gate = createDeferred();
+    const flushStarted = createDeferred();
     const plugin = {
       syncAlarms: async () => ({ results: [] }),
       drainRingingEvents: async () => ({ events: [] }),
       checkPermissions: async () => ({})
     };
-    const store = createAppStore({
-      fetchImpl,
-      WebSocketImpl,
-      nativeAlarmPlugin: plugin,
-      reconnectBaseMs: 10
+    const store = createRoutedStore({
+      srvA,
+      srvB,
+      plugin,
+      reconnectBaseMs: 10,
+      fetchA: createDelayedTodoFetch(
+        srvA,
+        gate.promise,
+        () => flushStarted.resolve()
+      )
     });
 
-    await store.connectCloud({
-      baseUrl: 'https://a.example',
-      namespace: 'aaa'
-    });
+    await store.connectCloud({ baseUrl: 'https://a.example', namespace: 'aaa' });
     store.setPowerState({ offline: true });
     await store.saveTodo({ text: 'A queued', assignee: 'none' });
     assert.equal(store.getState().offlineQueue.mutations.length, 1);
     store.setPowerState({ offline: false });
-    await flushStarted;
+    await flushStarted.promise;
 
-    await store.connectCloud({
-      baseUrl: 'https://b.example',
-      namespace: 'bbb'
-    });
+    await store.connectCloud({ baseUrl: 'https://b.example', namespace: 'bbb' });
     await store.saveTodo({ text: 'B live', assignee: 'none' });
     assert.equal(store.getState().offlineQueue.mutations.length, 0);
     assert.ok(store.getState().todos.some((todo) => todo.text === 'B live'));
 
-    releaseA();
+    gate.resolve();
     await new Promise((resolve) => setTimeout(resolve, 30));
     assert.ok(!store.getState().todos.some((todo) => todo.text === 'A queued'));
     assert.equal(store.getState().offlineQueue.mutations.length, 0);
@@ -326,28 +320,9 @@ test('namespace cache is scoped by normalized base URL', async () => {
   const srvA = createDeviceServerHarness();
   const srvB = createDeviceServerHarness();
   const storage = makeMemoryStorage();
-  const fetchImpl = (url, init) => (
-    String(url).startsWith('https://a.example')
-      ? srvA.fetchImpl(url, init)
-      : srvB.fetchImpl(url, init)
-  );
-  const WebSocketImpl = class {
-    constructor(url) {
-      const srv = String(url).startsWith('wss://a.example') ? srvA : srvB;
-      return new srv.socketCtor(url);
-    }
-  };
-  const store = createAppStore({
-    storage,
-    fetchImpl,
-    WebSocketImpl,
-    reconnectBaseMs: 20
-  });
+  const store = createRoutedStore({ srvA, srvB, storage });
 
-  await store.connectCloud({
-    baseUrl: 'https://a.example',
-    namespace: 'same'
-  });
+  await store.connectCloud({ baseUrl: 'https://a.example', namespace: 'same' });
   await store.saveTodo({ text: 'A only', assignee: 'none' });
   await waitForStore(
     store,
@@ -376,10 +351,7 @@ test('namespace cache is scoped by normalized base URL', async () => {
   const seqA = store.getState().lastSeq;
   assert.ok(seqA > 1);
 
-  await store.connectCloud({
-    baseUrl: 'https://b.example',
-    namespace: 'same'
-  });
+  await store.connectCloud({ baseUrl: 'https://b.example', namespace: 'same' });
   assert.ok(store.getState().lastSeq < seqA);
   assert.ok(!store.getState().todos.some((todo) => todo.text === 'A only'));
   const dump = storage.dump();

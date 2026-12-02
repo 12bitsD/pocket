@@ -79,7 +79,7 @@ function canResumeWarmSession(ctx, opts, same) {
   );
 }
 
-function applyColdSessionState(ctx, auth, boot, same, cachedTarget) {
+function applyColdSessionState(ctx, { auth, boot, same, cachedTarget }) {
   const prevSeq = same
     ? ctx.state.lastSeq
     : Number(cachedTarget?.lastSeq || 0);
@@ -147,9 +147,12 @@ export async function connectCloudSession(ctx, opts) {
   if (ctx.sessionEpoch !== epoch) {
     return ctx.getPublicState();
   }
-  const cursorSpec = applyColdSessionState(
-    ctx, { baseUrl, namespace }, boot, same, cachedTarget
-  );
+  const cursorSpec = applyColdSessionState(ctx, {
+    auth: { baseUrl, namespace },
+    boot,
+    same,
+    cachedTarget
+  });
   ctx.notify();
   await openAndSyncLink(ctx, epoch, cursorSpec);
   return ctx.getPublicState();

@@ -79,7 +79,7 @@ async def apply_past_due_me_todos(
         )
         updated = await cursor.fetchall()
         for row in updated:
-            await sync_todo_snapshot(tx, row[0], row[1])
+            await sync_todo_snapshot(tx, namespace=row[0], todo_id=row[1])
 
 
 def parse_alarm_receipt(msg: dict) -> AlarmReceipt:
@@ -125,7 +125,7 @@ async def update_todo_alarm(
         (receipt.status, now, identity.namespace, receipt.entity_id),
     )
     snapshot = await sync_todo_snapshot(
-        tx, identity.namespace, receipt.entity_id
+        tx, namespace=identity.namespace, todo_id=receipt.entity_id
     )
     return snapshot["revision"]
 
@@ -154,7 +154,12 @@ async def update_event_alarm(
         (receipt.status, now, identity.namespace, receipt.entity_id),
     )
     snapshot = serialize_event(await upd.fetchone())
-    await log_upsert(tx, identity.namespace, "event", snapshot)
+    await log_upsert(
+        tx,
+        namespace=identity.namespace,
+        entity_type="event",
+        snapshot=snapshot,
+    )
     return snapshot["revision"]
 
 

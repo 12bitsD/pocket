@@ -48,11 +48,6 @@ function routeMockRpc(method, body, state) {
       }
     });
   }
-  if (method === 'agent.set' && state.failAgentSet) {
-    return makeJsonRes(403, {
-      error: { code: 'FORBIDDEN', message: 'grant rejected' }
-    });
-  }
   if (method === 'todo.set' && body.params.todo_id === 'todo_locked') {
     state.todosPayload = [{
       todo_id: 'todo_locked',
@@ -211,7 +206,7 @@ test('applies live SYNC_PUSH and survives async socket replace', async () => {
   store.destroy();
 });
 
-test('refreshes on 409 conflict and serializes scope grants', async () => {
+test('refreshes on 409 conflict with server-authoritative todo', async () => {
   const harness = createMockHarness(20);
   const store = createAppStore({
     storage: createMemoryStorage(),
@@ -245,16 +240,6 @@ test('refreshes on 409 conflict and serializes scope grants', async () => {
     (err) => err instanceof CloudRpcError && err.code === 'CLOUD_LOCKED'
   );
   assert.equal(store.getState().todos[0].revision, 5);
-
-  const [firstGrant, secondGrant] = await Promise.all([
-    store.setAgentScopeGrant('@bot', { canRead: true }),
-    store.setAgentScopeGrant('@bot', { canWrite: true })
-  ]);
-  assert.equal(firstGrant.canRead, true);
-  assert.equal(firstGrant.canWrite, false);
-  assert.equal(secondGrant.canWrite, true);
-  assert.equal(store.getState().agentGrants[0].canRead, true);
-  assert.equal(store.getState().agentGrants[0].canWrite, true);
   store.destroy();
 });
 
@@ -301,9 +286,8 @@ test('recovers from latest_seq reset and halts on 4401 revoke', async () => {
 });
 
 
-test('cloud scope grant failure does not apply local success', async () => {
+test('agent CRUD does not send unpersisted scope flags', async () => {
   const harness = createMockHarness(20);
-  harness.state.failAgentSet = true;
   const store = createAppStore({
     storage: createMemoryStorage(),
     fetchImpl: harness.fetchImpl,
@@ -315,10 +299,15 @@ test('cloud scope grant failure does not apply local success', async () => {
     namespace: 'alpha'
   });
 
-  await assert.rejects(
-    () => store.setAgentScopeGrant('@bot', { canRead: true }),
-    (err) => err instanceof CloudRpcError && err.code === 'FORBIDDEN'
-  );
-  assert.equal(store.getState().agentGrants[0].canRead, false);
+  await store.saveAgent({
+    agentId: '@bot',
+    name: 'Bot Renamed',
+    endpointUrl: 'https://bot.example.com',
+    credential: ''
+  });
+  const agentSet = harness.rpcCalls.find((call) => call.method === 'agent.set');
+  assert.equal(agentSet.body.params.can_read, undefined);
+  assert.equal(agentSet.body.params.can_write, undefined);
+  assert.equal(store.getState().agents[0].agent_id, '@bot');
   store.destroy();
 });

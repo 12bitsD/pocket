@@ -83,7 +83,7 @@ def serialize_todo(row) -> dict:
 
 
 async def fetch_todo_snapshot(
-    conn, namespace: str, todo_id: str
+    conn, *, namespace: str, todo_id: str
 ) -> dict | None:
     cursor = await conn.execute(
         TODO_SNAPSHOT_SELECT
@@ -94,15 +94,24 @@ async def fetch_todo_snapshot(
     return serialize_todo(row) if row is not None else None
 
 
-async def sync_todo_snapshot(conn, namespace: str, todo_id: str) -> dict | None:
-    snapshot = await fetch_todo_snapshot(conn, namespace, todo_id)
+async def sync_todo_snapshot(
+    conn, *, namespace: str, todo_id: str
+) -> dict | None:
+    snapshot = await fetch_todo_snapshot(
+        conn, namespace=namespace, todo_id=todo_id
+    )
     if snapshot is not None:
-        await log_upsert(conn, namespace, "todo", snapshot)
+        await log_upsert(
+            conn,
+            namespace=namespace,
+            entity_type="todo",
+            snapshot=snapshot,
+        )
     return snapshot
 
 
 async def bump_todo_sync(
-    conn, namespace: str, todo_id: str, now: datetime
+    conn, *, namespace: str, todo_id: str, now: datetime
 ) -> dict | None:
     cursor = await conn.execute(
         """
@@ -115,10 +124,12 @@ async def bump_todo_sync(
     )
     if await cursor.fetchone() is None:
         return None
-    return await sync_todo_snapshot(conn, namespace, todo_id)
+    return await sync_todo_snapshot(conn, namespace=namespace, todo_id=todo_id)
 
 
-async def cancel_pending_deliveries(conn, namespace: str, todo_id: str) -> None:
+async def cancel_pending_deliveries(
+    conn, *, namespace: str, todo_id: str
+) -> None:
     await conn.execute(
         """
         UPDATE deliveries
@@ -130,7 +141,9 @@ async def cancel_pending_deliveries(conn, namespace: str, todo_id: str) -> None:
     )
 
 
-async def fetch_todo_dict(conn, namespace: str, todo_id: str) -> dict | None:
+async def fetch_todo_dict(
+    conn, *, namespace: str, todo_id: str
+) -> dict | None:
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             "SELECT " + TODO_COLUMNS + ", deleted_at FROM todos "
@@ -144,7 +157,7 @@ async def validate_assignee(conn, namespace: str, assignee) -> None:
     if assignee in ("none", "@me"):
         return
     validate_agent_id(assignee)
-    await ensure_active_agent(conn, namespace, assignee)
+    await ensure_active_agent(conn, namespace=namespace, agent_id=assignee)
 
 
 def should_cancel_pending(existing: dict, spec: TodoSpec) -> bool:
@@ -201,7 +214,9 @@ async def write_todo_row(
         )
     )
     await conn.execute(sql, values)
-    return await fetch_todo_snapshot(conn, namespace, entry.todo_id)
+    return await fetch_todo_snapshot(
+        conn, namespace=namespace, todo_id=entry.todo_id
+    )
 
 
 def guard_existing_todo(existing: dict, identity, base_rev) -> None:
@@ -214,7 +229,9 @@ def guard_existing_todo(existing: dict, identity, base_rev) -> None:
 async def load_active_todo(conn, identity, params: dict) -> dict:
     todo_id = parse_required_id(params.get("todo_id"), "todo_id")
     base_rev = parse_optional_revision(params.get("base_revision"))
-    row = await fetch_todo_dict(conn, identity.namespace, todo_id)
+    row = await fetch_todo_dict(
+        conn, namespace=identity.namespace, todo_id=todo_id
+    )
     if row is None:
         raise RpcError(404, TODO_NOT_FOUND[0], TODO_NOT_FOUND[1])
     guard_existing_todo(row, identity, base_rev)
@@ -226,7 +243,9 @@ async def set_todo(ctx, conn, identity, params) -> dict:
     raw_id = parse_optional_id(params.get("todo_id"), "todo_id")
     base_rev = parse_optional_revision(params.get("base_revision"))
     existing = (
-        await fetch_todo_dict(conn, namespace, raw_id) if raw_id else None
+        await fetch_todo_dict(conn, namespace=namespace, todo_id=raw_id)
+        if raw_id
+        else None
     )
     if existing is None and base_rev is not None:
         raise RpcError(409, "REVISION_CONFLICT", "Revision mismatch")
@@ -238,10 +257,17 @@ async def set_todo(ctx, conn, identity, params) -> dict:
     target_id = raw_id or f"todo_{uuid4().hex}"
     next_rev = (existing["revision"] + 1) if existing is not None else 1
     if existing is not None and should_cancel_pending(existing, spec):
-        await cancel_pending_deliveries(conn, namespace, target_id)
+        await cancel_pending_deliveries(
+            conn, namespace=namespace, todo_id=target_id
+        )
     entry = TodoWriteEntry(target_id, spec, next_rev, now)
     snapshot = await write_todo_row(conn, namespace, entry)
-    await log_upsert(conn, namespace, "todo", snapshot)
+    await log_upsert(
+        conn,
+        namespace=namespace,
+        entity_type="todo",
+        snapshot=snapshot,
+    )
     return snapshot
 
 
@@ -266,7 +292,9 @@ async def toggle_todo(ctx, conn, identity, params) -> dict:
     flags = flip_todo_flags(row)
     runtime = derive_runtime_fields(row["assignee"], window, flags, now)
     if not (flags.enabled and not flags.done):
-        await cancel_pending_deliveries(conn, identity.namespace, todo_id)
+        await cancel_pending_deliveries(
+            conn, namespace=identity.namespace, todo_id=todo_id
+        )
     await conn.execute(
         """
         UPDATE todos SET
@@ -287,7 +315,9 @@ async def toggle_todo(ctx, conn, identity, params) -> dict:
             todo_id,
         ),
     )
-    return await sync_todo_snapshot(conn, identity.namespace, todo_id)
+    return await sync_todo_snapshot(
+        conn, namespace=identity.namespace, todo_id=todo_id
+    )
 
 
 async def delete_todo(ctx, conn, identity, params) -> dict:
@@ -295,7 +325,9 @@ async def delete_todo(ctx, conn, identity, params) -> dict:
     todo_id = row["todo_id"]
     now = ctx.clock()
     new_rev = row["revision"] + 1
-    await cancel_pending_deliveries(conn, identity.namespace, todo_id)
+    await cancel_pending_deliveries(
+        conn, namespace=identity.namespace, todo_id=todo_id
+    )
     await conn.execute(
         """
         UPDATE todos SET
@@ -305,7 +337,13 @@ async def delete_todo(ctx, conn, identity, params) -> dict:
         """,
         (now, new_rev, now, identity.namespace, todo_id),
     )
-    await log_delete(conn, identity.namespace, "todo", todo_id, new_rev)
+    await log_delete(
+        conn,
+        namespace=identity.namespace,
+        entity_type="todo",
+        entity_id=todo_id,
+        revision=new_rev,
+    )
     return dict(todo_id=todo_id, deleted=True, revision=new_rev)
 
 

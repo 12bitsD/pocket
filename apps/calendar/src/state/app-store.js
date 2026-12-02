@@ -13,8 +13,7 @@ import {
 import {
   refreshAdminLists,
   revokeAgentAction,
-  saveAgentAction,
-  setAgentScopeGrantAction
+  saveAgentAction
 } from './admin-actions.js';
 import {
   buildInitialState,
@@ -143,7 +142,6 @@ const BOUND_ACTIONS = Object.freeze({
   disconnectCloud: disconnectCloudSession,
   saveAgent: saveAgentAction,
   revokeAgent: revokeAgentAction,
-  setAgentScopeGrant: setAgentScopeGrantAction,
   sendAlarmReceipt: dispatchOrQueueAlarmReceipt,
   refreshAdminSnapshot: refreshAdminLists,
   refreshIntegrations: refreshIntegrationsAction,
@@ -284,7 +282,6 @@ export function createAppStore(options) {
     flushingOffline: false,
     activeFlushGuard: null,
     flushChain: Promise.resolve(),
-    grantChain: Promise.resolve(),
     notify: () => notifySubscribers(ctx),
     getPublicState: () => selectPublicState(ctx),
     resyncSnapshot: () => resyncCloudSnapshot(ctx)

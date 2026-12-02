@@ -12,6 +12,11 @@ const EVENT_REMINDER_FLAGS = Object.freeze({
   notify: '--notify -10m',
   none: '--silent'
 });
+const ARIA_PRESSED = 'aria-pressed';
+
+function setPressed(btn, active) {
+  btn.setAttribute(ARIA_PRESSED, String(active));
+}
 
 function syncTodoFieldVisibility(form, target, sched) {
   const rules = [
@@ -104,19 +109,19 @@ function syncDialogShortcutStates(form, todayIso) {
   const evDate = form.querySelector('#ev-date')?.value || '';
   for (const btn of form.querySelectorAll('[data-date-offset]')) {
     const iso = addDaysIso(todayIso, Number(btn.dataset.dateOffset));
-    btn.setAttribute('aria-pressed', String(evDate === iso));
+    setPressed(btn, evDate === iso);
   }
   const tdDate = form.querySelector('#td-date')?.value || '';
   for (const btn of form.querySelectorAll('[data-todo-date-offset]')) {
     const iso = addDaysIso(todayIso, Number(btn.dataset.todoDateOffset));
-    btn.setAttribute('aria-pressed', String(tdDate === iso));
+    setPressed(btn, tdDate === iso);
   }
   const s = form.querySelector('#ev-start')?.value;
   const e = form.querySelector('#ev-end')?.value;
   const dur = s && e ? toMinutes(e) - toMinutes(s) : -1;
   for (const btn of form.querySelectorAll('[data-dur-mins]')) {
     const active = dur === Number(btn.dataset.durMins);
-    btn.setAttribute('aria-pressed', String(active));
+    setPressed(btn, active);
   }
 }
 
@@ -131,7 +136,9 @@ function syncEventTimelessDom(form) {
     hint.hidden = !timeless;
   }
   const chip = form.querySelector('[data-timeless-todo]');
-  chip?.setAttribute('aria-pressed', String(timeless));
+  if (chip) {
+    setPressed(chip, timeless);
+  }
   const durChips = form.querySelectorAll?.('[data-dur-mins]') || [];
   for (const btn of durChips) {
     btn.disabled = timeless;

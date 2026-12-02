@@ -11,6 +11,7 @@ import psycopg
 from pocket_cloud.cli import run as run_cli
 from pocket_cloud.crypto import decrypt_secret
 
+RPC_AUTH_STATUS = "auth.status"
 RPC_PAIRING_CLAIM = "pairing.claim"
 
 
@@ -81,11 +82,11 @@ async def run_step1(ctx: EvalContext) -> list[str]:
         checks.append("step1.healthz_ok")
 
         unauth = await rpc_call(
-            client, RpcRequest("auth.status", token="bad-token")
+            client, RpcRequest(RPC_AUTH_STATUS, token="bad-token")
         )
         assert unauth.status_code == 401
         status = await rpc_call(
-            client, RpcRequest("auth.status", token=ctx.bootstrap_key)
+            client, RpcRequest(RPC_AUTH_STATUS, token=ctx.bootstrap_key)
         )
         assert status.status_code == 200
         assert status.json()["data"]["kind"] == "bootstrap"
@@ -128,7 +129,7 @@ async def verify_namespace_no_auth(
     ctx: EvalContext, client: httpx.AsyncClient
 ) -> None:
     # Plain data-plane calls need no bearer token, only the namespace header.
-    status = await rpc_call(client, RpcRequest("auth.status"))
+    status = await rpc_call(client, RpcRequest(RPC_AUTH_STATUS))
     assert status.status_code == 200
     assert status.json()["data"]["kind"] == "namespace"
 

@@ -29,7 +29,7 @@ class AppContext:
         return write_tx(self.pool, self.hub)
 
     def standalone_lock(
-        self, method: str, namespace: str, request_id: str
+        self, method: str, *, namespace: str, request_id: str
     ) -> asyncio.Lock:
         if len(self._locks) > 1024:
             idle = [k for k, lk in self._locks.items() if not lk.locked()]

@@ -101,7 +101,9 @@ async def expand_single_due_todo(
         """,
         (enabled, next_fire, now, row["namespace"], row["todo_id"]),
     )
-    await sync_todo_snapshot(tx, row["namespace"], row["todo_id"])
+    await sync_todo_snapshot(
+        tx, namespace=row["namespace"], todo_id=row["todo_id"]
+    )
     return dlv_id
 
 
@@ -164,7 +166,12 @@ async def claim_single_row(
             """,
             (terminal, delivery_id),
         )
-        await bump_todo_sync(tx, row["namespace"], row["todo_id"], now)
+        await bump_todo_sync(
+            tx,
+            namespace=row["namespace"],
+            todo_id=row["todo_id"],
+            now=now,
+        )
         return None
     attempt = row["attempt_count"] + 1
     lease_until = now + timedelta(seconds=LEASE_SECONDS)

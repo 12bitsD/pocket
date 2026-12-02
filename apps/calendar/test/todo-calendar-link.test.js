@@ -3,10 +3,12 @@ import test from 'node:test';
 
 import {
   buildTodoSetParams,
-  describeTodoStatus,
-  todoAppliesOnDate,
-  todoScheduleUiValue
+  todoAppliesOnDate
 } from '../src/domain/todo-model.js';
+import {
+  describeTodoStatus,
+  todoScheduleUiValue
+} from '../src/domain/todo-presenters.js';
 import { createAppStore } from '../src/state/app-store.js';
 import {
   renderAgendaView,

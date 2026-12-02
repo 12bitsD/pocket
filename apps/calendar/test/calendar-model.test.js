@@ -16,9 +16,9 @@ import {
   buildTodoSetParams,
   cleanInlineTokens,
   cronExpressionForTodo,
-  describeTodoStatus,
   parseInlineTokens
 } from '../src/domain/todo-model.js';
+import { describeTodoStatus } from '../src/domain/todo-presenters.js';
 import { createDemoSeed } from '../src/state/demo-seed.js';
 import {
   renderAgendaView,
@@ -231,7 +231,7 @@ test('escapes XSS sinks and enforces single-hero-card rule', () => {
     todayEvents: todayEvs,
     monthEvents: monthEvs,
     todos: seed.todos,
-    agentGrants: seed.agents,
+    agents: seed.agents,
     tokens: []
   };
   const tty = buildTopbarMeta(demoState);

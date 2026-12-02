@@ -9,9 +9,9 @@ import {
   TODO_SCHEDULES,
   isAgentAssignee,
   isLocalSessionState,
-  isRecurringTodo,
-  todoScheduleUiValue
+  isRecurringTodo
 } from '../domain/todo-model.js';
+import { todoScheduleUiValue } from '../domain/todo-presenters.js';
 import { buildDateFieldHtml, buildTimeFieldHtml } from './pickers.js';
 import {
   buildFeishuDialogHtml,
@@ -171,7 +171,7 @@ function buildTodoActionButtons(existing, state, lockedBlocked) {
 }
 
 function buildTodoTargets(state, targetVal) {
-  const activeAgents = state.agentGrants.filter(
+  const activeAgents = state.agents.filter(
     (ag) => ag.active !== false || ag.agent_id === targetVal
   );
   return [
@@ -277,7 +277,7 @@ export function buildTodoDialogHtml(state, editId) {
 
 export function buildAgentDialogHtml(state, editAgentId) {
   const existing = editAgentId
-    ? state.agentGrants.find((ag) => ag.agent_id === editAgentId)
+    ? state.agents.find((ag) => ag.agent_id === editAgentId)
     : null;
   const idAttr = existing ? 'readonly' : '';
   const keyReq = existing ? '' : 'required';

@@ -120,26 +120,21 @@ async function verifyNamespaceLockAndReceipt(
   await verifyAlarmReceiptTransition(created.todo_id, webStore, deviceStore);
 }
 
-async function verifyAgentScopedWriteSync(baseUrl, namespace, webStore) {
+async function verifyAgentWriteSync(baseUrl, namespace, webStore) {
   await webStore.saveAgent({
     agentId: '@host-eval-agent',
     name: 'Host Eval Agent',
     endpointUrl: 'http://127.0.0.1:19876',
     credential: 'sec_host_eval_123'
   });
-  await webStore.saveAgent({
+  const saved = await webStore.saveAgent({
     agentId: '@host-eval-agent',
     name: 'Host Eval Agent Renamed',
     endpointUrl: 'http://127.0.0.1:19876',
     credential: ''
   });
-  const [m1, minted] = await Promise.all([
-    webStore.setAgentScopeGrant('@host-eval-agent', { canRead: true }),
-    webStore.setAgentScopeGrant('@host-eval-agent', { canWrite: true })
-  ]);
-  void m1;
-  assert.equal(minted.agent_id, '@host-eval-agent');
-  assert.equal(minted.canWrite, true);
+  assert.equal(saved.agent_id, '@host-eval-agent');
+  assert.equal(saved.name, 'Host Eval Agent Renamed');
 
   const agentClient = createCloudClient({
     getSession: () => ({ baseUrl, namespace, source: 'agent' })
@@ -172,16 +167,16 @@ async function verifyAgentScopedWriteSync(baseUrl, namespace, webStore) {
   );
 }
 
-async function adminRpc(baseUrl, namespace, bootstrapToken, method, params) {
+async function adminRpc(auth, method, params) {
   // Retained management surface: the bootstrap key is sent as an explicit
   // Bearer header via raw fetch. The normal cloud client never sends
   // Authorization, so admin calls must not go through createCloudClient.
-  const res = await globalThis.fetch(`${baseUrl}/v1/rpc/${method}`, {
+  const res = await globalThis.fetch(`${auth.baseUrl}/v1/rpc/${method}`, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${bootstrapToken}`,
+      Authorization: `Bearer ${auth.bootstrapToken}`,
       'Content-Type': 'application/json',
-      'X-Pocket-Namespace': namespace
+      'X-Pocket-Namespace': auth.namespace
     },
     body: JSON.stringify({
       params: params || {},
@@ -195,18 +190,15 @@ async function adminRpc(baseUrl, namespace, bootstrapToken, method, params) {
 }
 
 async function verifyAdminTokenSurface(baseUrl, namespace, bootstrapToken) {
-  const status = await adminRpc(
-    baseUrl, namespace, bootstrapToken, 'auth.status', {}
-  );
+  const auth = { baseUrl, namespace, bootstrapToken };
+  const status = await adminRpc(auth, 'auth.status', {});
   assert.equal(status.kind, 'bootstrap');
   const minted = await adminRpc(
-    baseUrl, namespace, bootstrapToken, 'token.create',
-    { kind: 'web', label: 'HostEvalAdminCompat' }
+    auth, 'token.create', { kind: 'web', label: 'HostEvalAdminCompat' }
   );
   assert.ok(minted.token.startsWith('pck_'));
   const revoked = await adminRpc(
-    baseUrl, namespace, bootstrapToken, 'token.revoke',
-    { token_id: minted.token_id }
+    auth, 'token.revoke', { token_id: minted.token_id }
   );
   assert.equal(revoked.revoked, true);
 }
@@ -225,7 +217,7 @@ async function runHostWebEval(baseUrl, bootstrapToken) {
     await verifyNamespaceLockAndReceipt(
       baseUrl, namespace, webStore, deviceStore
     );
-    await verifyAgentScopedWriteSync(baseUrl, namespace, webStore);
+    await verifyAgentWriteSync(baseUrl, namespace, webStore);
     await verifyNativeMobileOfflineFlush(baseUrl, namespace, webStore);
   } finally {
     webStore.destroy();

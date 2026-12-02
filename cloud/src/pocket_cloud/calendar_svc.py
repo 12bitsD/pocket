@@ -242,7 +242,12 @@ async def set_event(ctx, conn, identity, params) -> dict:
         meta=(next_rev, now),
     )
     snapshot = await write_event_row(conn, identity.namespace, entry)
-    await log_upsert(conn, identity.namespace, "event", snapshot)
+    await log_upsert(
+        conn,
+        namespace=identity.namespace,
+        entity_type="event",
+        snapshot=snapshot,
+    )
     return snapshot
 
 
@@ -268,5 +273,11 @@ async def delete_event(ctx, conn, identity, params) -> dict:
         """,
         (now, new_rev, now, identity.namespace, event_id),
     )
-    await log_delete(conn, identity.namespace, "event", event_id, new_rev)
+    await log_delete(
+        conn,
+        namespace=identity.namespace,
+        entity_type="event",
+        entity_id=event_id,
+        revision=new_rev,
+    )
     return dict(event_id=event_id, deleted=True, revision=new_rev)

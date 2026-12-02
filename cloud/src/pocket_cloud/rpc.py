@@ -9,7 +9,7 @@ from .agents import list_agents, revoke_agent, set_agent
 from .auth import authenticate_raw_conn, namespace_identity
 from .bootstrap_svc import bootstrap_snapshot
 from .calendar_svc import delete_event, list_events, set_event
-from .errors import RpcError
+from .errors import ERR_UNAUTHORIZED, RpcError
 from .feishu_sync import (
     configure_feishu,
     create_feishu_auth_url,
@@ -148,7 +148,7 @@ def check_permissions(method: str, identity) -> None:
     if method in PUBLIC_METHODS:
         return
     if identity is None:
-        raise RpcError(401, "UNAUTHORIZED", "Valid bearer token required")
+        raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
     if "*" in identity.scopes:
         return
     if method in ADMIN_METHODS:
@@ -165,10 +165,10 @@ def extract_bearer_token(method: str, authorization: str | None) -> str | None:
         if not authorization.startswith("Bearer "):
             # Never silently degrade a malformed credential to the
             # anonymous namespace identity.
-            raise RpcError(401, "UNAUTHORIZED", "Valid bearer token required")
+            raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
         return authorization.removeprefix("Bearer ")
     if method in BEARER_REQUIRED_METHODS:
-        raise RpcError(401, "UNAUTHORIZED", "Valid bearer token required")
+        raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
     return None
 
 
@@ -182,7 +182,7 @@ def extract_params(body: dict) -> dict:
 async def resolve_call(ctx, conn, req: RawRpcRequest) -> Call:
     raw_id = await authenticate_raw_conn(conn, req.raw_token)
     if raw_id is None and req.raw_token is not None:
-        raise RpcError(401, "UNAUTHORIZED", "Valid bearer token required")
+        raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
     if raw_id is not None:
         identity = replace(
             raw_id,
@@ -197,7 +197,7 @@ async def resolve_call(ctx, conn, req: RawRpcRequest) -> Call:
     return Call(ctx, req.method, identity, extract_params(req.body))
 
 
-async def dispatch(ctx, method, body, authorization, namespace):
+async def dispatch(ctx, method, body, *, authorization, namespace):
     if method not in HANDLERS:
         raise RpcError(404, "METHOD_NOT_FOUND", "Unknown RPC method")
     source = parse_source(body)
@@ -295,8 +295,8 @@ async def dispatch_write(ctx, req: RawRpcRequest) -> dict:
         if ev_id:
             await mirror_event_to_feishu(
                 ctx,
-                call.identity.namespace,
-                ev_id,
+                namespace=call.identity.namespace,
+                event_id=ev_id,
                 deleted=call.method == "event.delete",
             )
     return response
@@ -340,7 +340,9 @@ async def dispatch_standalone_write(ctx, req: RawRpcRequest) -> dict:
     key = standalone_lock_key(req.body)
     if key is None:
         return await run_standalone_write_locked(ctx, req)
-    async with ctx.standalone_lock(req.method, req.namespace, key):
+    async with ctx.standalone_lock(
+        req.method, namespace=req.namespace, request_id=key
+    ):
         return await run_standalone_write_locked(ctx, req)
 
 

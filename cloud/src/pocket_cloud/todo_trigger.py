@@ -16,7 +16,12 @@ from .validators import parse_required_id
 
 
 async def next_unique_schedule(
-    conn, namespace: str, todo_id: str, now: datetime, planned: datetime | None
+    conn,
+    *,
+    namespace: str,
+    todo_id: str,
+    now: datetime,
+    planned: datetime | None,
 ) -> datetime:
     cursor = await conn.execute(
         "SELECT MAX(scheduled_for) FROM deliveries"
@@ -53,7 +58,7 @@ async def load_trigger_target(
     if not is_agent_assignee(todo["assignee"]):
         raise RpcError(422, "NOT_AGENT_TODO", "Todo has no external Agent")
     agent_pair = await ensure_active_agent(
-        conn, identity.namespace, todo["assignee"]
+        conn, namespace=identity.namespace, agent_id=todo["assignee"]
     )
     return todo, agent_pair
 
@@ -63,7 +68,11 @@ async def create_manual_claim(ctx, identity, todo_id: str) -> ClaimedDelivery:
     async with ctx.write_tx() as tx:
         todo, agent_pair = await load_trigger_target(tx, identity, todo_id)
         scheduled = await next_unique_schedule(
-            tx, identity.namespace, todo_id, now, todo["next_fire_at"]
+            tx,
+            namespace=identity.namespace,
+            todo_id=todo_id,
+            now=now,
+            planned=todo["next_fire_at"],
         )
         expires = scheduled + timedelta(seconds=todo["ttl_seconds"])
         lease_until = now + timedelta(seconds=LEASE_SECONDS)

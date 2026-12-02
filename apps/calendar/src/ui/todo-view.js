@@ -65,7 +65,7 @@ function buildComposerWhenPanelHtml(composer) {
 }
 
 function buildAgentRouteMenuHtml(state, composer, agentMenuOpen) {
-  const activeAgents = state.agentGrants.filter((ag) => ag.active !== false);
+  const activeAgents = state.agents.filter((ag) => ag.active !== false);
   const isAgent = isAgentAssignee(composer.target);
   const agentLabel = isAgent ? composer.target : '@agent ▾';
   const menu = !agentMenuOpen || activeAgents.length === 0

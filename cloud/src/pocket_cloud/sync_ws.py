@@ -15,6 +15,7 @@ from .sync_actions import (
     find_past_due_me_todos,
 )
 from .sync_log import (
+    WS_CLOSE_INVALID_REQUEST,
     WS_CLOSE_UNAUTHORIZED,
     Subscriber,
     close_socket_quietly,
@@ -150,7 +151,9 @@ async def resolve_hello_identity(ctx, websocket, msg, namespace):
     # sockets default to web so lock/alarm semantics stay opt-in.
     source = msg.get("source", "web")
     if source not in VALID_SOURCES:
-        await close_socket_quietly(websocket, 4422, "Invalid source")
+        await close_socket_quietly(
+            websocket, WS_CLOSE_INVALID_REQUEST, "Invalid source"
+        )
         return None
     return namespace_identity(namespace, source)
 
@@ -176,7 +179,9 @@ async def handshake_hello(
         return None
     msg = parse_json_frame(raw)
     if msg is None or msg.get("type") != "HELLO":
-        await close_socket_quietly(websocket, 4422, "Expected HELLO")
+        await close_socket_quietly(
+            websocket, WS_CLOSE_INVALID_REQUEST, "Expected HELLO"
+        )
         return None
     identity = await resolve_hello_identity(ctx, websocket, msg, namespace)
     if identity is None:
@@ -185,7 +190,9 @@ async def handshake_hello(
     if isinstance(last_seq, bool) or not isinstance(last_seq, int) or (
         last_seq < 0
     ):
-        await close_socket_quietly(websocket, 4422, "Invalid last_seq")
+        await close_socket_quietly(
+            websocket, WS_CLOSE_INVALID_REQUEST, "Invalid last_seq"
+        )
         return None
     return SessionHello(apply_hello_source(identity), last_seq)
 

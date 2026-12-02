@@ -127,7 +127,6 @@ function buildPermissionsCardHtml(perms, openFolds) {
 }
 
 function buildAgentCardHtml(ag, canAdmin) {
-  const disAttr = canAdmin ? '' : 'disabled';
   const stateCls = ag.active === false ? 'expired' : '';
   const statusTag = ag.active === false ? 'INACTIVE' : 'ACTIVE';
   const id = escapeHtml(ag.agent_id);
@@ -139,14 +138,6 @@ function buildAgentCardHtml(ag, canAdmin) {
   return `<article class="job-card ${stateCls}">
     <div class="jc-head">
       <span class="jc-target"><b>${id}</b> · ${escapeHtml(ag.name)}</span>
-      <div class="date-shortcuts">
-        <button class="dip-switch" type="button" ${disAttr}
-          aria-pressed="${Boolean(ag.canRead)}"
-          data-grant-read="${id}"><i></i>READ</button>
-        <button class="dip-switch" type="button" ${disAttr}
-          aria-pressed="${Boolean(ag.canWrite)}"
-          data-grant-write="${id}"><i></i>WRITE</button>
-      </div>
     </div>
     <div class="jc-spec">${urlText}</div>
     <div class="jc-out">
@@ -174,12 +165,12 @@ function buildThemeRowHtml(theme) {
 }
 
 function buildAgentsSectionHtml(state, canAdmin) {
-  if (state.agentGrants.length === 0) {
+  if (state.agents.length === 0) {
     return '<div class="empty">尚未绑定外部 Agent<br>' +
       '<button class="cmd-quiet outlined" type="button" data-open-agent>' +
       '+ 绑定首个 Agent</button></div>';
   }
-  const cards = state.agentGrants
+  const cards = state.agents
     .map((ag) => buildAgentCardHtml(ag, canAdmin))
     .join('');
   return `<div class="jobs">${cards}</div>`;
@@ -210,7 +201,7 @@ export function renderSettingsView(state, uiPrefs) {
       ${buildThemeRowHtml(state.theme)}${buildAppUpdateRowHtml(state)}
     </div>
     <div class="col-head">
-      <span>BOUND AGENTS (${state.agentGrants.length})</span>
+      <span>BOUND AGENTS (${state.agents.length})</span>
       <button class="cmd-quiet outlined mini" type="button"
         data-open-agent>+ 绑定 Agent</button>
     </div>

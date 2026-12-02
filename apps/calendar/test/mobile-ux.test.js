@@ -316,7 +316,7 @@ test('renders empty states, past-event retreat, and offline queue badges',
       baseUrl: 'https://pocket.example.com',
       namespace: 'default',
       identity: { kind: 'device', label: 'Phone', scopes: ['*'] },
-      agentGrants: [],
+      agents: [],
       offlineQueue: { mutations: [{}], receipts: [{}] }
     };
     const tty = buildTopbarMeta(queuedState);

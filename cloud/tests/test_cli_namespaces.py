@@ -15,7 +15,7 @@ def ns_env(namespace: str | None = None) -> dict:
     return env
 
 
-async def test_cli_data_commands_without_token(client, capsys):
+async def test_cli_events_without_token(client, capsys):
     await run(
         [
             "--namespace", "ns1", "event", "add",
@@ -49,6 +49,34 @@ async def test_cli_data_commands_without_token(client, capsys):
     events = json.loads(capsys.readouterr().out)["events"]
     assert [ev["event_id"] for ev in events] == [created["event_id"]]
 
+
+async def test_cli_empty_namespace_env_falls_back_to_default(client, capsys):
+    # An empty POCKET_NAMESPACE must fall back to "default", not fail
+    # namespace validation.
+    env = dict(POCKET_URL="http://test", POCKET_NAMESPACE="")
+    await run(
+        [
+            "event", "add",
+            "--date", "2026-12-11", "--start", "09:00", "--end", "10:00",
+            "--title", "Empty env", "--json",
+        ],
+        env,
+        client,
+    )
+    created = json.loads(capsys.readouterr().out)
+    await run(
+        [
+            "event", "list", "--from", "2026-12-01", "--to", "2026-12-31",
+            "--json",
+        ],
+        ns_env(),
+        client,
+    )
+    events = json.loads(capsys.readouterr().out)["events"]
+    assert [ev["event_id"] for ev in events] == [created["event_id"]]
+
+
+async def test_cli_todos_without_token(client, capsys):
     # Env namespace and --namespace flag compose; flag wins.
     await run(
         [

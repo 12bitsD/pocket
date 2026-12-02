@@ -179,8 +179,10 @@ async def run_with_args(args, target: Target, client):
 
 
 def build_target(env, args=None, ws_connect=None) -> Target:
-    raw_ns = getattr(args, "namespace", None) or env.get(
-        "POCKET_NAMESPACE", DEFAULT_NAMESPACE
+    raw_ns = (
+        getattr(args, "namespace", None)
+        or env.get("POCKET_NAMESPACE")
+        or DEFAULT_NAMESPACE
     )
     namespace = str(raw_ns).strip().lower()
     if not NAMESPACE_PATTERN.fullmatch(namespace):
