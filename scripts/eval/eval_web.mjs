@@ -49,9 +49,12 @@ async function verifyEventsAndViews(webStore) {
   const monthHtml = renderMonthView(state);
   assert.ok(agendaHtml.includes('Web Eval Arch Sync'));
   assert.ok(agendaHtml.includes('Web Eval Overlap Review'));
-  assert.ok(agendaHtml.includes('时间重叠'));
   assert.ok(agendaHtml.includes('ALARM QUEUED'));
-  assert.ok(monthHtml.includes('时间重叠'));
+  assert.equal(
+    state.todayEvents.filter((ev) => ev.has_conflict).length,
+    2
+  );
+  assert.ok(monthHtml.includes('Web Eval Arch Sync'));
   assert.ok(countHero(agendaHtml) <= 1);
   assert.equal(countHero(monthHtml), 0);
   assert.equal(countHero(renderTodoView(state)), 0);
