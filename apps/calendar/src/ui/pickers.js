@@ -5,10 +5,15 @@ import {
   buildTimeFieldHtml,
   buildTimePanelHtml,
   formatDateButtonLabel,
-  parseHhmmParts
+  parseHhmmParts,
+  syncTimeWheelVisuals
 } from './picker-views.js';
 
 export { buildDateFieldHtml, buildTimeFieldHtml, formatDateButtonLabel };
+
+export const DEFAULT_TIME = '09:00';
+
+const WHEEL_ITEM_H = 34;
 
 export function syncPickerDisplay(root, targetId, nextVal, kind) {
   const input = root?.querySelector(`#${targetId}`);
@@ -36,27 +41,41 @@ export function closeAllPickers(root) {
   }
 }
 
-function updateTimeVisualsInPlace(root, slot, tid, nextVal) {
-  syncPickerDisplay(root, tid, nextVal, 'time');
+function findWheelSlot(root, targetId) {
+  return root?.querySelector(
+    `[data-wheel-slot="${targetId}"], [data-picker-slot="${targetId}"]`
+  ) || root;
+}
+
+function scrollWheelToValue(root, targetId, nextVal, smooth) {
+  const slot = findWheelSlot(root, targetId);
   const [hh, mm] = nextVal.split(':');
-  const readout = slot.querySelector('.picker-readout');
-  if (readout) {
-    readout.textContent = nextVal;
+  for (const [wheel, val] of [['hour', hh], ['min', mm]]) {
+    const col = slot?.querySelector(`[data-wheel="${wheel}"]`);
+    if (!col || !col.clientHeight) {
+      continue;
+    }
+    const items = col.querySelectorAll('.picker-wheel-item');
+    const idx = [...items].findIndex(
+      (el) => (el.dataset.pickHour || el.dataset.pickMin) === val
+    );
+    if (idx < 0) {
+      continue;
+    }
+    const top = idx * WHEEL_ITEM_H;
+    if (smooth && typeof col.scrollTo === 'function') {
+      col.scrollTo({ top, behavior: 'smooth' });
+    } else {
+      col.scrollTop = top;
+    }
   }
-  const period = slot.querySelector('.picker-period');
-  if (period) {
-    period.textContent = Number(hh) < 12 ? '上午' : '下午';
-  }
-  for (const btn of slot.querySelectorAll('[data-pick-preset]')) {
-    const active = btn.dataset.pickPreset === nextVal;
-    btn.setAttribute('aria-pressed', String(active));
-  }
-  for (const btn of slot.querySelectorAll('[data-pick-hour]')) {
-    btn.setAttribute('aria-selected', String(btn.dataset.pickHour === hh));
-  }
-  for (const btn of slot.querySelectorAll('[data-pick-min]')) {
-    btn.setAttribute('aria-selected', String(btn.dataset.pickMin === mm));
-  }
+}
+
+function commitWheelValue(root, targetId, nextVal, { onChange, smooth }) {
+  syncPickerDisplay(root, targetId, nextVal, 'time');
+  syncTimeWheelVisuals(root, targetId, nextVal);
+  scrollWheelToValue(root, targetId, nextVal, smooth);
+  onChange?.(targetId, nextVal, 'time');
 }
 
 function bindWheelColumnScroll(col, ctx) {
@@ -68,38 +87,97 @@ function bindWheelColumnScroll(col, ctx) {
       if (items.length === 0) {
         return;
       }
-      const rawIdx = Math.round(col.scrollTop / 34);
+      const rawIdx = Math.round(col.scrollTop / WHEEL_ITEM_H);
       const idx = Math.max(0, Math.min(items.length - 1, rawIdx));
       const picked = items[idx];
-      const cur = parseHhmmParts(
-        ctx.root.querySelector(`#${ctx.targetId}`)?.value
-      );
+      const cur = parseHhmmParts(ctx.getValue());
       const prev = `${pad2(cur.hour)}:${pad2(cur.min)}`;
       const next = col.dataset.wheel === 'hour'
         ? `${picked.dataset.pickHour}:${pad2(cur.min)}`
         : `${pad2(cur.hour)}:${picked.dataset.pickMin}`;
       if (next !== prev) {
-        updateTimeVisualsInPlace(ctx.root, ctx.slot, ctx.targetId, next);
-        ctx.onChange?.(ctx.targetId, next, 'time');
+        commitWheelValue(ctx.root, ctx.targetId, next, {
+          onChange: ctx.onChange,
+          smooth: false
+        });
       }
     }, 90);
   }, { passive: true });
 }
 
-function attachWheelScrollSync(slot, root, targetId, onChange) {
-  if (!slot?.querySelectorAll) {
+export function bindTimeWheel(root, targetId, { getValue, onChange }) {
+  if (!root?.querySelectorAll) {
     return;
   }
-  const ctx = { slot, root, targetId, onChange };
-  for (const col of slot.querySelectorAll('.picker-wheel-col')) {
-    const sel = col.querySelector('[aria-selected="true"]');
-    if (sel && col.clientHeight > 0) {
-      col.scrollTop = sel.offsetTop - (col.clientHeight - sel.clientHeight) / 2;
+  const ctx = { root, targetId, getValue, onChange };
+  for (const col of root.querySelectorAll('.picker-wheel-col')) {
+    if (col.dataset.wheelBound === 'true') {
+      continue;
     }
+    col.dataset.wheelBound = 'true';
     if (typeof col.addEventListener === 'function') {
       bindWheelColumnScroll(col, ctx);
     }
   }
+  scrollWheelToValue(root, targetId, getValue(), false);
+}
+
+export function stepTimeMinutes(rawVal, delta) {
+  const cur = parseHhmmParts(rawVal);
+  const nextTotal = (cur.hour * 60 + cur.min + delta + 1440) % 1440;
+  return `${pad2(Math.floor(nextTotal / 60))}:${pad2(nextTotal % 60)}`;
+}
+
+function resolveTimeClick(target, currentVal) {
+  const presetBtn = target.closest('[data-pick-preset]');
+  if (presetBtn) {
+    const { pickerTarget: tid, pickPreset: next } = presetBtn.dataset;
+    return { tid, next };
+  }
+  const { hour, min } = parseHhmmParts(currentVal);
+  const hourBtn = target.closest('[data-pick-hour]');
+  if (hourBtn) {
+    return {
+      tid: hourBtn.dataset.pickerTarget,
+      next: `${hourBtn.dataset.pickHour}:${pad2(min)}`
+    };
+  }
+  const minBtn = target.closest('[data-pick-min]');
+  if (minBtn) {
+    return {
+      tid: minBtn.dataset.pickerTarget,
+      next: `${pad2(hour)}:${minBtn.dataset.pickMin}`
+    };
+  }
+  const stepBtn = target.closest('[data-pick-min-step]');
+  if (!stepBtn) {
+    return null;
+  }
+  return {
+    tid: stepBtn.dataset.pickerTarget,
+    next: stepTimeMinutes(currentVal, Number(stepBtn.dataset.pickMinStep))
+  };
+}
+
+export function handleTimeWheelClick(root, event, getValue, onChange) {
+  const target = event?.target;
+  if (!root || !target?.closest) {
+    return false;
+  }
+  const probe = target.closest('[data-pick-preset]') ||
+    target.closest('[data-pick-hour]') ||
+    target.closest('[data-pick-min]') ||
+    target.closest('[data-pick-min-step]');
+  if (!probe) {
+    return false;
+  }
+  const tid = probe.dataset.pickerTarget;
+  const hit = resolveTimeClick(target, getValue(tid));
+  if (!hit) {
+    return false;
+  }
+  commitWheelValue(root, hit.tid, hit.next, { onChange, smooth: true });
+  return true;
 }
 
 function togglePickerSlot(root, openBtn, todayIso, onChange) {
@@ -117,63 +195,15 @@ function togglePickerSlot(root, openBtn, todayIso, onChange) {
   const curVal = root.querySelector(`#${targetId}`)?.value || '';
   slot.innerHTML = kind === 'date'
     ? buildDatePanelHtml(targetId, curVal, todayIso, null)
-    : buildTimePanelHtml(targetId, curVal);
+    : buildTimePanelHtml(targetId, curVal || DEFAULT_TIME);
   slot.hidden = false;
   openBtn.setAttribute('aria-expanded', 'true');
   if (kind === 'time') {
-    attachWheelScrollSync(slot, root, targetId, onChange);
+    bindTimeWheel(root, targetId, {
+      getValue: () => root.querySelector(`#${targetId}`)?.value || DEFAULT_TIME,
+      onChange
+    });
   }
-}
-
-function applyTimeChange(root, targetId, nextVal, onChange) {
-  syncPickerDisplay(root, targetId, nextVal, 'time');
-  const slot = root.querySelector(`[data-picker-slot="${targetId}"]`);
-  if (slot && !slot.hidden) {
-    slot.innerHTML = buildTimePanelHtml(targetId, nextVal);
-    attachWheelScrollSync(slot, root, targetId, onChange);
-  }
-  onChange?.(targetId, nextVal, 'time');
-}
-
-function stepTimeMinutes(rawVal, delta) {
-  const cur = parseHhmmParts(rawVal);
-  const nextTotal = (cur.hour * 60 + cur.min + delta + 1440) % 1440;
-  return `${pad2(Math.floor(nextTotal / 60))}:${pad2(nextTotal % 60)}`;
-}
-
-function handleTimeCellClick(root, target, onChange) {
-  const presetBtn = target.closest('[data-pick-preset]');
-  if (presetBtn) {
-    const tid = presetBtn.dataset.pickerTarget;
-    applyTimeChange(root, tid, presetBtn.dataset.pickPreset, onChange);
-    return true;
-  }
-  const hourBtn = target.closest('[data-pick-hour]');
-  if (hourBtn) {
-    const tid = hourBtn.dataset.pickerTarget;
-    const { min } = parseHhmmParts(root.querySelector(`#${tid}`)?.value);
-    const next = `${hourBtn.dataset.pickHour}:${pad2(min)}`;
-    applyTimeChange(root, tid, next, onChange);
-    return true;
-  }
-  const minBtn = target.closest('[data-pick-min]');
-  if (minBtn) {
-    const tid = minBtn.dataset.pickerTarget;
-    const { hour } = parseHhmmParts(root.querySelector(`#${tid}`)?.value);
-    const next = `${pad2(hour)}:${minBtn.dataset.pickMin}`;
-    applyTimeChange(root, tid, next, onChange);
-    return true;
-  }
-  const stepBtn = target.closest('[data-pick-min-step]');
-  if (!stepBtn) {
-    return false;
-  }
-  const tid = stepBtn.dataset.pickerTarget;
-  const next = stepTimeMinutes(
-    root.querySelector(`#${tid}`)?.value, Number(stepBtn.dataset.pickMinStep)
-  );
-  applyTimeChange(root, tid, next, onChange);
-  return true;
 }
 
 function handleDateCellClick(root, target, todayIso, onChange) {
@@ -215,7 +245,9 @@ function handleDateCellClick(root, target, todayIso, onChange) {
   return true;
 }
 
-export function handlePickerClick(root, event, todayIso, onChange) {
+export function handlePickerClick(
+  root, event, todayIso, { onChange, getTimeValue }
+) {
   const target = event?.target;
   if (!root || !target?.closest) {
     return false;
@@ -229,6 +261,8 @@ export function handlePickerClick(root, event, todayIso, onChange) {
     closeAllPickers(root);
     return true;
   }
-  return handleTimeCellClick(root, target, onChange) ||
-    handleDateCellClick(root, target, todayIso, onChange);
+  const readTime = getTimeValue ||
+    ((tid) => root.querySelector(`#${tid}`)?.value || DEFAULT_TIME);
+  const timeHit = handleTimeWheelClick(root, event, readTime, onChange);
+  return timeHit || handleDateCellClick(root, target, todayIso, onChange);
 }

@@ -84,43 +84,120 @@ function buildWheelColumnHtml(items, attr, tid, activeVal) {
   )).join('');
 }
 
-export function buildTimePanelHtml(targetId, currentVal) {
+function ensureMinuteOption(col, mm) {
+  if (!col || col.querySelector(`[data-pick-min="${mm}"]`)) {
+    return;
+  }
+  const items = [...col.querySelectorAll('[data-pick-min]')];
+  const btn = items[0]?.cloneNode(true);
+  if (!btn) {
+    return;
+  }
+  btn.dataset.pickMin = mm;
+  btn.textContent = mm;
+  const next = items.find((el) => el.dataset.pickMin > mm);
+  col.insertBefore(btn, next || null);
+}
+
+function syncTimeReadout(root, targetId, nextVal, hh) {
+  const readout = root?.querySelector(`[data-time-readout="${targetId}"]`);
+  if (readout) {
+    readout.textContent = nextVal;
+  }
+  const period = root?.querySelector(`[data-time-period="${targetId}"]`);
+  if (period) {
+    period.textContent = Number(hh) < 12 ? '上午' : '下午';
+  }
+}
+
+function markWheelOptions(root, targetId, spec) {
+  for (const btn of root?.querySelectorAll(`[${spec.attr}]`) || []) {
+    if (btn.dataset.pickerTarget !== targetId) {
+      continue;
+    }
+    const on = String(btn.getAttribute(spec.attr) === spec.value);
+    btn.setAttribute(spec.aria, on);
+  }
+}
+
+export function syncTimeWheelVisuals(root, targetId, nextVal) {
+  const [hh, mm] = nextVal.split(':');
+  syncTimeReadout(root, targetId, nextVal, hh);
+  const minCol = root?.querySelector(
+    `[data-wheel-slot="${targetId}"] [data-wheel="min"], ` +
+    `[data-picker-slot="${targetId}"] [data-wheel="min"]`
+  );
+  ensureMinuteOption(minCol, mm);
+  const specs = [
+    { attr: 'data-pick-preset', value: nextVal, aria: 'aria-pressed' },
+    { attr: 'data-pick-hour', value: hh, aria: 'aria-selected' },
+    { attr: 'data-pick-min', value: mm, aria: 'aria-selected' }
+  ];
+  for (const spec of specs) {
+    markWheelOptions(root, targetId, spec);
+  }
+}
+
+function buildStepChipsHtml(stepAttr) {
+  if (!stepAttr) {
+    return '';
+  }
+  return `<button class="picker-preset-btn" type="button" ` +
+    `${stepAttr}="-15">−15m</button>` +
+    `<button class="picker-preset-btn" type="button" ` +
+    `${stepAttr}="15">+15m</button>`;
+}
+
+function buildTimeWheelChipsHtml(tid, currentVal, opts) {
+  const steps = buildStepChipsHtml(opts.stepAttr);
+  const presets = (opts.presets || TIME_PRESETS).map((val) => (
+    `<button class="picker-preset-btn" type="button" ` +
+    `data-pick-preset="${val}" data-picker-target="${tid}" ` +
+    `aria-pressed="${val === currentVal}">${val}</button>`
+  )).join('');
+  const extra = opts.extraChipsHtml || '';
+  return `<div class="picker-presets">${steps}${presets}${extra}</div>`;
+}
+
+export function buildTimeWheelHtml(targetId, currentVal, opts = {}) {
   const { hour, min } = parseHhmmParts(currentVal);
   const hh = pad2(hour);
   const mm = pad2(min);
   const tid = escapeHtml(targetId);
-  const period = hour < 12 ? '上午' : '下午';
   const mList = MINUTE_STEPS.includes(mm)
     ? MINUTE_STEPS
     : [...MINUTE_STEPS, mm].sort();
   const hBtns = buildWheelColumnHtml(HOURS, 'data-pick-hour', tid, hh);
   const mBtns = buildWheelColumnHtml(mList, 'data-pick-min', tid, mm);
-  const presets = TIME_PRESETS.map((val) => (
-    `<button class="picker-preset-btn" type="button" ` +
-    `data-pick-preset="${val}" data-picker-target="${tid}" ` +
-    `aria-pressed="${val === `${hh}:${mm}`}">${val}</button>`
-  )).join('');
+  const chips = buildTimeWheelChipsHtml(tid, `${hh}:${mm}`, opts);
+  return `<div class="picker-wheel-shell">
+    <div class="picker-wheel-band" aria-hidden="true"><span>:</span></div>
+    <div class="picker-wheel-col" data-wheel="hour">${hBtns}</div>
+    <div class="picker-wheel-col" data-wheel="min">${mBtns}</div>
+  </div>
+  ${chips}`;
+}
+
+export function buildTimePanelHtml(targetId, currentVal) {
+  const { hour } = parseHhmmParts(currentVal);
+  const tid = escapeHtml(targetId);
+  const period = hour < 12 ? '上午' : '下午';
   return `<div class="picker-panel time-panel">
     <div class="picker-head">
       <div class="picker-readout-group">
-        <span class="picker-readout">${hh}:${mm}</span>
-        <span class="picker-period">${period}</span>
+        <span class="picker-readout" data-time-readout="${tid}">${currentVal}</span>
+        <span class="picker-period" data-time-period="${tid}">${period}</span>
       </div>
       <div class="inline-actions">
         <button class="step-chip" type="button"
-          data-pick-min-step="-1" data-picker-target="${tid}">−1</button>
+          data-pick-min-step="-1" data-picker-target="${tid}">−1m</button>
         <button class="step-chip" type="button"
-          data-pick-min-step="1" data-picker-target="${tid}">+1</button>
+          data-pick-min-step="1" data-picker-target="${tid}">+1m</button>
         <button class="cmd-primary mini" type="button"
           data-picker-done="${tid}">完成</button>
       </div>
     </div>
-    <div class="picker-wheel-shell">
-      <div class="picker-wheel-band" aria-hidden="true"><span>:</span></div>
-      <div class="picker-wheel-col" data-wheel="hour">${hBtns}</div>
-      <div class="picker-wheel-col" data-wheel="min">${mBtns}</div>
-    </div>
-    <div class="picker-presets">${presets}</div>
+    ${buildTimeWheelHtml(targetId, currentVal)}
   </div>`;
 }
 

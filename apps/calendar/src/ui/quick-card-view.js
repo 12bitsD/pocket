@@ -9,7 +9,7 @@ import {
   isLocalSessionState,
   normalizeTodoTags
 } from '../domain/todo-model.js';
-import { buildDatePanelHtml } from './picker-views.js';
+import { buildDatePanelHtml, buildTimeWheelHtml } from './picker-views.js';
 
 const REMINDER_LABELS = Object.freeze({
   none: '不提醒',
@@ -96,29 +96,73 @@ function buildRouteMenuHtml(state, card) {
   return `<div class="qc-menu">${items}</div>`;
 }
 
-function buildStepperRowHtml(card) {
+const TIME_CHIP_PRESETS = Object.freeze(['09:00', '14:00', '18:00']);
+const DURATION_CHIPS = Object.freeze([
+  [30, '+30m'],
+  [60, '+1h'],
+  [120, '+2h'],
+  [180, '+3h']
+]);
+
+function buildFineStepHtml() {
+  return `<button class="step-chip" type="button" title="减 1 分钟"
+    data-pick-min-step="-1" data-picker-target="qc-time">−1m</button>
+  <button class="step-chip" type="button" title="加 1 分钟"
+    data-pick-min-step="1" data-picker-target="qc-time">+1m</button>`;
+}
+
+function buildEventTimeHeadHtml(draft, timeTarget) {
+  const target = timeTarget || 'start';
+  const dur = formatDurationLabel(draft.start, draft.end);
+  return `<div class="seg-tray qc-time-targets" role="tablist">
+    <button type="button" class="${target === 'start' ? 'on' : ''}"
+      data-qc-time-target="start" aria-selected="${target === 'start'}">开始 ` +
+      `<span class="mono" data-qc-start-label>${escapeHtml(draft.start)}</span></button>
+    <button type="button" class="${target === 'end' ? 'on' : ''}"
+      data-qc-time-target="end" aria-selected="${target === 'end'}">结束 ` +
+      `<span class="mono" data-qc-end-label>${escapeHtml(draft.end)}</span>` +
+      `<em data-qc-dur-label>· ${dur}</em></button>
+  </div>`;
+}
+
+function buildSingleTimeHeadHtml(draft) {
+  const period = Number(draft.start.split(':')[0]) < 12 ? '上午' : '下午';
+  return `<div class="picker-readout-group">
+    <span class="picker-readout" data-time-readout="qc-time">` +
+      `${escapeHtml(draft.start)}</span>
+    <span class="picker-period" data-time-period="qc-time">${period}</span>
+  </div>`;
+}
+
+function buildTimePanelSectionHtml(card) {
   if (!card.timeOpen) {
     return '';
   }
-  const draft = card.draft;
-  const start = draft.start;
-  const end = draft.end;
-  const route = draft.route;
-  const endNote = route === 'event'
-    ? `<button type="button" class="mini-dur" data-qc-action="cycle-dur">` +
-      `至 ${escapeHtml(end)} · ${formatDurationLabel(start, end)} ▾</button>`
-    : '<span class="mini-dur">准点触发</span>';
-  return `<div class="mini-stepper-row">
-    <div class="inline-actions">
-      <button class="step-chip" type="button" data-qc-step="-15">−15m</button>
-      <span class="mono qc-step-val">${escapeHtml(start)}</span>
-      <button class="step-chip" type="button" data-qc-step="15">+15m</button>
+  const isEvent = card.draft.route === 'event';
+  const isEnd = isEvent && card.timeTarget === 'end';
+  const activeVal = isEnd ? card.draft.end : card.draft.start;
+  const head = isEvent
+    ? buildEventTimeHeadHtml(card.draft, card.timeTarget)
+    : buildSingleTimeHeadHtml(card.draft);
+  const durChips = DURATION_CHIPS.map(([mins, label]) => (
+    `<button class="picker-preset-btn" type="button" ` +
+    `data-qc-dur="${mins}">${label}</button>`
+  )).join('');
+  const wheel = buildTimeWheelHtml('qc-time', activeVal, {
+    stepAttr: isEnd ? 'data-qc-end-step' : 'data-qc-step',
+    presets: isEnd ? [] : TIME_CHIP_PRESETS,
+    extraChipsHtml: isEnd ? durChips : ''
+  });
+  return `<div class="qc-time-panel" data-wheel-slot="qc-time">
+    <div class="qc-time-head">
+      ${head}
+      <div class="inline-actions">
+        ${buildFineStepHtml()}
+        <button class="text-btn qc-done" type="button"
+          data-qc-action="time-done">完成</button>
+      </div>
     </div>
-    <div class="inline-actions">
-      ${endNote}
-      <button class="text-btn qc-done" type="button"
-        data-qc-action="time-done">完成</button>
-    </div>
+    ${wheel}
   </div>`;
 }
 
@@ -135,10 +179,26 @@ function buildDateChipsHtml(draft, todayIso) {
     `<button type="button" data-qc-action="calendar">选日期</button>${clear}</div>`;
 }
 
+export function formatWhenRowParts(draft, todayIso) {
+  const dateLabel = escapeHtml(formatDateChipLabel(draft.date, todayIso));
+  if (draft.route === 'event') {
+    return {
+      mainHtml:
+        `${dateLabel} · ${escapeHtml(draft.start)}` +
+        `<span class="sep">–</span>${escapeHtml(draft.end)}`,
+      durText: `${formatDurationLabel(draft.start, draft.end)} ▾`
+    };
+  }
+  return {
+    mainHtml: `${dateLabel} · ${escapeHtml(draft.start)}`,
+    durText: '准点'
+  };
+}
+
 function buildWhenSectionHtml(state, card) {
   const draft = card.draft;
-  const dateLabel = formatDateChipLabel(draft.date, state.todayIso);
   if (draft.route === 'none') {
+    const dateLabel = formatDateChipLabel(draft.date, state.todayIso);
     const cal = card.calendarOpen
       ? buildDatePanelHtml('qc-date', draft.date, state.todayIso, null)
       : '';
@@ -149,19 +209,15 @@ function buildWhenSectionHtml(state, card) {
     ${buildDateChipsHtml(draft, state.todayIso)}
     ${cal}`;
   }
-  const main = draft.route === 'event'
-    ? `${dateLabel} · ${draft.start}<span class="sep">–</span>${draft.end}`
-    : `${dateLabel} · ${draft.start}`;
-  const side = draft.route === 'event'
-    ? `<span class="mini-dur">${formatDurationLabel(draft.start, draft.end)} ▾</span>`
-    : '<span class="mini-dur">准点</span>';
+  const parts = formatWhenRowParts(draft, state.todayIso);
   const cal = card.calendarOpen
     ? buildDatePanelHtml('qc-date', draft.date, state.todayIso, null)
     : '';
   return `<button class="mini-when-row" type="button" data-qc-action="time">
-      <span class="mini-when-main">${main}</span>${side}
+      <span class="mini-when-main" data-qc-when-main>${parts.mainHtml}</span>` +
+      `<span class="mini-dur" data-qc-when-dur>${parts.durText}</span>
     </button>
-    ${buildStepperRowHtml(card)}
+    ${buildTimePanelSectionHtml(card)}
     ${buildDateChipsHtml(draft, state.todayIso)}
     ${cal}`;
 }

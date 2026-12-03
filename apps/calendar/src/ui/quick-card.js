@@ -1,8 +1,6 @@
 import {
   addDaysIso,
-  localDateTimeMs,
-  minutesToHhmm,
-  toMinutes
+  localDateTimeMs
 } from '../domain/date-time.js';
 import {
   isLocalSessionState,
@@ -15,12 +13,26 @@ import {
   buildQuickCardModel,
   findExistingItem
 } from './quick-card-draft.js';
-import { buildQuickCardHtml, formatDurationLabel } from './quick-card-view.js';
+import {
+  applyQuickCardDuration,
+  applyQuickCardTimePick,
+  applyQuickCardWheelValue,
+  bindQuickCardTimeWheel,
+  cycleQuickCardDuration,
+  QC_TIME_ID,
+  readQuickCardWheelTime,
+  stepQuickCardEnd,
+  stepQuickCardTime,
+  syncTodoRepeatFromDate
+} from './quick-card-time.js';
+import {
+  buildQuickCardHtml,
+  formatDurationLabel
+} from './quick-card-view.js';
 
 export { buildQuickCardHtml };
+export { applyQuickCardTimePick, stepQuickCardTime };
 
-const DURATION_STEPS = Object.freeze([30, 60, 90, 120]);
-const MAX_END_MINS = 23 * 60 + 45;
 const ONCE_REPEATS = Object.freeze(['今天', '明天', '指定日期']);
 const POLICY_OFFSETS = Object.freeze({ none: 0, notify: 10, alarm: 15 });
 
@@ -34,6 +46,7 @@ export function syncQuickCardDom(ui) {
   const form = ui.doc.querySelector('#quick-card');
   if (form) {
     form.innerHTML = ui.quickCard ? buildQuickCardHtml(ui) : '';
+    bindQuickCardTimeWheel(ui, form);
   }
 }
 
@@ -50,49 +63,6 @@ export function closeQuickCard(ui) {
   syncQuickCardDom(ui);
 }
 
-function syncTodoRepeatFromDate(draft, todayIso) {
-  if (!todayIso || draft.route === 'event' ||
-      !ONCE_REPEATS.includes(draft.repeat)) {
-    return;
-  }
-  if (draft.date === todayIso) {
-    draft.repeat = '今天';
-  } else if (draft.date === addDaysIso(todayIso, 1)) {
-    draft.repeat = '明天';
-  } else {
-    draft.repeat = '指定日期';
-  }
-}
-
-function stepOnceTime(draft, deltaMins) {
-  const total = toMinutes(draft.start) + deltaMins;
-  const next = ((total % 1440) + 1440) % 1440;
-  if (draft.date && draft.todayIso) {
-    const nextDate = addDaysIso(draft.date, Math.floor(total / 1440));
-    if (nextDate < draft.todayIso) {
-      draft.start = '00:00';
-      return draft;
-    }
-    draft.date = nextDate;
-    syncTodoRepeatFromDate(draft, draft.todayIso);
-  }
-  draft.start = minutesToHhmm(next);
-  return draft;
-}
-
-export function stepQuickCardTime(draft, deltaMins) {
-  const cur = toMinutes(draft.start);
-  if (!draft.end) {
-    return stepOnceTime(draft, deltaMins);
-  }
-  const dur = Math.max(15, toMinutes(draft.end) - cur);
-  const maxStart = MAX_END_MINS - dur;
-  const clamped = Math.max(0, Math.min(maxStart, cur + deltaMins));
-  draft.start = minutesToHhmm(clamped);
-  draft.end = minutesToHhmm(clamped + dur);
-  return draft;
-}
-
 function applyRouteChange(ui, route) {
   const card = ui.quickCard;
   const isEvent = route === 'event';
@@ -100,9 +70,7 @@ function applyRouteChange(ui, route) {
   card.draft.route = route;
   card.draft.timeless = route === 'none';
   if (isEvent && !card.draft.end) {
-    card.draft.end = minutesToHhmm(
-      Math.min(MAX_END_MINS, toMinutes(card.draft.start) + 60)
-    );
+    applyQuickCardDuration(card.draft, 60);
   }
   card.routeMenuOpen = false;
 }
@@ -131,16 +99,6 @@ function applyReminderChange(ui, policy) {
   draft.reminderOffset = POLICY_OFFSETS[policy] ?? 10;
 }
 
-function cycleEventDuration(ui) {
-  const draft = ui.quickCard.draft;
-  const curDur = toMinutes(draft.end) - toMinutes(draft.start);
-  const idx = DURATION_STEPS.findIndex((d) => d > curDur);
-  const nextDur = DURATION_STEPS[idx === -1 ? 0 : idx];
-  const start = toMinutes(draft.start);
-  const maxDur = MAX_END_MINS - start;
-  draft.end = minutesToHhmm(start + Math.min(nextDur, Math.max(15, maxDur)));
-}
-
 const QC_ACTIONS = Object.freeze({
   close: (ui) => closeQuickCard(ui),
   route: (ui) => { ui.quickCard.routeMenuOpen = !ui.quickCard.routeMenuOpen; },
@@ -150,15 +108,24 @@ const QC_ACTIONS = Object.freeze({
       return;
     }
     ui.quickCard.timeOpen = !ui.quickCard.timeOpen;
+    ui.quickCard.calendarOpen = false;
+    if (ui.quickCard.timeOpen) {
+      ui.quickCard.timeTarget = 'start';
+    }
   },
   'time-done': (ui) => { ui.quickCard.timeOpen = false; },
-  calendar: (ui) => { ui.quickCard.calendarOpen = !ui.quickCard.calendarOpen; },
+  calendar: (ui) => {
+    ui.quickCard.calendarOpen = !ui.quickCard.calendarOpen;
+    if (ui.quickCard.calendarOpen) {
+      ui.quickCard.timeOpen = false;
+    }
+  },
   'clear-date': (ui) => {
     ui.quickCard.draft.date = null;
     ui.quickCard.calendarOpen = false;
   },
   more: (ui) => { ui.quickCard.moreOpen = !ui.quickCard.moreOpen; },
-  'cycle-dur': (ui) => cycleEventDuration(ui)
+  'cycle-dur': (ui) => cycleQuickCardDuration(ui.quickCard.draft)
 });
 
 const QC_CLICK_HANDLERS = Object.freeze([
@@ -171,8 +138,18 @@ const QC_CLICK_HANDLERS = Object.freeze([
   Object.freeze(['[data-qc-date]', (ui, btn) => {
     applyDateOffset(ui, btn.dataset.qcDate);
   }]),
+  Object.freeze(['[data-qc-time-target]', (ui, btn) => {
+    const target = btn.dataset.qcTimeTarget;
+    ui.quickCard.timeTarget = target === 'end' ? 'end' : 'start';
+  }]),
+  Object.freeze(['[data-qc-dur]', (ui, btn) => {
+    applyQuickCardDuration(ui.quickCard.draft, Number(btn.dataset.qcDur));
+  }]),
   Object.freeze(['[data-qc-step]', (ui, btn) => {
     stepQuickCardTime(ui.quickCard.draft, Number(btn.dataset.qcStep));
+  }]),
+  Object.freeze(['[data-qc-end-step]', (ui, btn) => {
+    stepQuickCardEnd(ui.quickCard.draft, Number(btn.dataset.qcEndStep));
   }]),
   Object.freeze(['[data-qc-reminder]', (ui, btn) => {
     applyReminderChange(ui, btn.dataset.qcReminder);
@@ -193,13 +170,23 @@ export function handleQuickCardClick(ui, event) {
   }
   const form = ui.doc.querySelector('#quick-card');
   const todayIso = ui.store.getState().todayIso;
-  const picked = handlePickerClick(form, event, todayIso, (tid, val) => {
-    if (tid === 'qc-date') {
-      card.draft.date = val;
-      syncTodoRepeatFromDate(card.draft, todayIso);
-      card.calendarOpen = false;
-    }
+  let timePicked = false;
+  const picked = handlePickerClick(form, event, todayIso, {
+    onChange: (tid, val) => {
+      if (tid === 'qc-date') {
+        card.draft.date = val;
+        syncTodoRepeatFromDate(card.draft, todayIso);
+        card.calendarOpen = false;
+      } else if (tid === QC_TIME_ID) {
+        applyQuickCardWheelValue(ui, val);
+        timePicked = true;
+      }
+    },
+    getTimeValue: (tid) => readQuickCardWheelTime(card, tid)
   });
+  if (timePicked) {
+    return true;
+  }
   if (picked) {
     syncQuickCardDom(ui);
     return true;

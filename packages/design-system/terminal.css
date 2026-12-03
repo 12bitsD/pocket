@@ -1066,7 +1066,8 @@ body[data-theme="black"] .mark-tag.lock { color: #f07158; }
 }
 .picker-presets {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 6px;
   padding-block-start: 8px;
   border-block-start: 1px solid var(--rule);
@@ -2452,8 +2453,100 @@ body[data-theme="black"] .route-tag-btn.me { color: #f07158; }
   }
 }
 
+.qc-time-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-block: 8px 10px;
+  border-block: 1px dashed var(--rule);
+  animation: panel-reveal 180ms var(--ease);
+}
+.qc-time-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.qc-time-head .inline-actions {
+  flex-wrap: nowrap;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.qc-time-targets {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--well);
+  min-inline-size: 0;
+}
+.qc-time-targets button {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-block-size: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.qc-time-targets button.on {
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 600;
+}
+.qc-time-targets button .mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.qc-time-targets button em {
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--ink-3);
+  font-weight: 400;
+}
+.qc-time-panel .picker-wheel-shell {
+  block-size: 136px;
+  padding-inline: 12px;
+}
+.qc-time-panel .picker-wheel-col {
+  padding-block: 51px;
+}
+.inline-wheel-slot {
+  padding-block-start: 8px;
+  border-block-start: 1px dashed var(--rule);
+  animation: panel-reveal 180ms var(--ease);
+}
+.inline-wheel-slot .picker-wheel-shell {
+  block-size: 136px;
+  padding-inline: 12px;
+}
+.inline-wheel-slot .picker-wheel-col {
+  padding-block: 51px;
+}
+.inline-time-toggle {
+  cursor: pointer;
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+.inline-time-toggle:hover { background: var(--well); }
+.step-chip.on {
+  background: var(--ink);
+  color: var(--card);
+  border-color: var(--ink);
+}
+
 @media (max-width: 380px) {
   .mini-stepper-row .step-chip { padding: 0 5px; min-inline-size: 26px; }
   .mini-stepper-row .mini-dur { font-size: 10.5px; }
   .qc-step-val { font-size: 16px; }
+  .qc-time-targets button { padding: 0 5px; font-size: 11px; gap: 2px; }
+  .qc-time-targets button em { font-size: 10px; }
+  .qc-time-head .step-chip { padding: 0 5px; min-inline-size: 26px; }
+  .picker-presets { gap: 3px; }
+  .picker-presets .picker-preset-btn { font-size: 10.5px; padding-inline: 2px; }
 }
