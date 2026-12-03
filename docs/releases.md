@@ -37,3 +37,9 @@ bash scripts/build-android-apk.sh 0.2.0
 ```
 
 Pushing an app tag runs `npm test` and `npm run check`, packages that app's artifacts into `dist/`, and publishes them to the corresponding GitHub Release without triggering a release for the other app.
+
+## In-app Android update push
+
+After a `calendar-v*` GitHub Release is published, `release.yml` automatically calls `.github/workflows/push-app-update.yml`. Using the existing `production` deploy SSH credentials, it streams the official CI-signed APK into `pocket-cloud`'s `/v1/app/releases` endpoint on the server, authenticating inside the container with its own `POCKET_BOOTSTRAP_KEY` (no secret is printed or copied off the server). Connected Android clients then receive the `APP_UPDATE` WebSocket push immediately.
+
+To re-push an already published release manually (e.g. after recovering a server), run the **push-app-update** workflow from GitHub Actions (or `gh workflow run push-app-update.yml -f version=<version> -f notes="..."`).

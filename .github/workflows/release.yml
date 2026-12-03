@@ -12,6 +12,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.publish.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - name: Validate release tag format
@@ -44,6 +46,7 @@ jobs:
           POCKET_KEY_PASSWORD: ${{ secrets.POCKET_KEY_PASSWORD }}
         run: bash scripts/build-android-apk.sh "${GITHUB_REF_NAME#*-v}"
       - name: Publish GitHub Release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -62,3 +65,15 @@ jobs:
             "${EXTRA_FLAGS[@]}" \
             --title "$GITHUB_REF_NAME" \
             --generate-notes
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+  push-app-update:
+    if: startsWith(github.ref_name, 'calendar-v')
+    needs: release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/push-app-update.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+      notes: 'Pocket Calendar 新版本已发布'
+    secrets: inherit
