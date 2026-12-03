@@ -124,7 +124,6 @@ export function createDemoSeed(todayIso) {
   return {
     masterEvents: buildDemoEvents(todayIso),
     todos: buildDemoTodos(),
-    agents: buildDemoAgents(),
-    tokens: []
+    agents: buildDemoAgents()
   };
 }

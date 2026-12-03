@@ -426,7 +426,6 @@ body[data-theme="black"] .phone {
   background: var(--bar);
   backdrop-filter: blur(4px);
 }
-.bottom-nav.cols-2 { grid-template-columns: repeat(2, 1fr); }
 .nav-item {
   min-block-size: 56px;
   position: relative;
@@ -1481,7 +1480,6 @@ dialog[open]::backdrop { animation: backdrop-in 200ms var(--ease); }
   flex-direction: column;
   gap: 13px;
 }
-.dialog-split { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .dialog-sub-actions {
   display: flex;
   justify-content: center;
@@ -1538,7 +1536,6 @@ legend { margin-block-end: 5px; }
   border-color: var(--ink);
   box-shadow: 0 0 0 2px var(--well);
 }
-.field input.date-input { font-family: var(--mono); font-size: 13px; font-variant-numeric: tabular-nums; }
 .field input.title-field-input,
 .field textarea.title-field-input {
   inline-size: 100%;
@@ -1770,62 +1767,6 @@ details.fold[open] summary::after { content: "−"; }
   color: var(--ink-2);
 }
 
-.pair-box {
-  margin-block-start: 10px;
-  padding: 12px;
-  border-block: 1px dashed var(--border);
-  background: var(--paper);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-}
-.pair-qr {
-  inline-size: 108px;
-  block-size: 108px;
-  padding: 4px;
-  border-radius: 8px;
-  border: 1px solid var(--line-ctrl);
-  background: #fffefb;
-  flex-shrink: 0;
-}
-.pair-qr svg { inline-size: 100%; block-size: 100%; display: block; }
-.pair-meta-col {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-inline-size: 0;
-  flex: 1;
-}
-.pair-code {
-  font-family: var(--mono);
-  font-size: 30px;
-  font-weight: 300;
-  letter-spacing: 0.14em;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink);
-}
-
-.token-banner {
-  background: var(--vermilion-wash);
-  border-inline-start: 2px solid var(--vermilion);
-  border-radius: 6px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.token-secret {
-  padding: 6px 0 2px;
-  border-block-start: 1px dashed var(--rule);
-  font-family: var(--mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink);
-  word-break: break-all;
-  user-select: all;
-}
-
 .toast {
   position: absolute;
   z-index: 2;
@@ -1931,7 +1872,6 @@ button:active:not(:disabled) { opacity: 0.82; }
 }
 
 @media (max-width: 380px) {
-  .dialog-split { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 350px) {

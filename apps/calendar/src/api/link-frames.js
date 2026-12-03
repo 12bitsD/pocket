@@ -44,12 +44,9 @@ function settleNextPending(ctx, frame, deps) {
 function handleHelloAck(ctx, frame, handshake) {
   ctx.attempt = 0;
   ctx.ready = true;
-  const reset = frame.latest_seq < handshake.sentLastSeq;
   ctx.onStatusChange?.({ status: 'online' });
   const ackInfo = {
     ...frame,
-    sentLastSeq: handshake.sentLastSeq,
-    reset,
     catchupFrames: handshake.catchupFrames
   };
   ctx.onHelloAck?.(ackInfo);

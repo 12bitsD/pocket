@@ -12,6 +12,7 @@ from .app_releases import (
     APK_PREFIX,
     APK_SUFFIX,
     require_bearer_auth,
+    require_bearer_or_namespace,
     resolve_local_apk,
     scan_local_latest,
     store_uploaded_apk,
@@ -23,8 +24,10 @@ from .db import open_pool, run_migrations
 from .deliveries import record_delivery_result
 from .errors import RpcError
 from .feishu_sync import complete_feishu_callback
+from .namespace import normalize_namespace
 from .rpc import dispatch
 from .scheduler import scheduler_loop
+from .sync_log import WS_CLOSE_INVALID_REQUEST
 from .sync_ws import handle_sync_ws
 
 
@@ -74,13 +77,21 @@ def register_app_release_routes(app: FastAPI) -> None:
     @app.get("/v1/app/latest")
     async def app_latest(request: Request):
         ctx = app.state.ctx
-        await require_bearer_auth(ctx, request.headers.get("authorization"))
+        await require_bearer_or_namespace(
+            ctx,
+            request.headers.get("authorization"),
+            request.headers.get("x-pocket-namespace"),
+        )
         return dict(data=scan_local_latest(ctx.settings.releases_dir))
 
     @app.get("/v1/app/download/{version}")
     async def app_download(version: str, request: Request):
         ctx = app.state.ctx
-        await require_bearer_auth(ctx, request.headers.get("authorization"))
+        await require_bearer_or_namespace(
+            ctx,
+            request.headers.get("authorization"),
+            request.headers.get("x-pocket-namespace"),
+        )
         apk_path, hex_hash = resolve_local_apk(
             ctx.settings.releases_dir, version
         )
@@ -104,6 +115,9 @@ def register_app_release_routes(app: FastAPI) -> None:
             raw_bytes=raw_bytes,
             notes=notes,
         )
+        # APP_UPDATE is intentionally global: the frame carries no
+        # "namespace" key, which publish_many treats as an explicit
+        # broadcast to every namespace subscriber.
         ctx.hub.publish_many([dict(type="APP_UPDATE", release=meta)])
         return dict(data=meta)
 
@@ -135,18 +149,18 @@ def register_feishu_routes(app: FastAPI) -> None:
         )
 
 
-def create_app(settings: Settings) -> FastAPI:
-    app = FastAPI(title="Pocket Cloud", lifespan=build_lifespan(settings))
-    app.state.settings = settings
-    app.add_middleware(GZipMiddleware, minimum_size=1024)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(settings.cors_origins),
-        allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
-    )
+async def _resolve_ws_namespace(websocket: WebSocket) -> str | None:
+    try:
+        return normalize_namespace(websocket.query_params.get("namespace"))
+    except RpcError:
+        await websocket.accept()
+        await websocket.close(
+            code=WS_CLOSE_INVALID_REQUEST, reason="Invalid namespace"
+        )
+        return None
 
+
+def register_core_routes(app: FastAPI) -> None:
     @app.exception_handler(RpcError)
     async def rpc_error_handler(request, error):
         err = dict(code=error.code, message=error.message)
@@ -156,17 +170,20 @@ def create_app(settings: Settings) -> FastAPI:
     async def health():
         return dict(status="ok")
 
-    register_app_release_routes(app)
-    register_feishu_routes(app)
 
+def register_data_routes(app: FastAPI) -> None:
     @app.post("/v1/rpc/{method}")
     async def rpc(method: str, request: Request):
         body = await parse_json_object(request)
+        namespace = normalize_namespace(
+            request.headers.get("x-pocket-namespace")
+        )
         return await dispatch(
             app.state.ctx,
             method,
             body,
-            request.headers.get("authorization"),
+            authorization=request.headers.get("authorization"),
+            namespace=namespace,
         )
 
     @app.post("/v1/deliveries/{delivery_id}/result")
@@ -181,6 +198,24 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.websocket("/v1/link")
     async def sync_link(websocket: WebSocket):
-        await handle_sync_ws(app.state.ctx, websocket)
+        namespace = await _resolve_ws_namespace(websocket)
+        if namespace is not None:
+            await handle_sync_ws(app.state.ctx, websocket, namespace)
 
+
+def create_app(settings: Settings) -> FastAPI:
+    app = FastAPI(title="Pocket Cloud", lifespan=build_lifespan(settings))
+    app.state.settings = settings
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.cors_origins),
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Pocket-Namespace"],
+    )
+    register_core_routes(app)
+    register_app_release_routes(app)
+    register_feishu_routes(app)
+    register_data_routes(app)
     return app

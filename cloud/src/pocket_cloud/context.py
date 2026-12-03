@@ -21,14 +21,20 @@ class AppContext:
     clock: Callable[[], datetime] = field(default=utc_now)
     http_client: httpx.AsyncClient | None = None
     hub: SyncHub = field(default_factory=SyncHub)
-    _locks: dict[tuple[str, str], asyncio.Lock] = field(default_factory=dict)
+    _locks: dict[tuple[str, str, str], asyncio.Lock] = field(
+        default_factory=dict
+    )
 
     def write_tx(self):
         return write_tx(self.pool, self.hub)
 
-    def standalone_lock(self, method: str, request_id: str) -> asyncio.Lock:
+    def standalone_lock(
+        self, method: str, *, namespace: str, request_id: str
+    ) -> asyncio.Lock:
         if len(self._locks) > 1024:
             idle = [k for k, lk in self._locks.items() if not lk.locked()]
             for key in idle:
                 self._locks.pop(key, None)
-        return self._locks.setdefault((method, request_id), asyncio.Lock())
+        return self._locks.setdefault(
+            (method, namespace, request_id), asyncio.Lock()
+        )

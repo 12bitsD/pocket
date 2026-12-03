@@ -8,6 +8,7 @@ import {
   isSchedulableMeTodo
 } from '../domain/local-mutations.js';
 import { buildTodoSetParams } from '../domain/todo-model.js';
+import { isCurrentSessionFlushActive } from './session-guard.js';
 import {
   deleteByRevision,
   resolveLocalDeviceFlag
@@ -59,7 +60,8 @@ export function shouldBypassRpcOffline(ctx, entityType, entityId) {
   if (!canUseOfflineQueue(ctx)) {
     return false;
   }
-  if (ctx.state.connectionStatus !== 'online' || ctx.flushingOffline) {
+  if (ctx.state.connectionStatus !== 'online' ||
+      isCurrentSessionFlushActive(ctx)) {
     return true;
   }
   return Boolean(
@@ -157,22 +159,6 @@ export function recordOfflineEventSave(ctx, params, existing) {
   return optimistic;
 }
 
-function buildTodoMutationEntry(ctx, todoId, nextParams, meta) {
-  const base = {
-    entityType: 'todo',
-    entityId: todoId,
-    createdOffline: meta.createdOffline,
-    serverBaseRevision: meta.baseRev,
-    snapshot: meta.optimistic
-  };
-  if (Boolean(nextParams.locked) && ctx.state.identity?.kind === 'device') {
-    const todo = { ...nextParams, locked: true };
-    delete todo.base_revision;
-    return { ...base, kind: 'lock_override', todo };
-  }
-  return { ...base, kind: 'rpc', method: 'todo.set', params: nextParams };
-}
-
 export function recordOfflineTodoSave(ctx, params, existing) {
   const q = normalizeOfflineQueue(ctx.state.offlineQueue);
   const optimistic = buildOptimisticTodoSave(params, existing, 'todo');
@@ -182,11 +168,16 @@ export function recordOfflineTodoSave(ctx, params, existing) {
     params, existing
   );
   const activeMe = isSchedulableMeTodo(optimistic);
-  const entry = buildTodoMutationEntry(ctx, todoId, prep.nextParams, {
+  const entry = {
+    kind: 'rpc',
+    method: 'todo.set',
+    params: prep.nextParams,
+    entityType: 'todo',
+    entityId: todoId,
     createdOffline: prep.createdOffline,
-    baseRev: prep.baseRev,
-    optimistic
-  });
+    serverBaseRevision: prep.baseRev,
+    snapshot: optimistic
+  };
   ctx.state = {
     ...ctx.state,
     todos: replaceEntityItem(ctx.state.todos, 'todo_id', optimistic),

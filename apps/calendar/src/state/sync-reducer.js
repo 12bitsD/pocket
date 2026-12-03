@@ -3,8 +3,61 @@ import {
   toMasterEvent
 } from '../domain/calendar-model.js';
 
-const STORAGE_KEY = 'pocket.calendar.state.v4';
+import { normalizeBaseUrl } from '../api/cloud-client.js';
+
+const LINK_KEY = 'pocket.calendar.link.v1';
+const NS_KEY_PREFIX = 'pocket.calendar.ns.v2.';
+const LOCAL_KEY = 'pocket.calendar.local.v1';
 const VALID_PAGES = Object.freeze(['agenda', 'month', 'todo', 'settings']);
+
+function readJson(storage, key) {
+  try {
+    const raw = storage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeJson(storage, key, value) {
+  try {
+    storage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function dataKeyFor(link) {
+  if (link?.mode === 'cloud' && link.namespace) {
+    const endpoint = normalizeBaseUrl(link.baseUrl) || 'local';
+    return `${NS_KEY_PREFIX}${encodeURIComponent(endpoint)}.` +
+      `${encodeURIComponent(link.namespace)}`;
+  }
+  return LOCAL_KEY;
+}
+
+export function loadNamespaceState(storage, baseUrl, namespace) {
+  if (!storage || !baseUrl || !namespace) {
+    return null;
+  }
+  return readJson(
+    storage,
+    dataKeyFor({ mode: 'cloud', baseUrl, namespace })
+  );
+}
+
+export function loadPersistedBundle(storage) {
+  if (!storage) {
+    return null;
+  }
+  const link = readJson(storage, LINK_KEY);
+  if (!link) {
+    return null;
+  }
+  return { link, data: readJson(storage, dataKeyFor(link)) };
+}
 
 export function hasScope(identity, required) {
   const scopes = identity?.scopes || [];
@@ -89,44 +142,30 @@ export function applySyncBatch(data, frames) {
   return next;
 }
 
-export function loadPersistedState(storage) {
-  if (!storage) {
-    return null;
-  }
-  let parsed = null;
-  try {
-    const raw = storage.getItem(STORAGE_KEY);
-    parsed = raw ? JSON.parse(raw) : null;
-  } catch {
-    parsed = null;
-  }
-  return parsed && typeof parsed === 'object' ? parsed : null;
-}
-
 export function savePersistedState(storage, state) {
   if (!storage) {
     return false;
   }
-  const snapshot = {
+  const link = {
     mode: state.mode,
-    baseUrl: state.baseUrl,
-    token: state.token,
+    baseUrl: state.baseUrl || '',
+    namespace: state.namespace || '',
+    theme: state.theme
+  };
+  const data = {
     identity: state.identity,
     lastSeq: state.lastSeq,
-    theme: state.theme,
     masterEvents: state.masterEvents,
     todos: state.todos,
     agents: state.agents,
-    tokens: state.tokens,
     offlineQueue: state.offlineQueue
   };
-  let saved = true;
-  try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
-  } catch {
-    saved = false;
-  }
-  return saved;
+  const prevLink = readJson(storage, LINK_KEY);
+  const okLink = prevLink && JSON.stringify(prevLink) === JSON.stringify(link)
+    ? true
+    : writeJson(storage, LINK_KEY, link);
+  const okData = writeJson(storage, dataKeyFor(link), data);
+  return okLink && okData;
 }
 
 export function parseUrlBootstrap(searchStr) {
@@ -139,6 +178,6 @@ export function parseUrlBootstrap(searchStr) {
     motionOff: params.get('motion') === 'off',
     createKind: params.get('create') || '',
     cloudUrl: (params.get('cloud') || '').trim(),
-    token: (params.get('token') || '').trim()
+    namespace: (params.get('namespace') || '').trim()
   };
 }

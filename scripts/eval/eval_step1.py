@@ -11,6 +11,7 @@ import psycopg
 from pocket_cloud.cli import run as run_cli
 from pocket_cloud.crypto import decrypt_secret
 
+RPC_AUTH_STATUS = "auth.status"
 RPC_PAIRING_CLAIM = "pairing.claim"
 
 
@@ -28,6 +29,7 @@ class RpcRequest:
     params: dict | None = None
     token: str | None = None
     source: str | None = None
+    namespace: str = "default"
 
 
 async def rpc_call(
@@ -38,7 +40,9 @@ async def rpc_call(
     )
     if req.source is not None:
         body["source"] = req.source
-    headers = dict(Authorization=f"Bearer {req.token}") if req.token else dict()
+    headers = {"X-Pocket-Namespace": req.namespace}
+    if req.token:
+        headers["Authorization"] = f"Bearer {req.token}"
     return await client.post(
         f"/v1/rpc/{req.method}", json=body, headers=headers
     )
@@ -78,11 +82,11 @@ async def run_step1(ctx: EvalContext) -> list[str]:
         checks.append("step1.healthz_ok")
 
         unauth = await rpc_call(
-            client, RpcRequest("auth.status", token="bad-token")
+            client, RpcRequest(RPC_AUTH_STATUS, token="bad-token")
         )
         assert unauth.status_code == 401
         status = await rpc_call(
-            client, RpcRequest("auth.status", token=ctx.bootstrap_key)
+            client, RpcRequest(RPC_AUTH_STATUS, token=ctx.bootstrap_key)
         )
         assert status.status_code == 200
         assert status.json()["data"]["kind"] == "bootstrap"
@@ -90,6 +94,9 @@ async def run_step1(ctx: EvalContext) -> list[str]:
 
         await verify_pairing_and_lockout(ctx, client)
         checks.append("step1.pairing_claim_and_8_strike_lockout")
+
+        await verify_namespace_no_auth(ctx, client)
+        checks.append("step1.namespace_header_no_auth_and_isolation")
 
         await verify_scopes_and_idempotency(ctx, client)
         checks.append("step1.scoped_tokens_and_idempotency")
@@ -116,6 +123,49 @@ async def verify_pairing_and_lockout(
         client, RpcRequest(RPC_PAIRING_CLAIM, dict(code=code2, name="TooLate"))
     )
     assert locked.status_code == 401
+
+
+async def verify_namespace_no_auth(
+    ctx: EvalContext, client: httpx.AsyncClient
+) -> None:
+    # Plain data-plane calls need no bearer token, only the namespace header.
+    status = await rpc_call(client, RpcRequest(RPC_AUTH_STATUS))
+    assert status.status_code == 200
+    assert status.json()["data"]["kind"] == "namespace"
+
+    marker = f"ns-eval-{uuid4().hex[:8]}"
+    created = await rpc_call(
+        client,
+        RpcRequest(
+            "todo.set",
+            dict(text=marker),
+            source="web",
+            namespace="eval-a",
+        ),
+    )
+    assert created.status_code == 200
+    todo_id = created.json()["data"]["todo_id"]
+
+    seen_a = await rpc_call(
+        client, RpcRequest("todo.list", namespace="eval-a")
+    )
+    assert any(t["todo_id"] == todo_id for t in seen_a.json()["data"]["todos"])
+    for other_ns in ("eval-b", "default"):
+        seen_other = await rpc_call(
+            client, RpcRequest("todo.list", namespace=other_ns)
+        )
+        assert all(
+            t["todo_id"] != todo_id
+            for t in seen_other.json()["data"]["todos"]
+        )
+
+    bad = await client.post(
+        "/v1/rpc/todo.list",
+        json=dict(params=dict(), request_id=f"eval_{uuid4().hex}"),
+        headers={"X-Pocket-Namespace": "Bad NS!"},
+    )
+    assert bad.status_code == 422
+    assert bad.json()["error"]["code"] == "INVALID_NAMESPACE"
 
 
 async def verify_scopes_and_idempotency(

@@ -4,7 +4,7 @@ import {
   isAlarmEvent,
   isSchedulableMeTodo
 } from '../domain/local-mutations.js';
-import { formatTodoWhenLabel } from '../domain/todo-model.js';
+import { formatTodoWhenLabel } from '../domain/todo-presenters.js';
 
 function isCapacitorAndroidRuntime() {
   if (typeof Capacitor === 'undefined') {

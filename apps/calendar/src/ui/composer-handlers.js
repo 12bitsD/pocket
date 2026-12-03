@@ -33,7 +33,7 @@ function applyInlineSchedulePatch(ui, rawText) {
 }
 
 function syncInlineComposerTokens(ui, target) {
-  const agentIds = ui.store.getState().agentGrants.map((a) => a.agent_id);
+  const agentIds = ui.store.getState().agents.map((a) => a.agent_id);
   const parsed = parseInlineTokens(ui.composer.text, agentIds);
   let rerender = applyInlineSchedulePatch(ui, ui.composer.text);
   if (parsed.target && parsed.target !== ui.composer.target) {
@@ -95,7 +95,7 @@ export function handleComposerInput(ui, event) {
 }
 
 function submitQuickTodoForm(ui, trigger) {
-  const agentIds = ui.store.getState().agentGrants.map((a) => a.agent_id);
+  const agentIds = ui.store.getState().agents.map((a) => a.agent_id);
   const text = cleanInlineTokens(ui.composer.text, agentIds) ||
     ui.composer.text.trim();
   if (!text) {
@@ -106,7 +106,7 @@ function submitQuickTodoForm(ui, trigger) {
     assignee: ui.composer.target,
     schedule: ui.composer.schedule,
     time_hhmm: ui.composer.time,
-    once_date: ui.composer.date,
+    once_date: ui.composer.target === 'none' ? null : ui.composer.date,
     weekly_dow: ui.composer.weeklyDow,
     tags: parseInlineTags(ui.composer.text)
   };
@@ -128,31 +128,13 @@ export function handleContentSubmit(ui, event) {
     submitQuickTodoForm(ui, trigger);
     return;
   }
-  if (formEl.id === 'cloud-login-form') {
+  if (formEl.id === 'cloud-link-form') {
     event.preventDefault();
     const fd = new FormData(formEl);
     const call = ui.store.connectCloud({
       baseUrl: fd.get('baseUrl'),
-      token: fd.get('token')
+      namespace: fd.get('namespace')
     });
     runSafely(ui, call, '已连接 Pocket Cloud', { trigger });
-    return;
-  }
-  if (formEl.id === 'pair-claim-form') {
-    event.preventDefault();
-    const fd = new FormData(formEl);
-    const call = ui.store.claimPairing({
-      baseUrl: fd.get('baseUrl'),
-      code: fd.get('code'),
-      name: fd.get('name')
-    });
-    runSafely(ui, call, '配对成功，本机设备密钥已激活', { trigger });
-    return;
-  }
-  if (formEl.id === 'pair-uri-form') {
-    event.preventDefault();
-    const fd = new FormData(formEl);
-    const call = ui.store.claimPairUri(fd.get('pairUri'), 'Web Client');
-    runSafely(ui, call, '配对成功，已连接 Pocket Cloud', { trigger });
   }
 }

@@ -7,7 +7,16 @@ import { createAppStore } from '../src/state/app-store.js';
 function createMemoryStorage(initialObj) {
   const map = new Map();
   if (initialObj) {
-    map.set('pocket.calendar.state.v4', JSON.stringify(initialObj));
+    map.set('pocket.calendar.link.v1', JSON.stringify({
+      mode: 'cloud',
+      baseUrl: 'http://127.0.0.1:8787',
+      namespace: 'default',
+      theme: 'white'
+    }));
+    map.set(
+      'pocket.calendar.ns.v2.http%3A%2F%2F127.0.0.1%3A8787.default',
+      JSON.stringify(initialObj)
+    );
   }
   return {
     getItem: (key) => (map.has(key) ? map.get(key) : null),
@@ -23,46 +32,17 @@ function makeJsonRes(status, payload) {
   };
 }
 
-function handleTokenMockRpc(method, body, state) {
-  if (method === 'token.list') {
-    return makeJsonRes(200, { data: { tokens: state.tokensPayload } });
-  }
-  if (method === 'token.create') {
-    state.mintCounter += 1;
-    const minted = {
-      token_id: `tok_ag_${state.mintCounter}`,
-      kind: body.params.kind,
-      label: body.params.label,
-      scopes: body.params.scopes,
-      token: `pck_test_${state.mintCounter}`
-    };
-    state.tokensPayload = [
-      ...state.tokensPayload,
-      { ...minted, revoked_at: null, created_at: '' }
-    ];
-    return makeJsonRes(200, { data: minted });
-  }
-  if (method === 'token.revoke') {
-    state.tokensPayload = state.tokensPayload.map((t) => (
-      t.token_id === body.params.token_id
-        ? { ...t, revoked_at: '2026-11-24T09:00:00Z' }
-        : t
-    ));
-    return makeJsonRes(200, {
-      data: { token_id: body.params.token_id, revoked: true }
-    });
-  }
-  return null;
-}
-
 function routeMockRpc(method, body, state) {
-  const tokRes = handleTokenMockRpc(method, body, state);
-  if (tokRes) {
-    return tokRes;
-  }
-  if (method === 'auth.status') {
+  if (method === 'sync.bootstrap') {
     return makeJsonRes(200, {
-      data: { kind: 'web', label: 'UnitWeb', scopes: ['*'] }
+      data: {
+        identity: { kind: 'web', label: 'UnitWeb', scopes: ['*'] },
+        latest_seq: state.serverSeq,
+        events: state.eventsPayload,
+        todos: state.todosPayload,
+        agents: state.agentsPayload,
+        integrations: []
+      }
     });
   }
   if (method === 'event.list') {
@@ -72,17 +52,7 @@ function routeMockRpc(method, body, state) {
     return makeJsonRes(200, { data: { todos: state.todosPayload } });
   }
   if (method === 'agent.list') {
-    return makeJsonRes(200, {
-      data: {
-        agents: [{
-          agent_id: '@bot',
-          name: 'Bot',
-          endpoint_url: 'https://bot.example.com',
-          active: true,
-          updated_at: ''
-        }]
-      }
-    });
+    return makeJsonRes(200, { data: { agents: state.agentsPayload } });
   }
   if (method === 'todo.set' && body.params.todo_id === 'todo_locked') {
     state.todosPayload = [{
@@ -152,7 +122,13 @@ function createMockHarness(initialSeq) {
   const rpcCalls = [];
   const state = {
     serverSeq: initialSeq ?? 10,
-    mintCounter: 0,
+    agentsPayload: [{
+      agent_id: '@bot',
+      name: 'Bot',
+      endpoint_url: 'https://bot.example.com',
+      active: true,
+      updated_at: ''
+    }],
     eventsPayload: [{
       event_id: 'evt_1',
       event_date: '2026-11-24',
@@ -169,8 +145,7 @@ function createMockHarness(initialSeq) {
       revision: 1,
       updated_at: '2026-11-24T00:00:00Z'
     }],
-    todosPayload: [],
-    tokensPayload: []
+    todosPayload: []
   };
   const socketCtor = createMockSocketClass(sockets, () => state.serverSeq);
   const fetchImpl = async (url, init) => {
@@ -208,11 +183,11 @@ test('applies live SYNC_PUSH and survives async socket replace', async () => {
   });
   await store.connectCloud({
     baseUrl: 'http://127.0.0.1:8787/',
-    token: 'pck_web_1'
+    namespace: 'alpha'
   });
   await store.connectCloud({
     baseUrl: 'http://127.0.0.1:8787/',
-    token: 'pck_web_2'
+    namespace: 'alpha'
   });
   await new Promise((resolve) => setTimeout(resolve, 15));
   assert.equal(store.getState().connectionStatus, 'online');
@@ -244,7 +219,7 @@ test('applies live SYNC_PUSH and survives async socket replace', async () => {
   store.destroy();
 });
 
-test('refreshes on 409 conflict and serializes scope grants', async () => {
+test('refreshes on 409 conflict with server-authoritative todo', async () => {
   const harness = createMockHarness(20);
   const store = createAppStore({
     storage: createMemoryStorage(),
@@ -254,7 +229,7 @@ test('refreshes on 409 conflict and serializes scope grants', async () => {
   });
   await store.connectCloud({
     baseUrl: 'http://127.0.0.1:8787',
-    token: 'pck_web_tok'
+    namespace: 'alpha'
   });
   sendSyncPush(harness.sockets.at(-1), {
     seq: 21,
@@ -278,23 +253,10 @@ test('refreshes on 409 conflict and serializes scope grants', async () => {
     (err) => err instanceof CloudRpcError && err.code === 'CLOUD_LOCKED'
   );
   assert.equal(store.getState().todos[0].revision, 5);
-
-  const [firstGrant, secondGrant] = await Promise.all([
-    store.setAgentScopeGrant('@bot', { canRead: true }),
-    store.setAgentScopeGrant('@bot', { canWrite: true })
-  ]);
-  assert.ok(firstGrant.token);
-  assert.ok(secondGrant.token);
-  const activeAgentTokens = store.getState().tokens.filter(
-    (t) => t.kind === 'agent' && !t.revoked_at
-  );
-  assert.equal(activeAgentTokens.length, 1);
-  assert.equal(store.getState().agentGrants[0].canRead, true);
-  assert.equal(store.getState().agentGrants[0].canWrite, true);
   store.destroy();
 });
 
-test('recovers from latest_seq reset and halts on 4401 revoke', async () => {
+test('applies delete push over stale cache', async () => {
   const harness = createMockHarness(3);
   harness.state.eventsPayload = [];
   const storage = createMemoryStorage({
@@ -324,13 +286,67 @@ test('recovers from latest_seq reset and halts on 4401 revoke', async () => {
   });
 
   await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(store.getState().namespace, 'default');
   assert.equal(store.getState().lastSeq, 3);
+  harness.sockets.at(-1).emit('message', {
+    data: JSON.stringify({
+      type: 'SYNC_PUSH',
+      seq: 4,
+      entity_type: 'event',
+      entity_id: 'stale_ev',
+      action: 'delete',
+      revision: 10
+    })
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(store.getState().masterEvents.length, 0);
+  assert.equal(store.getState().lastSeq, 4);
+  store.destroy();
+});
 
+test('halts reconnect on 4401', async () => {
+  const harness = createMockHarness(3);
+  const store = createAppStore({
+    storage: createMemoryStorage(),
+    fetchImpl: harness.fetchImpl,
+    WebSocketImpl: harness.socketCtor,
+    reconnectBaseMs: 25
+  });
+  await store.connectCloud({
+    baseUrl: 'http://127.0.0.1:8787',
+    namespace: 'alpha'
+  });
   const countBefore = harness.sockets.length;
   harness.sockets.at(-1).emit('close', { code: 4401, reason: 'Revoked' });
   assert.equal(store.getState().connectionStatus, 'revoked');
   await new Promise((resolve) => setTimeout(resolve, 60));
   assert.equal(harness.sockets.length, countBefore);
+  store.destroy();
+});
+
+
+test('agent CRUD does not send unpersisted scope flags', async () => {
+  const harness = createMockHarness(20);
+  const store = createAppStore({
+    storage: createMemoryStorage(),
+    fetchImpl: harness.fetchImpl,
+    WebSocketImpl: harness.socketCtor,
+    clock: () => new Date(2026, 10, 24, 8, 0, 0)
+  });
+  await store.connectCloud({
+    baseUrl: 'http://127.0.0.1:8787',
+    namespace: 'alpha'
+  });
+
+  await store.saveAgent({
+    agentId: '@bot',
+    name: 'Bot Renamed',
+    endpointUrl: 'https://bot.example.com',
+    credential: ''
+  });
+  const agentSet = harness.rpcCalls.find((call) => call.method === 'agent.set');
+  assert.equal(agentSet.body.params.can_read, undefined);
+  assert.equal(agentSet.body.params.can_write, undefined);
+  assert.equal(store.getState().agents[0].agent_id, '@bot');
   store.destroy();
 });

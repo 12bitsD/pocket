@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { createAppStore } from '../src/state/app-store.js';
@@ -64,7 +65,7 @@ test('receives live APP_UPDATE WS push and invokes SHA-256 native installer',
     });
     await store.connectCloud({
       baseUrl: 'https://pocket.local',
-      token: 'pck_test'
+      namespace: 'pocket'
     });
     const ws = h.sockets.at(-1);
     ws.emit('message', {
@@ -82,7 +83,7 @@ test('receives live APP_UPDATE WS push and invokes SHA-256 native installer',
     assert.equal(
       plugin.installs[0].url, 'https://pocket.local/v1/app/download/0.2.1'
     );
-    assert.equal(plugin.installs[0].token, 'pck_test');
+    assert.equal(plugin.installs[0].namespace, 'pocket');
     assert.equal(plugin.installs[0].sha256, 'deadbeef');
 
     store.dismissAppUpdate();
@@ -107,7 +108,7 @@ test('ignores older or equal APP_UPDATE versions', async () => {
   });
   await store.connectCloud({
     baseUrl: 'https://pocket.local',
-    token: 'pck_test'
+    namespace: 'pocket'
   });
   h.sockets.at(-1).emit('message', {
     data: JSON.stringify({
@@ -123,4 +124,47 @@ test('ignores older or equal APP_UPDATE versions', async () => {
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(store.getState().appUpdate, null);
   store.destroy();
+});
+
+
+test('android update plugin consumes the namespace contract', () => {
+  const plugin = readFileSync(new URL(
+    '../android/app/src/main/java/com/pocket/calendar/PocketAlarmPlugin.kt',
+    import.meta.url
+  ), 'utf8');
+  const installer = readFileSync(new URL(
+    '../android/app/src/main/java/com/pocket/calendar/AppUpdateInstaller.kt',
+    import.meta.url
+  ), 'utf8');
+
+  assert.match(plugin, /call\.getString\("namespace"\)/);
+  assert.doesNotMatch(plugin, /call\.getString\("token"\)/);
+  assert.match(installer, /val namespace: String/);
+  assert.match(installer, /setRequestProperty\("X-Pocket-Namespace"/);
+  assert.doesNotMatch(installer, /Authorization|Bearer/);
+});
+
+test('android pairing and QR remnants are removed', () => {
+  const manifest = readFileSync(new URL(
+    '../android/app/src/main/AndroidManifest.xml',
+    import.meta.url
+  ), 'utf8');
+  const plugin = readFileSync(new URL(
+    '../android/app/src/main/java/com/pocket/calendar/PocketAlarmPlugin.kt',
+    import.meta.url
+  ), 'utf8');
+  const activity = readFileSync(new URL(
+    '../android/app/src/main/java/com/pocket/calendar/MainActivity.kt',
+    import.meta.url
+  ), 'utf8');
+  const gradle = readFileSync(new URL(
+    '../android/app/build.gradle',
+    import.meta.url
+  ), 'utf8');
+  const combined = [manifest, plugin, activity, gradle].join('\n');
+
+  assert.doesNotMatch(combined, /scanPairingQr|consumePendingPairUri/);
+  assert.doesNotMatch(combined, /IntentIntegrator|ScanContract|ScanOptions/);
+  assert.doesNotMatch(combined, /zxing|android\.permission\.CAMERA/);
+  assert.doesNotMatch(manifest, /android:host="pair"/);
 });

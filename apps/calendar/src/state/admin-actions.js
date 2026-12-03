@@ -1,54 +1,20 @@
-import { CloudRpcError } from '../api/cloud-client.js';
-import { deriveAgentGrants } from '../domain/todo-model.js';
+import { callSessionRpc, captureCloudSession } from './session-guard.js';
 import { hasScope } from './sync-reducer.js';
 
 export async function refreshAdminLists(ctx) {
   if (ctx.state.mode !== 'cloud' || !hasScope(ctx.state.identity, '*')) {
     return;
   }
-  const [agRes, tkRes] = await Promise.all([
-    ctx.client.callRpc('agent.list', {}),
-    ctx.client.callRpc('token.list', {})
-  ]);
+  const session = captureCloudSession(ctx);
+  const agRes = await callSessionRpc(ctx, session, 'agent.list', {});
+  if (!agRes) {
+    return;
+  }
   ctx.state = {
     ...ctx.state,
-    agents: agRes.agents || [],
-    tokens: tkRes.tokens || []
+    agents: agRes.agents || []
   };
   ctx.notify();
-}
-
-export async function createTokenAction(ctx, spec) {
-  if (ctx.state.mode !== 'cloud') {
-    throw new CloudRpcError(400, 'DEMO_MODE', 'Connect Pocket Cloud first');
-  }
-  const created = await ctx.client.callRpc('token.create', {
-    kind: spec.kind || 'agent',
-    label: spec.label,
-    scopes: spec.scopes
-  });
-  ctx.state = { ...ctx.state, lastMintedToken: created };
-  await refreshAdminLists(ctx);
-  return created;
-}
-
-export async function revokeTokenByIdAction(ctx, tokenId) {
-  const res = await ctx.client.callRpc('token.revoke', { token_id: tokenId });
-  if (ctx.state.lastMintedToken?.token_id === tokenId) {
-    ctx.state = { ...ctx.state, lastMintedToken: null };
-  }
-  await refreshAdminLists(ctx);
-  return res;
-}
-
-export async function createPairingAction(ctx) {
-  if (ctx.state.mode !== 'cloud') {
-    throw new CloudRpcError(400, 'DEMO_MODE', 'Connect Pocket Cloud first');
-  }
-  const pair = await ctx.client.callRpc('pairing.create', {});
-  ctx.state = { ...ctx.state, activePairing: pair };
-  ctx.notify();
-  return pair;
 }
 
 function normalizeAgentDraft(draft) {
@@ -83,14 +49,24 @@ export async function saveAgentAction(ctx, draft) {
     ctx.notify();
     return { agent_id: spec.agent_id, active: true };
   }
-  const res = await ctx.client.callRpc('agent.set', spec);
+  const session = captureCloudSession(ctx);
+  const res = await callSessionRpc(ctx, session, 'agent.set', spec);
+  if (!res) {
+    return res;
+  }
   await refreshAdminLists(ctx);
   return res;
 }
 
 export async function revokeAgentAction(ctx, agentId) {
   if (ctx.state.mode === 'cloud') {
-    await ctx.client.callRpc('agent.revoke', { agent_id: agentId });
+    const session = captureCloudSession(ctx);
+    const res = await callSessionRpc(ctx, session, 'agent.revoke', {
+      agent_id: agentId
+    });
+    if (!res) {
+      return;
+    }
     await refreshAdminLists(ctx);
     return;
   }
@@ -101,71 +77,4 @@ export async function revokeAgentAction(ctx, agentId) {
     ))
   };
   ctx.notify();
-}
-
-function buildGrantScopes(canRead, canWrite) {
-  const scopes = [];
-  if (canRead) {
-    scopes.push('event.read', 'todo.read');
-  }
-  if (canWrite) {
-    scopes.push('event.write', 'todo.write');
-  }
-  return scopes;
-}
-
-function applyDemoScopeGrant(ctx, agentId, scopes) {
-  const filtered = ctx.state.tokens.filter((t) => t.label !== agentId);
-  if (scopes.length === 0) {
-    ctx.state = { ...ctx.state, tokens: filtered };
-    ctx.notify();
-    return null;
-  }
-  const demoTok = {
-    token_id: `demo_tok_${agentId}`,
-    kind: 'agent',
-    label: agentId,
-    scopes,
-    revoked_at: null
-  };
-  ctx.state = { ...ctx.state, tokens: [...filtered, demoTok] };
-  ctx.notify();
-  return demoTok;
-}
-
-async function runSingleScopeGrant(ctx, agentId, patch) {
-  const current = deriveAgentGrants(ctx.state.agents, ctx.state.tokens)
-    .find((item) => item.agent_id === agentId);
-  const canRead = patch.canRead ?? Boolean(current?.canRead);
-  const canWrite = patch.canWrite ?? Boolean(current?.canWrite);
-  const scopes = buildGrantScopes(canRead, canWrite);
-  if (ctx.state.mode !== 'cloud') {
-    return applyDemoScopeGrant(ctx, agentId, scopes);
-  }
-  const oldIds = current?.tokenIds || [];
-  for (const tokenId of oldIds) {
-    await ctx.client.callRpc('token.revoke', { token_id: tokenId });
-  }
-  if (oldIds.includes(ctx.state.lastMintedToken?.token_id)) {
-    ctx.state = { ...ctx.state, lastMintedToken: null };
-  }
-  let minted = null;
-  if (scopes.length > 0) {
-    minted = await ctx.client.callRpc('token.create', {
-      kind: 'agent',
-      label: agentId,
-      scopes
-    });
-    ctx.state = { ...ctx.state, lastMintedToken: minted };
-  }
-  await refreshAdminLists(ctx);
-  return minted;
-}
-
-export function setAgentScopeGrantAction(ctx, agentId, patch) {
-  const next = ctx.grantChain.then(
-    () => runSingleScopeGrant(ctx, agentId, patch)
-  );
-  ctx.grantChain = next.catch(() => null);
-  return next;
 }

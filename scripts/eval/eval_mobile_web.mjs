@@ -112,7 +112,9 @@ async function assertOfflineMobileCreateAndFlush(mob, mobileStore, webStore) {
   );
 }
 
-export async function verifyNativeMobileOfflineFlush(baseUrl, webStore) {
+export async function verifyNativeMobileOfflineFlush(
+  baseUrl, namespace, webStore
+) {
   const mob = createMobileEvalBridge();
   const mobileStore = createAppStore({
     isNativeAndroid: true,
@@ -127,17 +129,15 @@ export async function verifyNativeMobileOfflineFlush(baseUrl, webStore) {
       (st) => Boolean(st.nativePermissions?.exactAlarm),
       'mobileStore loads nativePermissions'
     );
-    const prePairSettings = renderSettingsView(mobileStore.getState());
-    assert.equal(countHero(prePairSettings), 1);
-    assert.ok(prePairSettings.includes('id="pair-claim-form"'));
-    assert.ok(prePairSettings.includes('DEVICE ALARM PERMISSIONS (4)'));
+    const preLinkSettings = renderSettingsView(mobileStore.getState());
+    assert.equal(countHero(preLinkSettings), 1);
+    assert.ok(preLinkSettings.includes('id="cloud-link-form"'));
+    assert.ok(preLinkSettings.includes('id="cloud-ns-input"'));
+    assert.ok(preLinkSettings.includes('DEVICE ALARM PERMISSIONS (4)'));
 
-    const pair = await webStore.createPairingCode();
-    await mobileStore.claimPairing({
-      baseUrl,
-      code: pair.code,
-      name: 'AndroidBridgePhone'
-    });
+    await mobileStore.connectCloud({ baseUrl, namespace, source: 'local' });
+    assert.equal(mobileStore.getState().identity.kind, 'namespace');
+    assert.equal(mobileStore.getState().identity.source, 'local');
     await assertOfflineMobileCreateAndFlush(mob, mobileStore, webStore);
   } finally {
     mobileStore.destroy();

@@ -268,7 +268,7 @@ async def test_cli_sync_watch_and_ack_live_and_injected(client, app, capsys):
 
     @asynccontextmanager
     async def fake_connect(url: str):
-        assert url == "wss://cloud.example.com/v1/link"
+        assert url == "wss://cloud.example.com/v1/link?namespace=default"
         yield fake_ws
 
     https_env = dict(POCKET_URL="https://cloud.example.com", POCKET_TOKEN="tok")
@@ -286,8 +286,25 @@ async def test_cli_sync_validation_and_custom_ack(capsys):
         await run(["sync", "watch", "--from-seq", "-1"], cli_env())
     with pytest.raises(CliError, match="--limit must be >= 0"):
         await run(["sync", "watch", "--limit", "-1"], cli_env())
-    with pytest.raises(CliError, match="POCKET_TOKEN is required"):
-        await run(["sync", "watch"], dict(POCKET_URL="http://test"))
+    # No-auth mode: sync watch works with just a namespace, no token.
+    fake_free = FakeWsConnection(
+        [dict(type="HELLO_ACK", latest_seq=1, replayed=0)]
+    )
+
+    @asynccontextmanager
+    async def free_connect(url: str):
+        assert url == "ws://test/v1/link?namespace=ns-free"
+        yield fake_free
+
+    free_out = await run(
+        ["--json", "--namespace", "ns-free", "sync", "watch", "--limit", "0"],
+        dict(POCKET_URL="http://test"),
+        ws_connect=free_connect,
+    )
+    assert free_out["latest_seq"] == 1
+    assert fake_free.sent[0] == dict(type="HELLO", last_seq=0)
+    with pytest.raises(CliError, match="Invalid namespace"):
+        await run(["--namespace", "Bad/NS", "sync", "watch"], cli_env())
 
     fake_ack = FakeWsConnection(
         [

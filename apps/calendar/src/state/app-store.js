@@ -11,17 +11,12 @@ import {
   installAppUpdateAction
 } from '../native/update-bridge.js';
 import {
-  createPairingAction,
-  createTokenAction,
   refreshAdminLists,
   revokeAgentAction,
-  revokeTokenByIdAction,
-  saveAgentAction,
-  setAgentScopeGrantAction
+  saveAgentAction
 } from './admin-actions.js';
 import {
   buildInitialState,
-  claimPairingSession,
   connectCloudSession,
   disconnectCloudSession,
   fetchCloudSnapshot,
@@ -29,10 +24,8 @@ import {
   stripSensitiveUrlParams
 } from './cloud-session.js';
 import {
-  claimPairUriAction,
   configureFeishuAction,
   refreshIntegrationsAction,
-  scanAndClaimPairingAction,
   startFeishuOAuthAction,
   syncFeishuNowAction,
   unbindFeishuAction
@@ -47,6 +40,11 @@ import {
   createSelectorCache,
   selectPublicState
 } from './state-cache.js';
+import {
+  abortCloudSession,
+  captureCloudSession,
+  isCloudSessionCurrent
+} from './session-guard.js';
 import {
   refreshMonthRangeAction,
   removeEventAction,
@@ -87,9 +85,10 @@ function attachStoreClient(ctx, options) {
     reconnectBaseMs: options?.reconnectBaseMs,
     getSession: () => ({
       baseUrl: ctx.state.baseUrl,
-      token: ctx.state.token,
+      namespace: ctx.state.namespace,
       source: ctx.state.identity?.source || (ctx.isNative ? 'local' : 'web'),
-      lastSeq: ctx.helloCursor ?? ctx.state.lastSeq
+      lastSeq: ctx.helloCursor ?? ctx.state.lastSeq,
+      signal: ctx.sessionAbort.signal
     }),
     onSyncFrame: (frame) => {
       if (ctx.state.mode !== 'cloud') {
@@ -145,18 +144,11 @@ const BOUND_ACTIONS = Object.freeze({
   removeTodo: removeTodoAction,
   triggerAgentTodo: triggerAgentTodoAction,
   connectCloud: connectCloudSession,
-  claimPairing: claimPairingSession,
   disconnectCloud: disconnectCloudSession,
-  createPairingCode: createPairingAction,
   saveAgent: saveAgentAction,
   revokeAgent: revokeAgentAction,
-  setAgentScopeGrant: setAgentScopeGrantAction,
-  createScopedToken: createTokenAction,
-  revokeToken: revokeTokenByIdAction,
   sendAlarmReceipt: dispatchOrQueueAlarmReceipt,
   refreshAdminSnapshot: refreshAdminLists,
-  scanAndClaimPairing: scanAndClaimPairingAction,
-  claimPairUri: claimPairUriAction,
   refreshIntegrations: refreshIntegrationsAction,
   configureFeishu: configureFeishuAction,
   startFeishuOAuth: startFeishuOAuthAction,
@@ -182,7 +174,7 @@ function buildStoreApi(ctx) {
       return () => ctx.listeners.delete(fn);
     },
     destroy: () => {
-      ctx.sessionEpoch += 1;
+      abortCloudSession(ctx);
       ctx.unbindPower?.();
       ctx.persistence.dispose();
       ctx.alarmBridge?.destroy();
@@ -192,10 +184,6 @@ function buildStoreApi(ctx) {
     setViewState: (patch) => updateViewPatch(ctx, patch),
     setTheme: (theme) => {
       ctx.state = { ...ctx.state, theme };
-      notifySubscribers(ctx);
-    },
-    clearMintedToken: () => {
-      ctx.state = { ...ctx.state, lastMintedToken: null };
       notifySubscribers(ctx);
     },
     refreshMonthRange: (year, month, selectedDate) => refreshMonthRangeAction(
@@ -221,8 +209,10 @@ function buildStoreApi(ctx) {
 function handleBootFailure(ctx, err) {
   ctx.lastBootError = err;
   if (ctx.state.mode !== 'cloud' ||
+      err?.name === 'AbortError' ||
       err?.code === 'SUSPENDED' ||
-      err?.code === 'DISCONNECTED') {
+      err?.code === 'DISCONNECTED' ||
+      err?.code === 'SUPERSEDED') {
     return;
   }
   if (err?.status === 401 || err?.status === 403) {
@@ -238,17 +228,20 @@ function handleBootFailure(ctx, err) {
 }
 
 function startInitialCloudBoot(ctx, query) {
-  if (query.cloudUrl && query.token) {
+  if (query.cloudUrl || query.namespace) {
     stripSensitiveUrlParams(query.page);
-    ctx.bootPromise = connectCloudSession(
-      ctx, { baseUrl: query.cloudUrl, token: query.token }
-    ).catch((err) => handleBootFailure(ctx, err));
+  }
+  if (query.cloudUrl && query.namespace) {
+    ctx.bootPromise = connectCloudSession(ctx, {
+      baseUrl: query.cloudUrl,
+      namespace: query.namespace
+    }).catch((err) => handleBootFailure(ctx, err));
     return;
   }
   if (ctx.state.mode === 'cloud') {
     ctx.bootPromise = connectCloudSession(ctx, {
       baseUrl: ctx.state.baseUrl,
-      token: ctx.state.token,
+      namespace: ctx.state.namespace,
       source: ctx.state.identity?.source,
       resumeCached: true
     }).catch((err) => handleBootFailure(ctx, err));
@@ -259,10 +252,10 @@ async function resyncCloudSnapshot(ctx) {
   if (ctx.state.mode !== 'cloud' || !ctx.state.identity) {
     return;
   }
-  const epoch = ctx.sessionEpoch;
-  const snap = await fetchCloudSnapshot(ctx, ctx.state.identity)
+  const session = captureCloudSession(ctx);
+  const snap = await fetchCloudSnapshot(ctx, session)
     .catch(() => null);
-  if (snap && ctx.sessionEpoch === epoch && ctx.state.mode === 'cloud') {
+  if (snap && isCloudSessionCurrent(ctx, session)) {
     ctx.state = reapplyOfflineOverlay({ ...ctx.state, ...snap });
     notifySubscribers(ctx);
   }
@@ -286,16 +279,15 @@ export function createAppStore(options) {
     alarmBridge: null,
     updatePlugin: options?.nativeAlarmPlugin ||
       globalThis?.Capacitor?.Plugins?.PocketAlarm || null,
-    sessionEpoch: 0,
+    sessionAbort: new AbortController(),
     helloCursor: null,
-    expectStaleCheck: true,
     syncBuffer: null,
     pendingHelloTask: null,
     lastBootError: null,
     lastBridgeError: null,
     flushingOffline: false,
+    activeFlushSession: null,
     flushChain: Promise.resolve(),
-    grantChain: Promise.resolve(),
     notify: () => notifySubscribers(ctx),
     getPublicState: () => selectPublicState(ctx),
     resyncSnapshot: () => resyncCloudSnapshot(ctx)

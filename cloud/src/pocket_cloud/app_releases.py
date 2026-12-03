@@ -3,7 +3,8 @@ from pathlib import Path
 import re
 
 from .auth import authenticate_raw_conn
-from .errors import RpcError
+from .errors import ERR_UNAUTHORIZED, RpcError
+from .namespace import normalize_namespace
 
 APK_PREFIX = "pocket-calendar-"
 APK_SUFFIX = ".apk"
@@ -147,12 +148,27 @@ async def require_bearer_auth(
         "Bearer "
     )
     if not has_bearer:
-        raise RpcError(401, "UNAUTHORIZED", "Valid bearer token required")
+        raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
     raw_token = authorization.removeprefix("Bearer ")
     async with ctx.pool.connection() as conn:
         identity = await authenticate_raw_conn(conn, raw_token)
     if identity is None:
-        raise RpcError(401, "UNAUTHORIZED", "Valid bearer token required")
+        raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
     if require_admin and "*" not in identity.scopes:
         raise RpcError(403, "FORBIDDEN", "Personal token required")
     return identity
+
+
+async def require_bearer_or_namespace(
+    ctx, authorization: str | None, raw_namespace: str | None
+):
+    # Tokenless clients (namespace-only sessions) still need the app
+    # update chain: a valid X-Pocket-Namespace header grants read access
+    # to /v1/app/latest and /v1/app/download. A present but invalid
+    # bearer is never downgraded to namespace auth.
+    if isinstance(authorization, str) and authorization.strip():
+        await require_bearer_auth(ctx, authorization)
+        return
+    if raw_namespace is None:
+        raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
+    normalize_namespace(raw_namespace)

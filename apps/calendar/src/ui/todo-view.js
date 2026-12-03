@@ -65,7 +65,7 @@ function buildComposerWhenPanelHtml(composer) {
 }
 
 function buildAgentRouteMenuHtml(state, composer, agentMenuOpen) {
-  const activeAgents = state.agentGrants.filter((ag) => ag.active !== false);
+  const activeAgents = state.agents.filter((ag) => ag.active !== false);
   const isAgent = isAgentAssignee(composer.target);
   const agentLabel = isAgent ? composer.target : '@agent ▾';
   const menu = !agentMenuOpen || activeAgents.length === 0
@@ -159,6 +159,18 @@ function buildTodoLeftControl(item, lockedBlocked) {
     `data-toggle-todo="${id}">${item.done ? '✓' : ''}</button>`;
 }
 
+function buildTodoTimeHtml(item) {
+  if (item.assignee !== 'none' && item.time_hhmm) {
+    const cls = item.assignee === '@me' ? 'alarm' : '';
+    return `<span class="todo-time ${cls}">` +
+      `${escapeHtml(item.time_hhmm)}</span>`;
+  }
+  if (item.assignee === 'none' && item.once_date) {
+    return `<span class="todo-time">${escapeHtml(item.once_date.slice(5))}</span>`;
+  }
+  return '';
+}
+
 function buildTodoRightMeta(item) {
   let dotCls = '';
   if (item.assignee === '@me') {
@@ -166,11 +178,7 @@ function buildTodoRightMeta(item) {
   } else if (item.last_delivery_status === 'COMPLETED') {
     dotCls = 'ok';
   }
-  const timeHtml = item.assignee !== 'none' && item.time_hhmm
-    ? `<span class="todo-time ${dotCls === 'alarm' ? 'alarm' : ''}">` +
-      `${escapeHtml(item.time_hhmm)}</span>`
-    : '';
-  return `<span class="todo-tail">${timeHtml}` +
+  return `<span class="todo-tail">${buildTodoTimeHtml(item)}` +
     `<i class="state-dot ${dotCls}" aria-hidden="true"></i></span>`;
 }
 

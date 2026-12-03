@@ -15,12 +15,9 @@ import {
 } from './ui/agenda-month-view.js';
 import {
   buildAgentDialogHtml,
-  buildEventDialogHtml,
-  buildFeishuDialogHtml,
-  buildTodoDialogHtml
+  buildFeishuDialogHtml
 } from './ui/dialogs.js';
 import {
-  attachPairDeepLinkHandler,
   buildInitialUiState,
   closeMoreMenu,
   handleFoldToggle,
@@ -30,7 +27,6 @@ import {
 import {
   handleDialogClick,
   handleDialogSubmit,
-  syncEventEndOnStartEdit,
   updateFormDialogDom
 } from './ui/dialog-handlers.js';
 import { handleComposerFocus } from './ui/composer-handlers.js';
@@ -56,12 +52,8 @@ import {
   syncQuickCardDom
 } from './ui/quick-card.js';
 import { renderSettingsView } from './ui/settings-view.js';
+import { syncShellChrome } from './ui/shell-chrome.js';
 import { renderTodoView } from './ui/todo-view.js';
-import {
-  buildTopbarMeta,
-  syncBottomNavDom,
-  syncUnderlayDom
-} from './ui/underlay.js';
 
 const KEY_PAGE_MAP = Object.freeze({
   d: 'agenda',
@@ -71,8 +63,6 @@ const KEY_PAGE_MAP = Object.freeze({
 });
 
 const DIALOG_FOCUS_SELECTOR = Object.freeze({
-  event: '#ev-title',
-  todo: '#td-text',
   agent: '#ag-id',
   feishu: '#fsh-app-id'
 });
@@ -90,46 +80,6 @@ function renderActivePageHtml(state, ui) {
     return renderSettingsView(state, ui.prefs);
   }
   return renderAgendaView(state, undefined, ui.expandedItemKey, ui);
-}
-
-function syncHeaderStatus(ui, meta) {
-  const statusEl = ui.doc.querySelector('#header-status');
-  if (!statusEl) {
-    return;
-  }
-  statusEl.hidden = !meta.statusText;
-  statusEl.innerHTML = meta.statusText
-    ? `<i class="dot ${meta.statusDot}"></i>${meta.statusText}`
-    : '';
-}
-
-function syncShellChrome(ui, state) {
-  const meta = buildTopbarMeta(state);
-  ui.doc.body.dataset.theme = state.theme;
-  if (ui.chromeCache.theme !== state.theme) {
-    ui.chromeCache.theme = state.theme;
-    const themeMeta = ui.doc.querySelector('#theme-color-meta');
-    if (themeMeta) {
-      const hex = state.theme === 'black' ? '#171614' : '#f6f2e9';
-      themeMeta.setAttribute('content', hex);
-    }
-    const native = globalThis?.Capacitor?.Plugins?.PocketAlarm;
-    native?.setSystemTheme?.({ theme: state.theme }).catch?.(() => {});
-  }
-  if (state.motionOff) {
-    ui.doc.body.dataset.motion = 'off';
-  } else {
-    delete ui.doc.body.dataset.motion;
-  }
-  ui.doc.querySelector('#page-title').textContent = meta.title;
-  ui.doc.querySelector('#page-sub').textContent = meta.sub;
-  syncHeaderStatus(ui, meta);
-  syncUnderlayDom(ui.doc, ui.chromeCache, state);
-  ui.doc.querySelector('#back-button').hidden = state.page !== 'settings';
-  ui.doc.querySelector('#create-button').hidden = !meta.showCreate;
-  ui.doc.querySelector('#more-button').hidden = !meta.showMore;
-  syncMoreMenuDom(ui);
-  syncBottomNavDom(ui.doc, ui.chromeCache, state.page);
 }
 
 function renderContentPane(ui, animateClass) {
@@ -183,7 +133,7 @@ function openDialogWith(ui, kind, title, html) {
   form.dataset.kind = kind;
   ui.doc.querySelector('#dialog-title').textContent = title;
   form.innerHTML = html;
-  updateFormDialogDom(form, ui.store.getState().todayIso);
+  updateFormDialogDom(form);
   if (typeof dialog.showModal === 'function') {
     dialog.showModal();
   } else {
@@ -197,10 +147,8 @@ function openDialogWith(ui, kind, title, html) {
 }
 
 const MODAL_SPECS = Object.freeze({
-  todo: ['todo', '新建 Todo', '编辑 Todo 与唤醒对象', buildTodoDialogHtml],
   agent: ['agent', '绑定外部 Agent', '编辑外部 Agent', buildAgentDialogHtml],
-  feishu: ['feishu', '配置飞书日历', '配置飞书日历', buildFeishuDialogHtml],
-  event: ['event', '新建日程', '编辑日程', buildEventDialogHtml]
+  feishu: ['feishu', '配置飞书日历', '配置飞书日历', buildFeishuDialogHtml]
 });
 
 function openModalByKind(ui, kind, editId) {
@@ -314,9 +262,8 @@ function bindPaneAndFormEvents(ui) {
   content.addEventListener('click', (ev) => handleContentClick(ui, ev));
   content.addEventListener('toggle', (ev) => handleFoldToggle(ui, ev), true);
   const form = doc.querySelector('#active-form');
-  const syncDom = (ev) => {
-    syncEventEndOnStartEdit(form, ev);
-    updateFormDialogDom(form, store.getState().todayIso);
+  const syncDom = () => {
+    updateFormDialogDom(form);
   };
   form.addEventListener('input', syncDom);
   form.addEventListener('change', syncDom);
@@ -353,7 +300,6 @@ export function createCalendarApp(doc, store) {
   bindTopChromeListeners(ui);
   bindPaneAndFormEvents(ui);
   bindGlobalShortcuts(ui);
-  attachPairDeepLinkHandler(ui);
   const detachMobile = attachMobileUx(ui, {
     onNavigate: (page) => navigateToPage(ui, page, { replaceHistory: true }),
     onMonthDelta: (delta) => stepCalendarRange(
@@ -385,11 +331,9 @@ function bootBrowserApp() {
     window.addEventListener('popstate', (ev) => {
       store.setViewState({ page: ev.state?.page || 'agenda' });
     });
-    if (!boot.cloudUrl && !boot.token) {
-      window.history.replaceState(
-        { page: boot.page }, '', `?page=${boot.page}`
-      );
-    }
+    window.history.replaceState(
+      { page: boot.page }, '', `?page=${boot.page}`
+    );
   }
   if (boot.createKind) {
     const kind = boot.createKind === 'todo' ? 'todo' : 'event';

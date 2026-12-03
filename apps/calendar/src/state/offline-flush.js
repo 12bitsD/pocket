@@ -13,6 +13,11 @@ import {
   replaceEntityItem
 } from './offline-queue.js';
 import {
+  captureCloudSession,
+  isCloudSessionCurrent,
+  isCurrentSessionFlushActive
+} from './session-guard.js';
+import {
   deleteByRevision,
   upsertByRevision
 } from './sync-reducer.js';
@@ -61,7 +66,8 @@ function enqueueAlarmReceipt(ctx, rec) {
     offlineQueue: { mutations: q.mutations, receipts: filtered }
   };
   ctx.notify();
-  if (ctx.state.connectionStatus === 'online' && !ctx.flushingOffline) {
+  if (ctx.state.connectionStatus === 'online' &&
+      !isCurrentSessionFlushActive(ctx)) {
     flushOfflineQueue(ctx);
   }
   return {
@@ -76,7 +82,7 @@ function shouldHoldReceiptInQueue(ctx, rec) {
   const hasMut = Boolean(
     findQueuedMutation(ctx.state.offlineQueue, rec.entityType, rec.entityId)
   );
-  if (hasMut || ctx.flushingOffline) {
+  if (hasMut || isCurrentSessionFlushActive(ctx)) {
     return true;
   }
   return !ctx.client.isConnected() || ctx.state.connectionStatus !== 'online';
@@ -100,9 +106,13 @@ function sendRawReceiptFrame(ctx, rec) {
 }
 
 async function sendLiveReceiptOrFallback(ctx, rec) {
+  const session = captureCloudSession(ctx);
   try {
     return await sendRawReceiptFrame(ctx, rec);
   } catch (err) {
+    if (!isCloudSessionCurrent(ctx, session)) {
+      return { type: 'STALE_SESSION', status: rec.status };
+    }
     if (isOfflineFallbackError(ctx, err)) {
       return enqueueAlarmReceipt(ctx, rec);
     }
@@ -200,19 +210,27 @@ function applyRpcFlushResult(ctx, item, res) {
   }
 }
 
-async function flushNextMutation(ctx, item, stats) {
+async function flushNextMutation(ctx, item, stats, session) {
   let res = null;
   try {
-    res = item.kind === 'lock_override'
-      ? await ctx.client.sendWsFrame({ type: 'LOCK_OVERRIDE', todo: item.todo })
-      : await ctx.client.callRpc(item.method, item.params);
+    res = await ctx.client.callRpc(item.method, item.params, {
+      signal: session.signal
+    });
   } catch (err) {
+    if (!isCloudSessionCurrent(ctx, session)) {
+      stats.stale = true;
+      return 'pause';
+    }
     if (isOfflineFallbackError(ctx, err)) {
       return 'pause';
     }
     stats.hadConflictOrMissing = true;
     dropQueueEntry(ctx, 'mutation', item);
     return 'continue';
+  }
+  if (!isCloudSessionCurrent(ctx, session)) {
+    stats.stale = true;
+    return 'pause';
   }
   if (item.kind === 'rpc') {
     applyRpcFlushResult(ctx, item, res);
@@ -221,7 +239,11 @@ async function flushNextMutation(ctx, item, stats) {
   return 'continue';
 }
 
-async function flushNextReceipt(ctx, rec) {
+async function flushNextReceipt(ctx, rec, stats, session) {
+  if (!isCloudSessionCurrent(ctx, session)) {
+    stats.stale = true;
+    return 'pause';
+  }
   if (!isReceiptEligibleInState(ctx.state, rec.entityType, rec.entityId)) {
     dropQueueEntry(ctx, 'receipt', rec);
     return 'continue';
@@ -229,11 +251,19 @@ async function flushNextReceipt(ctx, rec) {
   try {
     await sendRawReceiptFrame(ctx, rec);
   } catch (err) {
+    if (!isCloudSessionCurrent(ctx, session)) {
+      stats.stale = true;
+      return 'pause';
+    }
     if (isOfflineFallbackError(ctx, err)) {
       return 'pause';
     }
     dropQueueEntry(ctx, 'receipt', rec);
     return 'continue';
+  }
+  if (!isCloudSessionCurrent(ctx, session)) {
+    stats.stale = true;
+    return 'pause';
   }
   dropQueueEntry(ctx, 'receipt', rec);
   ctx.state = applyLocalAlarmStatus(
@@ -242,17 +272,18 @@ async function flushNextReceipt(ctx, rec) {
   return 'continue';
 }
 
-async function drainOfflineQueueItems(ctx, stats) {
+async function drainOfflineQueueItems(ctx, stats, session) {
   while (hasPendingOfflineItems(ctx.state.offlineQueue)) {
-    if (ctx.state.mode !== 'cloud' || ctx.state.connectionStatus !== 'online') {
+    if (!isCloudSessionCurrent(ctx, session) ||
+        ctx.state.connectionStatus !== 'online') {
+      stats.stale = !isCloudSessionCurrent(ctx, session);
       return;
     }
     const q = normalizeOfflineQueue(ctx.state.offlineQueue);
-    const nextLock = q.mutations.find((m) => m.kind === 'lock_override');
-    const nextMut = nextLock || q.mutations[0] || null;
+    const nextMut = q.mutations[0] || null;
     const step = nextMut
-      ? await flushNextMutation(ctx, nextMut, stats)
-      : await flushNextReceipt(ctx, q.receipts[0]);
+      ? await flushNextMutation(ctx, nextMut, stats, session)
+      : await flushNextReceipt(ctx, q.receipts[0], stats, session);
     if (step === 'pause') {
       return;
     }
@@ -265,19 +296,27 @@ export function flushOfflineQueue(ctx) {
     return Promise.resolve();
   }
   const runFlush = async () => {
-    if (ctx.state.mode !== 'cloud' || ctx.state.connectionStatus !== 'online') {
+    const session = captureCloudSession(ctx);
+    if (!isCloudSessionCurrent(ctx, session) ||
+        ctx.state.connectionStatus !== 'online') {
       return;
     }
-    const stats = { hadConflictOrMissing: false };
+    const stats = { hadConflictOrMissing: false, stale: false };
     ctx.flushingOffline = true;
+    ctx.activeFlushSession = session;
     try {
-      await drainOfflineQueueItems(ctx, stats);
+      await drainOfflineQueueItems(ctx, stats, session);
     } finally {
-      ctx.flushingOffline = false;
-      ctx.state = reapplyOfflineOverlay(ctx.state);
-      ctx.notify();
+      if (ctx.activeFlushSession === session) {
+        ctx.flushingOffline = false;
+        ctx.activeFlushSession = null;
+      }
+      if (!stats.stale && isCloudSessionCurrent(ctx, session)) {
+        ctx.state = reapplyOfflineOverlay(ctx.state);
+        ctx.notify();
+      }
     }
-    const shouldResync = stats.hadConflictOrMissing &&
+    const shouldResync = !stats.stale && stats.hadConflictOrMissing &&
       typeof ctx.resyncSnapshot === 'function';
     if (shouldResync) {
       await ctx.resyncSnapshot();

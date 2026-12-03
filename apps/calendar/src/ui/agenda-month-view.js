@@ -10,6 +10,7 @@ import {
   parseIsoParts
 } from '../domain/date-time.js';
 import { buildAppUpdateBannerHtml } from '../native/update-bridge.js';
+import { todoAppliesOnDate, todoTimeSortKey } from '../domain/todo-model.js';
 import { buildItemDetailHtml } from './item-detail.js';
 import { CHEVRON_LEFT_SVG, CHEVRON_RIGHT_SVG } from './underlay.js';
 
@@ -65,7 +66,7 @@ function buildAgendaHeroHtml(next, nowMs, ctx) {
   </article>`;
 }
 
-function buildEventRowHtml(ev, nowMs, ctx, leftLabel) {
+function buildEventRowHtml(ev, { nowMs, ctx, leftLabel }) {
   const past = localDateTimeMs(ev.instance_date, ev.end_hhmm) < nowMs;
   const occId = `${escapeHtml(ev.event_id)}@${ev.instance_date}`;
   const cls = past ? 'row ultra past' : 'row ultra';
@@ -87,12 +88,71 @@ function buildEventRowHtml(ev, nowMs, ctx, leftLabel) {
   </article>`;
 }
 
+function resolveTodoDotCls(todo) {
+  if (todo.assignee === '@me') {
+    return 'alarm';
+  }
+  if (todo.last_delivery_status === 'COMPLETED') {
+    return 'ok';
+  }
+  return '';
+}
+
+function buildTodoAgendaRowHtml(todo, { nowMs, ctx, iso, leftLabel }) {
+  const timed = todo.assignee !== 'none' && Boolean(todo.time_hhmm);
+  const past = timed && localDateTimeMs(iso, todo.time_hhmm) < nowMs;
+  const dotCls = resolveTodoDotCls(todo);
+  const timeText = timed ? todo.time_hhmm : '待办';
+  const id = escapeHtml(todo.todo_id);
+  const detail = ctx.expandedKey === `todo:${todo.todo_id}`
+    ? '<div class="todo-detail-cell">' +
+      `${buildItemDetailHtml('todo', todo, ctx.state, ctx.ui)}</div>`
+    : '';
+  const timeCell = leftLabel
+    ? `<span class="row-time">${leftLabel}<small>` +
+      `${escapeHtml(timeText)}</small></span>`
+    : `<span class="row-time">${escapeHtml(timeText)}</span>`;
+  return `<article class="${past ? 'row ultra past' : 'row ultra'}">
+    <button class="row-ultra-btn" type="button"
+      data-toggle-item="todo" data-item-id="${id}">
+      ${timeCell}
+      <span class="row-title">${escapeHtml(todo.text)}</span>
+      <i class="state-dot ${dotCls}" aria-hidden="true"></i>
+    </button>
+    ${detail}
+  </article>`;
+}
+
+function todosOnDate(state, iso) {
+  return (state.todos || [])
+    .filter((todo) => todoAppliesOnDate(todo, iso))
+    .sort((a, b) => todoTimeSortKey(a).localeCompare(todoTimeSortKey(b)));
+}
+
+function dayItemSortKey(item) {
+  return item.todo_id ? todoTimeSortKey(item) : item.start_hhmm;
+}
+
+function buildDayItemRowsHtml(items, renderCtx) {
+  return [...items]
+    .sort((a, b) => dayItemSortKey(a).localeCompare(dayItemSortKey(b)))
+    .map((item) => item.todo_id
+      ? buildTodoAgendaRowHtml(item, renderCtx)
+      : buildEventRowHtml(item, renderCtx))
+    .join('');
+}
+
+function buildMergedDayRowsHtml(events, todos, renderCtx) {
+  return buildDayItemRowsHtml([...events, ...todos], renderCtx);
+}
+
 function buildTomorrowSectionHtml(state, now, ctx) {
   const tomorrow = addDaysIso(state.todayIso, 1);
-  const rows = (state.monthEvents || [])
-    .filter((ev) => ev.instance_date === tomorrow)
-    .map((ev) => buildEventRowHtml(ev, now, ctx, '明天'))
-    .join('');
+  const rows = buildMergedDayRowsHtml(
+    (state.monthEvents || []).filter((ev) => ev.instance_date === tomorrow),
+    todosOnDate(state, tomorrow),
+    { nowMs: now, ctx, iso: tomorrow, leftLabel: '明天' }
+  );
   if (!rows) {
     return '';
   }
@@ -115,7 +175,11 @@ export function renderAgendaView(state, nowMs, expandedKey, ui) {
     : `<div class="empty">今天（${escapeHtml(state.todayIso)}）没有日程安排<br>` +
       '<button class="cmd-quiet outlined" type="button" data-open-event>' +
       '+ 新建今日日程</button></div>';
-  const rows = others.map((ev) => buildEventRowHtml(ev, now, ctx)).join('');
+  const rows = buildMergedDayRowsHtml(
+    others,
+    todosOnDate(state, state.todayIso),
+    { nowMs: now, ctx, iso: state.todayIso, leftLabel: '' }
+  );
   const emptyRest = '<div class="row compact">' +
     '<span class="row-meta">今日其余时段空闲</span></div>';
   return `<div class="foreground-stack">
@@ -149,10 +213,26 @@ function groupEventsByDate(events) {
   return byDay;
 }
 
+function groupMonthItemsByDate(state, startIso, endIso) {
+  const byDay = groupEventsByDate(state.monthEvents);
+  let iso = startIso;
+  while (iso <= endIso) {
+    const todos = todosOnDate(state, iso);
+    if (todos.length > 0) {
+      byDay.set(iso, [...(byDay.get(iso) || []), ...todos]);
+    }
+    iso = addDaysIso(iso, 1);
+  }
+  return byDay;
+}
+
 function buildMonthCellHtml(cell, state, dayEvents) {
-  const dots = dayEvents.slice(0, 3).map((ev) => (
-    `<i class="${ev.reminder_policy === 'alarm' ? 'strong' : 'normal'}"></i>`
-  )).join('');
+  const dots = dayEvents.slice(0, 3).map((item) => {
+    const strong = item.todo_id
+      ? item.assignee === '@me'
+      : item.reminder_policy === 'alarm';
+    return `<i class="${strong ? 'strong' : 'normal'}"></i>`;
+  }).join('');
   const classes = ['cal-cell'];
   if (cell.outside) {
     classes.push('outside');
@@ -161,7 +241,7 @@ function buildMonthCellHtml(cell, state, dayEvents) {
     classes.push('today');
   }
   const selected = cell.iso === state.selectedDate;
-  const countLabel = dayEvents.length > 0 ? ` · ${dayEvents.length} 场日程` : '';
+  const countLabel = dayEvents.length > 0 ? ` · ${dayEvents.length} 项` : '';
   const aria = escapeHtml(`${cell.iso}${countLabel}`);
   return `<button class="${classes.join(' ')}" type="button" ` +
     `aria-label="${aria}" ` +
@@ -211,15 +291,16 @@ function buildSelectedDayHeadHtml(state, count) {
     ? ''
     : '<button class="text-btn" type="button" data-month-today>回到今天</button>';
   return `<div class="col-head">
-    <span>${escapeHtml(state.selectedDate)} ${dow} · ${count} 场</span>
+    <span>${escapeHtml(state.selectedDate)} ${dow} · ${count} 项</span>
     ${todayBtn}
   </div>`;
 }
 
-function buildCalSurfaceHtml(state, expanded, byDay, weekCells) {
-  const cells = expanded
-    ? buildMonthCells(state.viewYear, state.viewMonth)
-    : weekCells;
+function buildCalSurfaceHtml(state, surface) {
+  const expanded = surface.expanded;
+  const byDay = surface.byDay;
+  const weekCells = surface.weekCells;
+  const cells = surface.cells;
   const gridHtml = cells
     .map((c) => buildMonthCellHtml(c, state, byDay.get(c.iso) || []))
     .join('');
@@ -232,20 +313,31 @@ function buildCalSurfaceHtml(state, expanded, byDay, weekCells) {
   </div>`;
 }
 
+function buildSelectedDayRowsHtml(state, byDay, ctx, nowMs) {
+  const items = byDay.get(state.selectedDate) || [];
+  return {
+    dayRows: buildDayItemRowsHtml(
+      items,
+      { nowMs, ctx, iso: state.selectedDate, leftLabel: '' }
+    ),
+    selectedCount: items.length
+  };
+}
+
 export function renderMonthView(state, monthExpanded, expandedKey, ui) {
   const expanded = Boolean(monthExpanded);
   const ctx = { state, expandedKey, ui };
-  const byDay = groupEventsByDate(state.monthEvents);
   const weekCells = buildWeekCells(state.selectedDate);
-  const selectedEvents = byDay.get(state.selectedDate) || [];
-  const dayRows = selectedEvents
-    .map((ev) => buildEventRowHtml(ev, Date.now(), ctx))
-    .join('');
+  const cells = expanded
+    ? buildMonthCells(state.viewYear, state.viewMonth)
+    : weekCells;
+  const byDay = groupMonthItemsByDate(state, cells[0].iso, cells.at(-1).iso);
+  const selected = buildSelectedDayRowsHtml(state, byDay, ctx, Date.now());
   const emptyDay = '<div class="row compact">' +
     '<span class="row-meta">当日暂无日程安排</span></div>';
   return `<div class="foreground-stack">
-    ${buildCalSurfaceHtml(state, expanded, byDay, weekCells)}
-    ${buildSelectedDayHeadHtml(state, selectedEvents.length)}
-    <div class="rows">${dayRows || emptyDay}</div>
+    ${buildCalSurfaceHtml(state, { expanded, byDay, weekCells, cells })}
+    ${buildSelectedDayHeadHtml(state, selected.selectedCount)}
+    <div class="rows">${selected.dayRows || emptyDay}</div>
   </div>`;
 }

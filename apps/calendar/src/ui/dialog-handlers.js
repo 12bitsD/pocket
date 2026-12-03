@@ -1,191 +1,19 @@
-import { addDaysIso, minutesToHhmm, toMinutes } from '../domain/date-time.js';
-import { normalizeTodoTags } from '../domain/todo-model.js';
-import {
-  syncEventEndOnStartEdit,
-  updateFormDialogDom
-} from './dialog-preview.js';
-import {
-  runSafely,
-  selectCalendarDate,
-  showUndoToast,
-  toggleSecretInput
-} from './dom-handlers.js';
-import {
-  handleDialogTagChipClick,
-  handleFeishuDialogSubmit
-} from './extra-handlers.js';
-import { handlePickerClick, syncPickerDisplay } from './pickers.js';
+import { updateFormDialogDom } from './dialog-preview.js';
+import { runSafely, toggleSecretInput } from './dom-handlers.js';
+import { handleFeishuDialogSubmit } from './extra-handlers.js';
 
-export { syncEventEndOnStartEdit, updateFormDialogDom };
-
-function applyDurationShortcut(ui, form, durBtn) {
-  const startVal = form.querySelector('#ev-start')?.value || '10:00';
-  const endEl = form.querySelector('#ev-end');
-  if (endEl) {
-    const mins = Number(durBtn.dataset.durMins);
-    const nextEnd = minutesToHhmm(toMinutes(startVal) + mins);
-    endEl.value = nextEnd;
-    syncPickerDisplay(form, 'ev-end', nextEnd, 'time');
-    updateFormDialogDom(form, ui.store.getState().todayIso);
-  }
-  return true;
-}
-
-function applyDateShortcutClick(ui, form, event) {
-  const durBtn = event.target.closest('[data-dur-mins]');
-  if (durBtn) {
-    return applyDurationShortcut(ui, form, durBtn);
-  }
-  const evDateBtn = event.target.closest('[data-date-offset]');
-  const tdDateBtn = event.target.closest('[data-todo-date-offset]');
-  const btn = evDateBtn || tdDateBtn;
-  if (!btn) {
-    return false;
-  }
-  const targetId = evDateBtn ? 'ev-date' : 'td-date';
-  const rawOff = evDateBtn
-    ? btn.dataset.dateOffset
-    : btn.dataset.todoDateOffset;
-  const input = form.querySelector(`#${targetId}`);
-  if (input) {
-    const today = ui.store.getState().todayIso;
-    const nextIso = addDaysIso(today, Number(rawOff));
-    input.value = nextIso;
-    syncPickerDisplay(form, targetId, nextIso, 'date');
-    updateFormDialogDom(form, today);
-  }
-  return true;
-}
-
-const DELETE_SPECS = Object.freeze({
-  event: Object.freeze({
-    listKey: 'masterEvents',
-    idKey: 'event_id',
-    removeKey: 'removeEvent',
-    saveKey: 'saveEvent',
-    label: '日程已删除'
-  }),
-  todo: Object.freeze({
-    listKey: 'todos',
-    idKey: 'todo_id',
-    removeKey: 'removeTodo',
-    saveKey: 'saveTodo',
-    label: 'Todo 已删除'
-  })
-});
+export { updateFormDialogDom };
 
 function closeFormDialog(ui) {
   ui.doc.querySelector('#form-dialog')?.close();
 }
-
-function handleDeleteWithUndo(ui, kind, btn) {
-  const spec = DELETE_SPECS[kind] || DELETE_SPECS.todo;
-  const st = ui.store.getState();
-  const snap = st[spec.listKey].find(
-    (item) => item[spec.idKey] === ui.editingId
-  );
-  const call = ui.store[spec.removeKey](ui.editingId);
-  runSafely(ui, call, '', {
-    trigger: btn,
-    onOk: () => {
-      closeFormDialog(ui);
-      if (snap) {
-        const draft = { ...snap };
-        delete draft[spec.idKey];
-        delete draft.base_revision;
-        showUndoToast(ui, spec.label, () => ui.store[spec.saveKey](draft));
-      }
-    }
-  });
-}
-
-const EDIT_DIALOG_ACTIONS = [
-  ['#skip-next-todo', (ui, btn) => runSafely(
-    ui, ui.store.toggleSkipNext(ui.editingId), '已更新跳过状态',
-    { onOk: () => closeFormDialog(ui), trigger: btn }
-  )],
-  ['#trigger-todo', (ui, btn) => runSafely(
-    ui, ui.store.triggerAgentTodo(ui.editingId), '已触发 Agent 执行',
-    { onOk: () => closeFormDialog(ui), trigger: btn }
-  )],
-  ['#delete-event', (ui, btn) => handleDeleteWithUndo(ui, 'event', btn)],
-  ['#delete-todo', (ui, btn) => handleDeleteWithUndo(ui, 'todo', btn)]
-];
 
 export function handleDialogClick(ui, event) {
   const form = ui.doc.querySelector('#active-form');
   const secretBtn = event.target.closest('[data-toggle-secret]');
   if (secretBtn) {
     toggleSecretInput(form, secretBtn);
-    return;
   }
-  const tagBtn = event.target.closest('[data-dialog-tag]');
-  if (tagBtn) {
-    handleDialogTagChipClick(form, tagBtn);
-    return;
-  }
-  const todayIso = ui.store.getState().todayIso;
-  const picked = handlePickerClick(form, event, todayIso, (tid) => {
-    if (tid === 'ev-start') {
-      syncEventEndOnStartEdit(form, { target: { id: 'ev-start' } });
-    }
-    updateFormDialogDom(form, todayIso);
-  });
-  if (picked || applyDateShortcutClick(ui, form, event) || !ui.editingId) {
-    return;
-  }
-  for (const [selector, handler] of EDIT_DIALOG_ACTIONS) {
-    const btn = event.target.closest(selector);
-    if (btn) {
-      handler(ui, btn);
-      return;
-    }
-  }
-}
-
-function submitTodoDialog(ui, fd, submitBtn) {
-  const target = String(fd.get('target') || 'none');
-  const call = ui.store.saveTodo({
-    todo_id: ui.editingId,
-    text: fd.get('text'),
-    assignee: target,
-    schedule: fd.get('schedule'),
-    time_hhmm: fd.get('time'),
-    once_date: fd.get('date'),
-    weekly_dow: fd.get('weekly_dow'),
-    locked: target === '@me' && Boolean(fd.get('locked')),
-    tags: normalizeTodoTags(fd.get('tags'))
-  });
-  runSafely(ui, call, 'Todo 已保存', {
-    onOk: () => closeFormDialog(ui),
-    trigger: submitBtn
-  });
-}
-
-function submitEventDialog(ui, fd, submitBtn) {
-  const date = String(fd.get('date') || ui.store.getState().selectedDate);
-  const draft = {
-    event_id: ui.editingId,
-    event_date: date,
-    start_hhmm: fd.get('start'),
-    end_hhmm: fd.get('end'),
-    title: fd.get('title'),
-    reminder: fd.get('reminder')
-  };
-  if (fd.has('location')) {
-    draft.location = fd.get('location');
-  }
-  if (fd.has('repeat')) {
-    draft.repeat = fd.get('repeat');
-  }
-  const call = ui.store.saveEvent(draft);
-  runSafely(ui, call, '日程已保存', {
-    trigger: submitBtn,
-    onOk: () => {
-      closeFormDialog(ui);
-      selectCalendarDate(ui, date);
-    }
-  });
 }
 
 export function handleDialogSubmit(ui, event) {
@@ -209,11 +37,5 @@ export function handleDialogSubmit(ui, event) {
   }
   if (kind === 'feishu') {
     handleFeishuDialogSubmit(ui, fd, submitBtn, () => closeFormDialog(ui));
-    return;
   }
-  if (kind === 'todo') {
-    submitTodoDialog(ui, fd, submitBtn);
-    return;
-  }
-  submitEventDialog(ui, fd, submitBtn);
 }

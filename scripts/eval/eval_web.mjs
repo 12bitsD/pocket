@@ -18,14 +18,14 @@ import {
 } from '../../apps/calendar/src/ui/settings-view.js';
 import { renderTodoView } from '../../apps/calendar/src/ui/todo-view.js';
 import {
-  buildTtyBarHtml
+  buildTopbarMeta
 } from '../../apps/calendar/src/ui/underlay.js';
 import { verifyNativeMobileOfflineFlush } from './eval_mobile_web.mjs';
 import { countHero, waitForStore } from './eval_web_utils.mjs';
 
 async function verifyEventsAndViews(webStore) {
   const todayIso = webStore.getState().todayIso;
-  await webStore.saveEvent({
+  const first = await webStore.saveEvent({
     event_date: todayIso,
     start_hhmm: '10:00',
     end_hhmm: '11:00',
@@ -34,7 +34,7 @@ async function verifyEventsAndViews(webStore) {
     repeat_rule: 'none',
     reminder_policy: 'alarm'
   });
-  await webStore.saveEvent({
+  const second = await webStore.saveEvent({
     event_date: todayIso,
     start_hhmm: '10:30',
     end_hhmm: '11:30',
@@ -49,9 +49,14 @@ async function verifyEventsAndViews(webStore) {
   const monthHtml = renderMonthView(state);
   assert.ok(agendaHtml.includes('Web Eval Arch Sync'));
   assert.ok(agendaHtml.includes('Web Eval Overlap Review'));
-  assert.ok(agendaHtml.includes('时间重叠'));
-  assert.ok(agendaHtml.includes('ALARM QUEUED'));
-  assert.ok(monthHtml.includes('时间重叠'));
+  assert.ok(state.todayEvents.some((ev) => ev.alarm_status === 'QUEUED'));
+  for (const eventId of [first.event_id, second.event_id]) {
+    assert.equal(
+      state.todayEvents.find((ev) => ev.event_id === eventId)?.has_conflict,
+      true
+    );
+  }
+  assert.ok(monthHtml.includes('Web Eval Arch Sync'));
   assert.ok(countHero(agendaHtml) <= 1);
   assert.equal(countHero(monthHtml), 0);
   assert.equal(countHero(renderTodoView(state)), 0);
@@ -80,21 +85,17 @@ async function verifyAlarmReceiptTransition(todoId, webStore, deviceStore) {
     },
     'webStore receives EXECUTED alarm_status'
   );
-  const afterHtml = renderTodoView(webStore.getState());
-  assert.ok(afterHtml.includes(ALARM_EXECUTED));
+  const afterTodo = webStore.getState().todos.find(
+    (todo) => todo.todo_id === todoId
+  );
+  assert.equal(afterTodo?.alarm_status, ALARM_EXECUTED);
 }
 
-async function verifyPairingLockAndReceipt(baseUrl, webStore, deviceStore) {
-  const pair = await webStore.createPairingCode();
-  assert.match(pair.code, /^\d{6}$/);
-  assert.ok(renderSettingsView(webStore.getState()).includes(pair.code));
-
-  await deviceStore.claimPairing({
-    baseUrl,
-    code: pair.code,
-    name: 'HostEvalDevice'
-  });
-  assert.equal(deviceStore.getState().identity.kind, 'device');
+async function verifyNamespaceLockAndReceipt(
+  baseUrl, namespace, webStore, deviceStore
+) {
+  await deviceStore.connectCloud({ baseUrl, namespace, source: 'local' });
+  assert.equal(deviceStore.getState().identity.kind, 'namespace');
   assert.equal(deviceStore.getState().identity.source, 'local');
 
   const futureDate = addDaysIso(webStore.getState().todayIso, 2);
@@ -111,38 +112,36 @@ async function verifyPairingLockAndReceipt(baseUrl, webStore, deviceStore) {
     (st) => st.todos.some((t) => t.todo_id === created.todo_id),
     'webStore receives locked @me todo'
   );
-  const beforeHtml = renderTodoView(webStore.getState());
-  assert.ok(beforeHtml.includes('QUEUED'));
-  assert.ok(beforeHtml.includes('LOCKED · 本机锁'));
+  const beforeTodo = webStore.getState().todos.find(
+    (todo) => todo.todo_id === created.todo_id
+  );
+  assert.equal(beforeTodo?.alarm_status, 'QUEUED');
+  assert.equal(beforeTodo?.locked, true);
   await verifyAlarmReceiptTransition(created.todo_id, webStore, deviceStore);
 }
 
-async function verifyAgentScopedWriteSync(baseUrl, webStore) {
+async function verifyAgentWriteSync(baseUrl, namespace, webStore) {
   await webStore.saveAgent({
     agentId: '@host-eval-agent',
     name: 'Host Eval Agent',
     endpointUrl: 'http://127.0.0.1:19876',
     credential: 'sec_host_eval_123'
   });
-  await webStore.saveAgent({
+  const saved = await webStore.saveAgent({
     agentId: '@host-eval-agent',
     name: 'Host Eval Agent Renamed',
     endpointUrl: 'http://127.0.0.1:19876',
     credential: ''
   });
-  const [m1, minted] = await Promise.all([
-    webStore.setAgentScopeGrant('@host-eval-agent', { canRead: true }),
-    webStore.setAgentScopeGrant('@host-eval-agent', { canWrite: true })
-  ]);
-  void m1;
-  assert.ok(minted.token.startsWith('pck_'));
+  assert.equal(saved.agent_id, '@host-eval-agent');
+  assert.equal(saved.active, true);
+  const renamed = webStore.getState().agents.find(
+    (agent) => agent.agent_id === saved.agent_id
+  );
+  assert.equal(renamed?.name, 'Host Eval Agent Renamed');
 
   const agentClient = createCloudClient({
-    getSession: () => ({
-      baseUrl,
-      token: minted.token,
-      source: 'agent'
-    })
+    getSession: () => ({ baseUrl, namespace, source: 'agent' })
   });
   const todayIso = webStore.getState().todayIso;
   const agentEv = await agentClient.callRpc('event.set', {
@@ -164,32 +163,67 @@ async function verifyAgentScopedWriteSync(baseUrl, webStore) {
     webStore.getState(), Date.parse(`${todayIso}T08:00:00`)
   );
   assert.ok(agendaHtml.includes('Agent Scheduled Briefing'));
-  assert.ok(agendaHtml.includes('@agent'));
+  assert.equal(
+    webStore.getState().masterEvents.find(
+      (ev) => ev.event_id === agentEv.event_id
+    )?.source,
+    'agent'
+  );
+}
+
+async function adminRpc(auth, method, params) {
+  // Retained management surface: the bootstrap key is sent as an explicit
+  // Bearer header via raw fetch. The normal cloud client never sends
+  // Authorization, so admin calls must not go through createCloudClient.
+  const res = await globalThis.fetch(`${auth.baseUrl}/v1/rpc/${method}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${auth.bootstrapToken}`,
+      'Content-Type': 'application/json',
+      'X-Pocket-Namespace': auth.namespace
+    },
+    body: JSON.stringify({
+      params: params || {},
+      source: 'web',
+      request_id: `eval_${Date.now()}_${Math.random().toString(16).slice(2)}`
+    })
+  });
+  const payload = await res.json();
+  assert.equal(res.status, 200, `${method} failed: ${JSON.stringify(payload)}`);
+  return payload.data;
+}
+
+async function verifyAdminTokenSurface(baseUrl, namespace, bootstrapToken) {
+  const auth = { baseUrl, namespace, bootstrapToken };
+  const status = await adminRpc(auth, 'auth.status', {});
+  assert.equal(status.kind, 'bootstrap');
+  const minted = await adminRpc(
+    auth, 'token.create', { kind: 'web', label: 'HostEvalAdminCompat' }
+  );
+  assert.ok(minted.token.startsWith('pck_'));
+  const revoked = await adminRpc(
+    auth, 'token.revoke', { token_id: minted.token_id }
+  );
+  assert.equal(revoked.revoked, true);
 }
 
 async function runHostWebEval(baseUrl, bootstrapToken) {
-  const adminClient = createCloudClient({
-    getSession: () => ({ baseUrl, token: bootstrapToken, source: 'web' })
-  });
-  const webTok = await adminClient.callRpc('token.create', {
-    kind: 'web',
-    label: 'HostEvalWebSession'
-  });
+  const namespace = process.env.POCKET_EVAL_NAMESPACE || 'default';
+  await verifyAdminTokenSurface(baseUrl, namespace, bootstrapToken);
   const webStore = createAppStore({ reconnectBaseMs: 200 });
   const deviceStore = createAppStore({ reconnectBaseMs: 200 });
   try {
-    await webStore.connectCloud({
-      baseUrl,
-      token: webTok.token,
-      source: 'web'
-    });
+    await webStore.connectCloud({ baseUrl, namespace, source: 'web' });
     assert.equal(webStore.getState().connectionStatus, 'online');
-    assert.ok(buildTtyBarHtml(webStore.getState()).statHtml.includes('ONLINE'));
+    const topbar = buildTopbarMeta(webStore.getState());
+    assert.ok(topbar.statusText.includes('ONLINE'));
 
     await verifyEventsAndViews(webStore);
-    await verifyPairingLockAndReceipt(baseUrl, webStore, deviceStore);
-    await verifyAgentScopedWriteSync(baseUrl, webStore);
-    await verifyNativeMobileOfflineFlush(baseUrl, webStore);
+    await verifyNamespaceLockAndReceipt(
+      baseUrl, namespace, webStore, deviceStore
+    );
+    await verifyAgentWriteSync(baseUrl, namespace, webStore);
+    await verifyNativeMobileOfflineFlush(baseUrl, namespace, webStore);
   } finally {
     webStore.destroy();
     deviceStore.destroy();

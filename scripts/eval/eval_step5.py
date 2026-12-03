@@ -9,12 +9,11 @@ import zipfile
 
 import httpx
 
-from eval_step1 import EvalContext, RpcRequest, claim_device_token, rpc_call
+from eval_step1 import EvalContext, RpcRequest, rpc_call
 from eval_step3 import (
     STATUS_EXECUTED,
-    build_ws_url,
     fetch_latest_seq,
-    issue_web_token,
+    namespace_ws_url,
     open_synced_ws,
     ws_recv,
     ws_send,
@@ -144,7 +143,6 @@ async def send_offline_flush_sequence(phone_ws, todo_id: str) -> None:
 
 async def assert_web_lock_and_missed(
     client: httpx.AsyncClient,
-    web_tok: str,
     sockets: tuple,
     todo_id: str,
 ) -> None:
@@ -159,7 +157,6 @@ async def assert_web_lock_and_missed(
         RpcRequest(
             "todo.set",
             dict(todo_id=todo_id, text="Illegal Web Edit"),
-            token=web_tok,
             source="web",
         ),
     )
@@ -184,22 +181,20 @@ async def assert_web_lock_and_missed(
 async def verify_mobile_offline_lock_alarm_e2e(
     ctx: EvalContext, client: httpx.AsyncClient
 ) -> None:
-    ws_url = build_ws_url(ctx.base_url)
-    base_seq = await fetch_latest_seq(ws_url, ctx.bootstrap_key)
-    phone_tok = await claim_device_token(ctx, client, "Step5ReleasePhone")
-    web_tok = await issue_web_token(ctx, client, "Step5WebViewer")
+    ws_url = namespace_ws_url(ctx.base_url)
+    base_seq = await fetch_latest_seq(ws_url)
     offline_todo_id = "todo_" + uuid4().hex[:16]
 
     web_ws, _, _ = await open_synced_ws(
-        ws_url=ws_url, token=web_tok, last_seq=base_seq
+        ws_url=ws_url, last_seq=base_seq, source="web"
     )
     phone_ws, _, _ = await open_synced_ws(
-        ws_url=ws_url, token=phone_tok, last_seq=base_seq
+        ws_url=ws_url, last_seq=base_seq, source="local"
     )
     try:
         await send_offline_flush_sequence(phone_ws, offline_todo_id)
         await assert_web_lock_and_missed(
-            client, web_tok, (web_ws, phone_ws), offline_todo_id
+            client, (web_ws, phone_ws), offline_todo_id
         )
     finally:
         await phone_ws.close()

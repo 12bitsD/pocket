@@ -7,3 +7,7 @@ class RpcError(Exception):
 
 class CliError(Exception):
     pass
+
+
+# Shared RPC error code for missing/invalid credentials.
+ERR_UNAUTHORIZED = "UNAUTHORIZED"

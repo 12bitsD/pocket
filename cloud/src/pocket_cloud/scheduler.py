@@ -50,11 +50,12 @@ async def insert_due_delivery(
     cursor = await conn.execute(
         """
         INSERT INTO deliveries (
-            delivery_id, todo_id, agent_id, scheduled_for, expires_at,
+            delivery_id, namespace, todo_id, agent_id,
+            scheduled_for, expires_at,
             status, attempt_count, next_attempt_at, callback_token_hash,
             callback_token_ciphertext, created_at
-        ) VALUES (%s, %s, %s, %s, %s, 'PENDING', 0, %s, %s, %s, %s)
-        ON CONFLICT (todo_id, scheduled_for) DO UPDATE SET
+        ) VALUES (%s, %s, %s, %s, %s, %s, 'PENDING', 0, %s, %s, %s, %s)
+        ON CONFLICT (namespace, todo_id, scheduled_for) DO UPDATE SET
             agent_id = EXCLUDED.agent_id,
             expires_at = EXCLUDED.expires_at,
             status = 'PENDING',
@@ -69,6 +70,7 @@ async def insert_due_delivery(
         """,
         (
             delivery_id,
+            row["namespace"],
             row["todo_id"],
             row["assignee"],
             scheduled_for,
@@ -95,11 +97,13 @@ async def expand_single_due_todo(
         UPDATE todos SET
             skip_next = FALSE, enabled = %s,
             next_fire_at = %s, revision = revision + 1, updated_at = %s
-        WHERE todo_id = %s
+        WHERE namespace = %s AND todo_id = %s
         """,
-        (enabled, next_fire, now, row["todo_id"]),
+        (enabled, next_fire, now, row["namespace"], row["todo_id"]),
     )
-    await sync_todo_snapshot(tx, row["todo_id"])
+    await sync_todo_snapshot(
+        tx, namespace=row["namespace"], todo_id=row["todo_id"]
+    )
     return dlv_id
 
 
@@ -111,8 +115,9 @@ async def expand_due_todos(ctx) -> list[str]:
             await cur.execute(
                 """
                 SELECT
-                    todo_id, assignee, schedule_kind, time_hhmm, once_date,
-                    weekly_dow, timezone, skip_next, next_fire_at, ttl_seconds
+                    namespace, todo_id, assignee, schedule_kind, time_hhmm,
+                    once_date, weekly_dow, timezone, skip_next, next_fire_at,
+                    ttl_seconds
                 FROM todos
                 WHERE deleted_at IS NULL
                   AND enabled = TRUE
@@ -161,7 +166,12 @@ async def claim_single_row(
             """,
             (terminal, delivery_id),
         )
-        await bump_todo_sync(tx, row["todo_id"], now)
+        await bump_todo_sync(
+            tx,
+            namespace=row["namespace"],
+            todo_id=row["todo_id"],
+            now=now,
+        )
         return None
     attempt = row["attempt_count"] + 1
     lease_until = now + timedelta(seconds=LEASE_SECONDS)
@@ -175,6 +185,7 @@ async def claim_single_row(
     )
     return ClaimedDelivery(
         delivery_id=delivery_id,
+        namespace=row["namespace"],
         todo_id=row["todo_id"],
         agent_id=row["agent_id"],
         prompt=row["text"],
@@ -195,8 +206,8 @@ async def claim_due_deliveries(ctx) -> list[ClaimedDelivery]:
             await cur.execute(
                 """
                 SELECT
-                    d.delivery_id, d.todo_id, d.agent_id, d.scheduled_for,
-                    d.expires_at, d.attempt_count,
+                    d.delivery_id, d.namespace, d.todo_id, d.agent_id,
+                    d.scheduled_for, d.expires_at, d.attempt_count,
                     d.callback_token_ciphertext, t.text,
                     t.deleted_at AS todo_deleted,
                     t.schedule_kind,
@@ -204,8 +215,10 @@ async def claim_due_deliveries(ctx) -> list[ClaimedDelivery]:
                     a.endpoint_url, a.credential_ciphertext,
                     a.active AS agent_active
                 FROM deliveries d
-                JOIN todos t ON t.todo_id = d.todo_id
-                JOIN agents a ON a.agent_id = d.agent_id
+                JOIN todos t
+                    ON t.namespace = d.namespace AND t.todo_id = d.todo_id
+                JOIN agents a
+                    ON a.namespace = d.namespace AND a.agent_id = d.agent_id
                 WHERE (
                     (d.status = 'PENDING' AND d.next_attempt_at <= %s)
                     OR (

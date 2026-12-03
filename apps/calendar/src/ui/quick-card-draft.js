@@ -4,9 +4,9 @@ import {
   minutesToHhmm
 } from '../domain/date-time.js';
 import {
-  normalizeTodoTags,
-  todoScheduleUiValue
+  normalizeTodoTags
 } from '../domain/todo-model.js';
+import { todoScheduleUiValue } from '../domain/todo-presenters.js';
 
 const MAX_END_MINS = 23 * 60 + 45;
 
@@ -29,6 +29,7 @@ function buildEventDraft(state, existing) {
       date: existing.event_date,
       start: existing.start_hhmm,
       end: existing.end_hhmm,
+      timeless: false,
       reminder: existing.reminder_policy || 'notify',
       reminderOffset: existing.reminder_offset_minutes ?? 10,
       repeat: formatRepeatLabel(existing.repeat_rule),
@@ -44,6 +45,7 @@ function buildEventDraft(state, existing) {
     todayIso: state.todayIso,
     date: fallbackDate,
     ...defaultStartEnd(new Date()),
+    timeless: false,
     reminder: 'notify',
     reminderOffset: 10,
     repeat: '不重复',
@@ -56,13 +58,17 @@ function buildEventDraft(state, existing) {
 
 function buildTodoDraft(state, existing, route) {
   if (existing) {
+    const plain = existing.assignee === 'none';
     return {
       title: existing.text,
       route: existing.assignee || 'none',
       todayIso: state.todayIso,
-      date: existing.once_date || addDaysIso(state.todayIso, 1),
+      date: plain
+        ? existing.once_date || null
+        : existing.once_date || addDaysIso(state.todayIso, 1),
       start: existing.time_hhmm || '07:30',
       end: null,
+      timeless: plain,
       reminder: 'none',
       repeat: todoScheduleUiValue(existing, state.todayIso),
       weeklyDow: existing.weekly_dow ?? 5,
@@ -71,13 +77,15 @@ function buildTodoDraft(state, existing, route) {
       locked: Boolean(existing.locked)
     };
   }
+  const plain = route === 'none';
   return {
     title: '',
     route: route || '@me',
     todayIso: state.todayIso,
-    date: addDaysIso(state.todayIso, 1),
+    date: plain ? null : addDaysIso(state.todayIso, 1),
     start: '07:30',
     end: null,
+    timeless: plain,
     reminder: 'none',
     repeat: '明天',
     weeklyDow: 5,
@@ -103,6 +111,9 @@ function shouldOpenMore(kind, draft, existing) {
   }
   if (kind === 'event') {
     return draft.repeat !== '不重复';
+  }
+  if (draft.route === 'none') {
+    return false;
   }
   return Boolean(existing) && !['今天', '明天'].includes(draft.repeat);
 }

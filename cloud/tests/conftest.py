@@ -38,12 +38,17 @@ async def app(settings):
         async with application.state.ctx.pool.connection() as conn:
             async with conn.transaction():
                 await conn.execute("DELETE FROM sync_log")
+                await conn.execute(
+                    "ALTER SEQUENCE sync_log_seq_seq RESTART WITH 1"
+                )
                 await conn.execute("DELETE FROM deliveries")
                 await conn.execute("DELETE FROM todos")
                 await conn.execute("DELETE FROM events")
                 await conn.execute("DELETE FROM idempotency")
                 await conn.execute("DELETE FROM pairing_codes")
                 await conn.execute("DELETE FROM agents")
+                await conn.execute("DELETE FROM oauth_states")
+                await conn.execute("DELETE FROM external_calendar_bindings")
                 await conn.execute(
                     "DELETE FROM tokens WHERE kind <> 'bootstrap'"
                 )

@@ -1,18 +1,24 @@
-import { normalizeBaseUrl } from '../api/cloud-client.js';
+import {
+  normalizeBaseUrl,
+  normalizeNamespace
+} from '../api/cloud-client.js';
 import {
   dateViewPatch,
   localDateIso
 } from '../domain/date-time.js';
-import {
-  fetchCloudSnapshot,
-  loadColdBootstrap,
-  queryAdminSnapshots
-} from './bootstrap-rpc.js';
+import { loadColdBootstrap } from './bootstrap-rpc.js';
 import { createDemoSeed } from './demo-seed.js';
 import {
   flushOfflineQueue,
   reapplyOfflineOverlay
 } from './offline-flush.js';
+import {
+  abortCloudSession,
+  beginCloudSession,
+  captureCloudSession,
+  isCloudSessionCurrent,
+  isSessionSignalCurrent
+} from './session-guard.js';
 import {
   EMPTY_OFFLINE_QUEUE,
   normalizeOfflineQueue
@@ -20,13 +26,12 @@ import {
 import {
   applySyncBatch,
   hasScope,
-  loadPersistedState,
+  loadNamespaceState,
+  loadPersistedBundle,
   parseUrlBootstrap
 } from './sync-reducer.js';
 
-export { fetchCloudSnapshot, queryAdminSnapshots };
-
-const SKIP_HISTORY_SEQ = Number.MAX_SAFE_INTEGER;
+export { fetchCloudSnapshot } from './bootstrap-rpc.js';
 
 export function stripSensitiveUrlParams(page) {
   if (typeof window === 'undefined' || !window.history?.replaceState) {
@@ -35,24 +40,23 @@ export function stripSensitiveUrlParams(page) {
   window.history.replaceState({ page }, '', `?page=${page}`);
 }
 
-async function openAndSyncLink(ctx, epoch, cursorSpec) {
+async function openAndSyncLink(ctx, signal, cursor) {
   if (!hasScope(ctx.state.identity, '*')) {
     ctx.state = { ...ctx.state, connectionStatus: 'online' };
     ctx.notify();
     return;
   }
-  ctx.helloCursor = cursorSpec.cursor;
-  ctx.expectStaleCheck = cursorSpec.checkReset;
+  ctx.helloCursor = cursor;
   let ack = null;
   try {
     ack = await ctx.client.connectWs();
   } catch (err) {
-    if (err?.code !== 'SUSPENDED') {
-      throw err;
+    if (!isSessionSignalCurrent(ctx, signal) || err?.code === 'SUSPENDED') {
+      return;
     }
-    return;
+    throw err;
   }
-  if (ctx.sessionEpoch !== epoch) {
+  if (!isSessionSignalCurrent(ctx, signal)) {
     return;
   }
   if (ctx.pendingHelloTask) {
@@ -73,8 +77,10 @@ function canResumeWarmSession(ctx, opts, same) {
   );
 }
 
-function applyColdSessionState(ctx, auth, boot, same) {
-  const prevSeq = same ? ctx.state.lastSeq : 0;
+function applyColdSessionState(ctx, { auth, boot, same, cachedTarget }) {
+  const prevSeq = same
+    ? ctx.state.lastSeq
+    : Number(cachedTarget?.lastSeq || 0);
   const initSeq = boot.hasLatestSeq
     ? Math.max(prevSeq, boot.latestSeq)
     : prevSeq;
@@ -83,70 +89,66 @@ function applyColdSessionState(ctx, auth, boot, same) {
     mode: 'cloud',
     connectionStatus: 'connecting',
     baseUrl: auth.baseUrl,
-    token: auth.token,
+    namespace: auth.namespace,
     identity: boot.identity,
     lastSeq: initSeq,
-    offlineQueue: same ? ctx.state.offlineQueue : EMPTY_OFFLINE_QUEUE,
+    offlineQueue: same
+      ? ctx.state.offlineQueue
+      : normalizeOfflineQueue(cachedTarget?.offlineQueue),
     ...boot.snapshot
   };
   ctx.state = reapplyOfflineOverlay(baseState);
-  const cursor = boot.hasLatestSeq || same ? initSeq : SKIP_HISTORY_SEQ;
-  return {
-    cursor,
-    checkReset: same && prevSeq > 0 && !boot.hasLatestSeq
-  };
+  return initSeq;
+}
+
+function isSameCloudSession(state, baseUrl, namespace) {
+  return state.baseUrl === baseUrl && state.namespace === namespace;
 }
 
 export async function connectCloudSession(ctx, opts) {
   const baseUrl = normalizeBaseUrl(opts?.baseUrl);
-  const token = String(opts?.token || '').trim();
-  ctx.sessionEpoch += 1;
-  const epoch = ctx.sessionEpoch;
+  const namespace = normalizeNamespace(opts?.namespace);
+  const signal = beginCloudSession(ctx);
   ctx.client.disconnect();
-  const same = ctx.state.baseUrl === baseUrl && ctx.state.token === token;
+  const same = isSameCloudSession(ctx.state, baseUrl, namespace);
   if (canResumeWarmSession(ctx, opts, same)) {
     ctx.state = { ...ctx.state, mode: 'cloud', connectionStatus: 'connecting' };
     ctx.notify();
-    await openAndSyncLink(ctx, epoch, {
-      cursor: ctx.state.lastSeq,
-      checkReset: true
-    });
+    await openAndSyncLink(ctx, signal, ctx.state.lastSeq);
     return ctx.getPublicState();
   }
-  const boot = await loadColdBootstrap(ctx, baseUrl, token, opts);
-  if (ctx.sessionEpoch !== epoch) {
-    return ctx.getPublicState();
-  }
-  const cursorSpec = applyColdSessionState(
-    ctx, { baseUrl, token }, boot, same
-  );
-  ctx.notify();
-  await openAndSyncLink(ctx, epoch, cursorSpec);
-  return ctx.getPublicState();
-}
-
-async function runResetResync(ctx, ack, epoch) {
-  ctx.syncBuffer = [];
-  let snap = null;
+  const cachedTarget = same
+    ? null
+    : loadNamespaceState(ctx.storage, baseUrl, namespace);
+  // Cold bootstrap must not touch ctx.state: until the target snapshot is
+  // applied, state (and any persistence it triggers) still belongs to the
+  // previous namespace. The namespace rides on callOpts instead.
+  let boot = null;
   try {
-    snap = await fetchCloudSnapshot(ctx, ctx.state.identity);
-  } finally {
-    const buffered = ctx.syncBuffer || [];
-    ctx.syncBuffer = null;
-    if (snap && ctx.sessionEpoch === epoch && ctx.state.mode === 'cloud') {
-      const baseState = {
-        ...ctx.state,
-        ...snap,
-        lastSeq: ack.latest_seq,
-        connectionStatus: 'online'
-      };
-      ctx.state = reapplyOfflineOverlay(applySyncBatch(baseState, buffered));
-      ctx.notify();
+    boot = await loadColdBootstrap(ctx, baseUrl, namespace, {
+      ...opts,
+      signal
+    });
+  } catch (err) {
+    if (isCloudSessionCurrent(ctx, captureCloudSession(ctx)) &&
+        ctx.state.baseUrl === baseUrl && ctx.state.namespace === namespace &&
+        ctx.state.identity) {
+      ctx.client.scheduleRetry();
     }
+    throw err;
   }
-  if (ctx.sessionEpoch === epoch && ctx.state.mode === 'cloud') {
-    await flushOfflineQueue(ctx);
+  if (!isSessionSignalCurrent(ctx, signal)) {
+    return ctx.getPublicState();
   }
+  const cursor = applyColdSessionState(ctx, {
+    auth: { baseUrl, namespace },
+    boot,
+    same,
+    cachedTarget
+  });
+  ctx.notify();
+  await openAndSyncLink(ctx, signal, cursor);
+  return ctx.getPublicState();
 }
 
 function trackPendingHelloTask(ctx, promise) {
@@ -163,14 +165,7 @@ export function handleHelloAckSession(ctx, ack) {
   if (ctx.state.mode !== 'cloud' || !ctx.state.identity) {
     return Promise.resolve();
   }
-  const isReset = Boolean(ctx.expectStaleCheck) && ack.reset;
-  ctx.expectStaleCheck = true;
   ctx.helloCursor = null;
-  if (isReset) {
-    return trackPendingHelloTask(
-      ctx, runResetResync(ctx, ack, ctx.sessionEpoch)
-    );
-  }
   const baseState = {
     ...ctx.state,
     lastSeq: ack.latest_seq,
@@ -183,23 +178,8 @@ export function handleHelloAckSession(ctx, ack) {
   return trackPendingHelloTask(ctx, flushOfflineQueue(ctx));
 }
 
-export async function claimPairingSession(ctx, opts) {
-  const baseUrl = normalizeBaseUrl(opts?.baseUrl || ctx.state.baseUrl);
-  const code = String(opts?.code || '').trim();
-  const name = opts?.name || 'Pocket Phone';
-  const claimed = await ctx.client.callRpc(
-    'pairing.claim',
-    { code, name },
-    { baseUrl, publicCall: true, source: 'local' }
-  );
-  await connectCloudSession(
-    ctx, { baseUrl, token: claimed.token, source: 'local' }
-  );
-  return claimed;
-}
-
 export function disconnectCloudSession(ctx) {
-  ctx.sessionEpoch += 1;
+  abortCloudSession(ctx);
   ctx.syncBuffer = null;
   ctx.pendingHelloTask = null;
   ctx.client.disconnect();
@@ -209,11 +189,9 @@ export function disconnectCloudSession(ctx) {
     mode: 'demo',
     connectionStatus: 'demo',
     baseUrl: '',
-    token: '',
+    namespace: '',
     identity: null,
     lastSeq: 0,
-    activePairing: null,
-    lastMintedToken: null,
     integrations: [],
     appUpdate: null,
     appUpdateDismissed: false,
@@ -223,22 +201,24 @@ export function disconnectCloudSession(ctx) {
   ctx.notify();
 }
 
-function selectCachedConnection(cached) {
-  if (cached?.mode === 'cloud' && cached.baseUrl && cached.token) {
+function selectCachedConnection(bundle) {
+  const link = bundle?.link;
+  const data = bundle?.data;
+  if (link?.mode === 'cloud' && link.baseUrl && link.namespace) {
     return {
       mode: 'cloud',
       connectionStatus: 'offline',
-      baseUrl: cached.baseUrl,
-      token: cached.token,
-      identity: cached.identity || null,
-      lastSeq: Number(cached.lastSeq || 0)
+      baseUrl: link.baseUrl,
+      namespace: link.namespace,
+      identity: data?.identity || null,
+      lastSeq: Number(data?.lastSeq || 0)
     };
   }
   return {
     mode: 'demo',
     connectionStatus: 'demo',
     baseUrl: '',
-    token: '',
+    namespace: '',
     identity: null,
     lastSeq: 0
   };
@@ -246,15 +226,16 @@ function selectCachedConnection(cached) {
 
 export function buildInitialState(options, clock) {
   const todayIso = localDateIso(0, clock());
-  const cached = loadPersistedState(options?.storage);
+  const bundle = loadPersistedBundle(options?.storage);
   const query = parseUrlBootstrap(options?.initialQuery);
   const demo = createDemoSeed(todayIso);
-  const conn = selectCachedConnection(cached);
+  const conn = selectCachedConnection(bundle);
+  const cached = bundle?.data;
   return {
     query,
     state: {
       ...conn,
-      theme: query.theme || cached?.theme || 'white',
+      theme: query.theme || bundle?.link?.theme || 'white',
       motionOff: query.motionOff,
       page: query.page,
       lastMainPage: query.page === 'settings' ? 'agenda' : query.page,
@@ -262,12 +243,9 @@ export function buildInitialState(options, clock) {
       masterEvents: cached?.masterEvents || demo.masterEvents,
       todos: cached?.todos || demo.todos,
       agents: cached?.agents || demo.agents,
-      tokens: cached?.tokens || [],
       integrations: [],
       offlineQueue: normalizeOfflineQueue(cached?.offlineQueue),
-      nativePermissions: null,
-      activePairing: null,
-      lastMintedToken: null
+      nativePermissions: null
     }
   };
 }

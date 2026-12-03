@@ -26,11 +26,11 @@ EVENT_FIELD_NAMES = (
 )
 EVENT_COLUMNS = ", ".join(EVENT_FIELD_NAMES)
 EVENT_UPSERT_SQL = (
-    "INSERT INTO events ("
+    "INSERT INTO events (namespace, "
     + EVENT_COLUMNS
     + ") VALUES ("
-    + ", ".join(["%s"] * len(EVENT_FIELD_NAMES))
-    + ") ON CONFLICT (event_id) DO UPDATE SET "
+    + ", ".join(["%s"] * (len(EVENT_FIELD_NAMES) + 1))
+    + ") ON CONFLICT (namespace, event_id) DO UPDATE SET "
     + ", ".join(
         f"{col} = EXCLUDED.{col}"
         for col in EVENT_FIELD_NAMES
@@ -189,10 +189,11 @@ async def list_events(ctx, conn, identity, params) -> dict:
     cursor = await conn.execute(
         "SELECT "
         + EVENT_COLUMNS
-        + " FROM events WHERE deleted_at IS NULL AND event_date <= %s"
+        + " FROM events WHERE namespace = %s AND deleted_at IS NULL"
+        + " AND event_date <= %s"
         + " AND (repeat_rule <> 'none' OR event_date >= %s)"
         + " ORDER BY event_date ASC, start_hhmm ASC, event_id ASC",
-        (end_day, start_day),
+        (identity.namespace, end_day, start_day),
     )
     rows = await cursor.fetchall()
     instances = []
@@ -201,8 +202,9 @@ async def list_events(ctx, conn, identity, params) -> dict:
     return dict(events=annotate_conflicts(instances))
 
 
-async def write_event_row(conn, entry: EventWriteRow) -> dict:
+async def write_event_row(conn, namespace: str, entry: EventWriteRow) -> dict:
     values = (
+        namespace,
         entry.event_id, entry.event_date, entry.start_hhmm, entry.end_hhmm,
         entry.title, entry.location, entry.repeat_rule, entry.reminder_policy,
         entry.reminder_offset_minutes, entry.alarm_status, entry.source,
@@ -219,8 +221,9 @@ async def set_event(ctx, conn, identity, params) -> dict:
     existing = None
     if raw_id is not None:
         cursor = await conn.execute(
-            "SELECT revision, deleted_at FROM events WHERE event_id = %s",
-            (raw_id,),
+            "SELECT revision, deleted_at FROM events"
+            " WHERE namespace = %s AND event_id = %s",
+            (identity.namespace, raw_id),
         )
         existing = await cursor.fetchone()
     if existing is None:
@@ -238,8 +241,13 @@ async def set_event(ctx, conn, identity, params) -> dict:
         target_id=target_id,
         meta=(next_rev, now),
     )
-    snapshot = await write_event_row(conn, entry)
-    await log_upsert(conn, "event", snapshot)
+    snapshot = await write_event_row(conn, identity.namespace, entry)
+    await log_upsert(
+        conn,
+        namespace=identity.namespace,
+        entity_type="event",
+        snapshot=snapshot,
+    )
     return snapshot
 
 
@@ -247,8 +255,9 @@ async def delete_event(ctx, conn, identity, params) -> dict:
     event_id = parse_required_id(params.get("event_id"), "event_id")
     base_rev = parse_optional_revision(params.get("base_revision"))
     cursor = await conn.execute(
-        "SELECT revision, deleted_at FROM events WHERE event_id = %s",
-        (event_id,),
+        "SELECT revision, deleted_at FROM events"
+        " WHERE namespace = %s AND event_id = %s",
+        (identity.namespace, event_id),
     )
     row = await cursor.fetchone()
     if row is None:
@@ -260,9 +269,15 @@ async def delete_event(ctx, conn, identity, params) -> dict:
         """
         UPDATE events
         SET deleted_at = %s, revision = %s, updated_at = %s
-        WHERE event_id = %s
+        WHERE namespace = %s AND event_id = %s
         """,
-        (now, new_rev, now, event_id),
+        (now, new_rev, now, identity.namespace, event_id),
     )
-    await log_delete(conn, "event", event_id, new_rev)
+    await log_delete(
+        conn,
+        namespace=identity.namespace,
+        entity_type="event",
+        entity_id=event_id,
+        revision=new_rev,
+    )
     return dict(event_id=event_id, deleted=True, revision=new_rev)

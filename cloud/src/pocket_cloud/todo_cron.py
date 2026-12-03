@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from croniter import croniter
 
+from .auth import NAMESPACE_KIND
 from .errors import RpcError
 from .validators import (
     parse_bool_field,
@@ -54,6 +55,7 @@ class TodoSpec:
     next_fire_at: datetime | None
     ttl_seconds: int
     tags: tuple[str, ...] = ()
+    once_date: date | None = None
 
 
 def is_agent_assignee(assignee: str) -> bool:
@@ -73,10 +75,13 @@ def window_from_row(row: dict) -> ScheduleWindow | None:
 
 
 def is_local_device(identity) -> bool:
+    # In no-auth namespace mode there is no device token; a namespace
+    # identity claiming the local source is trusted for lock overrides,
+    # but only inside its own namespace (queries are namespace-scoped).
     return (
         identity is not None
-        and identity.kind == "device"
         and identity.source == "local"
+        and identity.kind in ("device", NAMESPACE_KIND)
     )
 
 
@@ -220,6 +225,19 @@ def parse_todo_tags(params: dict, existing: dict | None) -> tuple[str, ...]:
     return tuple(cleaned[:8])
 
 
+def parse_plain_once_date(
+    params: dict, existing: dict | None
+) -> date | None:
+    if "once_date" in params:
+        raw = params.get("once_date")
+        if raw is None or raw == "":
+            return None
+        return parse_iso_date(raw, "once_date")
+    if existing is not None:
+        return existing.get("once_date")
+    return None
+
+
 def build_todo_spec(
     identity, params: dict, existing: dict | None, now: datetime
 ) -> TodoSpec:
@@ -230,11 +248,12 @@ def build_todo_spec(
     )
     assignee = params.get("assignee", "none")
     tz_name, zone = parse_zone(params.get("timezone", "Asia/Shanghai"))
-    window = (
-        None
-        if assignee == "none"
-        else parse_schedule_window(params, tz_name, zone, now)
-    )
+    plain_once_date = None
+    if assignee == "none":
+        window = None
+        plain_once_date = parse_plain_once_date(params, existing)
+    else:
+        window = parse_schedule_window(params, tz_name, zone, now)
     runtime = derive_runtime_fields(assignee, window, flags, now)
     ttl_seconds = parse_int_bounds(
         params.get("ttl_seconds", 900),
@@ -254,4 +273,5 @@ def build_todo_spec(
         next_fire_at=runtime.next_fire_at,
         ttl_seconds=ttl_seconds,
         tags=parse_todo_tags(params, existing),
+        once_date=plain_once_date,
     )

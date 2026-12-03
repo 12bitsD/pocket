@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import json
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import websockets
 from websockets.exceptions import ConnectionClosed, WebSocketException
@@ -34,15 +35,12 @@ def add_sync_parsers(groups, json_parent) -> None:
     ack.set_defaults(handler=execute_sync_ack, uses_http=False)
 
 
-def build_ws_url(base_url: str) -> str:
+def build_ws_url(base_url: str, namespace: str = "default") -> str:
     clean = base_url.rstrip("/")
-    if clean.startswith("https://"):
-        return "wss://" + clean.removeprefix("https://") + "/v1/link"
-    if clean.startswith("http://"):
-        return "ws://" + clean.removeprefix("http://") + "/v1/link"
-    if clean.startswith(("ws://", "wss://")):
-        return clean + "/v1/link"
-    return "ws://" + clean + "/v1/link"
+    parts = urlsplit(clean if "://" in clean else f"ws://{clean}")
+    scheme = parts.scheme.replace("http", "ws")
+    query = urlencode(dict(namespace=namespace))
+    return urlunsplit((scheme, parts.netloc, "/v1/link", query, ""))
 
 
 def infer_entity_type(entity_id: str, explicit: str | None) -> str:
@@ -108,11 +106,11 @@ async def recv_ws_frame(ws) -> dict:
 
 @asynccontextmanager
 async def open_sync_ws(target, last_seq: int):
-    if not target.token:
-        raise CliError("POCKET_TOKEN is required")
     connect_fn = target.ws_connect or websockets.connect
-    url = build_ws_url(target.base_url)
-    hello = dict(type="HELLO", token=target.token, last_seq=last_seq)
+    url = build_ws_url(target.base_url, target.namespace)
+    hello = dict(type="HELLO", last_seq=last_seq)
+    if target.token:
+        hello["token"] = target.token
     try:
         async with connect_fn(url) as ws:
             await ws.send(json.dumps(hello))

@@ -20,12 +20,14 @@ from .cli_sync import add_sync_parsers
 from .config import Settings
 from .crypto import encryption_key
 from .errors import CliError
+from .namespace import DEFAULT_NAMESPACE, NAMESPACE_PATTERN
 
 
 @dataclass(frozen=True)
 class Target:
     base_url: str
     token: str | None
+    namespace: str = DEFAULT_NAMESPACE
     ws_connect: object = None
 
 
@@ -56,7 +58,7 @@ class RpcClient:
         body = dict(params=params)
         if request_id is not None:
             body["request_id"] = request_id
-        headers = dict()
+        headers = {"X-Pocket-Namespace": self.target.namespace}
         if self.target.token:
             headers["Authorization"] = f"Bearer {self.target.token}"
         url = f"{self.target.base_url}/v1/rpc/{method}"
@@ -75,6 +77,18 @@ def build_parser():
 
     parser = argparse.ArgumentParser(prog="pocket-cloud")
     parser.add_argument("--json", dest="root_json", action="store_true")
+    parser.add_argument(
+        "--base-url",
+        dest="base_url",
+        default=None,
+        help="Backend base URL (default: POCKET_URL env)",
+    )
+    parser.add_argument(
+        "--namespace",
+        dest="namespace",
+        default=None,
+        help="Data namespace (default: POCKET_NAMESPACE env or 'default')",
+    )
     parser.set_defaults(uses_http=True, is_watch=False, is_serve=False)
     groups = parser.add_subparsers(dest="group", required=True)
     groups.add_parser("serve").set_defaults(is_serve=True, uses_http=False)
@@ -164,10 +178,24 @@ async def run_with_args(args, target: Target, client):
     return data
 
 
-def build_target(env, ws_connect=None) -> Target:
+def build_target(env, args=None, ws_connect=None) -> Target:
+    raw_ns = (
+        getattr(args, "namespace", None)
+        or env.get("POCKET_NAMESPACE")
+        or DEFAULT_NAMESPACE
+    )
+    namespace = str(raw_ns).strip().lower()
+    if not NAMESPACE_PATTERN.fullmatch(namespace):
+        raise CliError(
+            "Invalid namespace: must match [a-z0-9][a-z0-9_-]{0,31}"
+        )
+    raw_url = getattr(args, "base_url", None) or env.get(
+        "POCKET_URL", "http://127.0.0.1:8787"
+    )
     return Target(
-        base_url=env.get("POCKET_URL", "http://127.0.0.1:8787").rstrip("/"),
+        base_url=str(raw_url).rstrip("/"),
         token=env.get("POCKET_TOKEN"),
+        namespace=namespace,
         ws_connect=ws_connect,
     )
 
@@ -181,7 +209,7 @@ async def run_with_client(args, target: Target, client=None):
 
 async def run(argv, env, client=None, ws_connect=None):
     args = parse_cli_args(argv)
-    target = build_target(env, ws_connect)
+    target = build_target(env, args, ws_connect)
     return await run_with_client(args, target, client)
 
 
@@ -261,7 +289,7 @@ def main():
                 ws_max_size=65536,
             )
         else:
-            asyncio.run(run_with_client(args, build_target(env)))
+            asyncio.run(run_with_client(args, build_target(env, args)))
     except CliError as error:
         print("pocket-cloud: %s" % str(error), file=sys.stderr)
         raise SystemExit(1)

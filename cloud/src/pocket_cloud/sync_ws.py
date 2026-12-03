@@ -5,8 +5,9 @@ import json
 from fastapi import WebSocketDisconnect
 
 from .app_releases import scan_local_latest
-from .auth import authenticate_token
+from .auth import NAMESPACE_KIND, authenticate_token, namespace_identity
 from .errors import RpcError
+from .namespace import VALID_SOURCES
 from .sync_actions import (
     apply_alarm_receipt,
     apply_lock_override,
@@ -14,6 +15,7 @@ from .sync_actions import (
     find_past_due_me_todos,
 )
 from .sync_log import (
+    WS_CLOSE_INVALID_REQUEST,
     WS_CLOSE_UNAUTHORIZED,
     Subscriber,
     close_socket_quietly,
@@ -130,54 +132,96 @@ async def run_ws_reader(ctx, identity, sub: Subscriber) -> None:
         ctx.hub.enqueue(sub, reply)
 
 
+async def resolve_hello_identity(ctx, websocket, msg, namespace):
+    identity = await authenticate_token(ctx.pool, msg.get("token"))
+    if identity is not None:
+        if "*" not in identity.scopes:
+            await close_socket_quietly(
+                websocket, 4403, "Personal token required"
+            )
+            return None
+        return replace(identity, namespace=namespace)
+    if msg.get("token") is not None:
+        await close_socket_quietly(
+            websocket, WS_CLOSE_UNAUTHORIZED, "Unauthorized"
+        )
+        return None
+    # No-auth mode: the namespace from the query param is the identity.
+    # The advisory local source must be declared explicitly; anonymous
+    # sockets default to web so lock/alarm semantics stay opt-in.
+    source = msg.get("source", "web")
+    if source not in VALID_SOURCES:
+        await close_socket_quietly(
+            websocket, WS_CLOSE_INVALID_REQUEST, "Invalid source"
+        )
+        return None
+    return namespace_identity(namespace, source)
+
+
+def apply_hello_source(identity):
+    if identity.kind == NAMESPACE_KIND:
+        # No-auth mode: keep the HELLO-declared source already validated
+        # in resolve_hello_identity so local/web/agent lock semantics
+        # stay intact.
+        return identity
+    src = "local" if identity.kind == "device" else "web"
+    return replace(identity, source=src)
+
+
 async def handshake_hello(
-    ctx, websocket, timeout: float = HELLO_TIMEOUT_SECONDS
+    ctx,
+    websocket,
+    namespace: str = "default",
+    timeout: float = HELLO_TIMEOUT_SECONDS,
 ) -> SessionHello | None:
     raw = await recv_text_safe(websocket, timeout=timeout)
     if raw is None:
         return None
     msg = parse_json_frame(raw)
     if msg is None or msg.get("type") != "HELLO":
-        await close_socket_quietly(websocket, 4422, "Expected HELLO")
-        return None
-    identity = await authenticate_token(ctx.pool, msg.get("token"))
-    if identity is None:
         await close_socket_quietly(
-            websocket, WS_CLOSE_UNAUTHORIZED, "Unauthorized"
+            websocket, WS_CLOSE_INVALID_REQUEST, "Expected HELLO"
         )
         return None
-    if "*" not in identity.scopes:
-        await close_socket_quietly(websocket, 4403, "Personal token required")
+    identity = await resolve_hello_identity(ctx, websocket, msg, namespace)
+    if identity is None:
         return None
     last_seq = msg.get("last_seq", 0)
     if isinstance(last_seq, bool) or not isinstance(last_seq, int) or (
         last_seq < 0
     ):
-        await close_socket_quietly(websocket, 4422, "Invalid last_seq")
+        await close_socket_quietly(
+            websocket, WS_CLOSE_INVALID_REQUEST, "Invalid last_seq"
+        )
         return None
-    src = "local" if identity.kind == "device" else "web"
-    return SessionHello(replace(identity, source=src), last_seq)
+    return SessionHello(apply_hello_source(identity), last_seq)
 
 
 async def load_initial_catchup(
-    ctx, token_id: str, last_seq: int
+    ctx, identity, last_seq: int
 ) -> tuple[bool, int, list[dict]]:
     now = ctx.clock()
     due_pairs = []
     async with ctx.pool.connection() as conn:
-        cur = await conn.execute(
-            "SELECT 1 FROM tokens WHERE token_id = %s AND revoked_at IS NULL",
-            (token_id,),
-        )
-        if await cur.fetchone() is None:
-            return False, 0, []
-        due_pairs = await find_past_due_me_todos(conn, now)
+        if identity.kind != NAMESPACE_KIND:
+            cur = await conn.execute(
+                "SELECT 1 FROM tokens WHERE token_id = %s"
+                " AND revoked_at IS NULL",
+                (identity.token_id,),
+            )
+            if await cur.fetchone() is None:
+                return False, 0, []
+        due_pairs = await find_past_due_me_todos(conn, identity.namespace, now)
         if not due_pairs:
-            latest, frames = await fetch_sync_catchup(conn, last_seq)
+            latest, frames = await fetch_sync_catchup(
+                conn, identity.namespace, last_seq
+            )
             return True, latest, frames
     await apply_past_due_me_todos(ctx, due_pairs)
     async with ctx.pool.connection() as conn:
-        latest, frames = await fetch_sync_catchup(conn, last_seq)
+        latest, frames = await fetch_sync_catchup(
+            conn, identity.namespace, last_seq
+        )
     return True, latest, frames
 
 
@@ -208,7 +252,7 @@ async def prepare_and_replay_session(
         )
         return None
     active, latest, frames = await load_initial_catchup(
-        ctx, hello.identity.token_id, hello.last_seq
+        ctx, hello.identity, hello.last_seq
     )
     if sub.kicked or not active:
         await close_socket_quietly(
@@ -234,12 +278,14 @@ async def stream_session(
     await asyncio.gather(*pending, *done, return_exceptions=True)
 
 
-async def handle_sync_ws(ctx, websocket) -> None:
+async def handle_sync_ws(ctx, websocket, namespace: str) -> None:
     await websocket.accept()
-    hello = await handshake_hello(ctx, websocket)
+    hello = await handshake_hello(ctx, websocket, namespace)
     if hello is None:
         return
-    sub = ctx.hub.register(hello.identity.token_id, websocket)
+    sub = ctx.hub.register(
+        hello.identity.token_id, websocket, hello.identity.namespace
+    )
     try:
         await stream_session(ctx, sub, hello)
     finally:
