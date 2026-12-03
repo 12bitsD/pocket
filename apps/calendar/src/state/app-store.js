@@ -70,11 +70,11 @@ function detectTimezone() {
   return zone;
 }
 
-function notifySubscribers(ctx) {
+function notifySubscribers(ctx, changedKeys) {
   ctx.persistence.schedule(ctx.state);
   const snapshot = selectPublicState(ctx);
   for (const fn of ctx.listeners) {
-    fn(snapshot);
+    fn(snapshot, changedKeys);
   }
 }
 
@@ -113,12 +113,22 @@ function attachStoreClient(ctx, options) {
       });
     },
     onStatusChange: (ev) => {
-      if (ctx.state.mode === 'cloud') {
+      if (ctx.state.mode === 'cloud' &&
+          ctx.state.connectionStatus !== ev.status) {
         ctx.state = { ...ctx.state, connectionStatus: ev.status };
-        notifySubscribers(ctx);
+        notifySubscribers(ctx, new Set(['connectionStatus']));
       }
     }
   });
+}
+
+function hasPatchChanges(state, patch) {
+  for (const [key, val] of Object.entries(patch)) {
+    if (state[key] !== val) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function updateViewPatch(ctx, patch) {
@@ -127,12 +137,15 @@ function updateViewPatch(ctx, patch) {
     : {};
   const cleanPatch = { ...patch, ...dateFields };
   delete cleanPatch.focusDate;
+  if (!hasPatchChanges(ctx.state, cleanPatch)) {
+    return;
+  }
   const nextPage = cleanPatch.page || ctx.state.page;
   const lastMain = nextPage !== 'settings'
     ? nextPage
     : ctx.state.lastMainPage;
   ctx.state = { ...ctx.state, ...cleanPatch, lastMainPage: lastMain };
-  notifySubscribers(ctx);
+  notifySubscribers(ctx, new Set([...Object.keys(cleanPatch), 'lastMainPage']));
 }
 
 const BOUND_ACTIONS = Object.freeze({
@@ -183,8 +196,11 @@ function buildStoreApi(ctx) {
     },
     setViewState: (patch) => updateViewPatch(ctx, patch),
     setTheme: (theme) => {
+      if (ctx.state.theme === theme) {
+        return;
+      }
       ctx.state = { ...ctx.state, theme };
-      notifySubscribers(ctx);
+      notifySubscribers(ctx, new Set(['theme']));
     },
     refreshMonthRange: (year, month, selectedDate) => refreshMonthRangeAction(
       ctx, { year, month, selectedDate }

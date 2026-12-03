@@ -1,4 +1,5 @@
 import { addDaysIso, escapeHtml } from '../domain/date-time.js';
+import { CARET_DOWN_ICON } from './icons.js';
 import { buildTimeWheelHtml } from './picker-views.js';
 import { buildDateFieldHtml } from './pickers.js';
 
@@ -51,7 +52,8 @@ export function buildAlarmEditorHtml(draft, todayIso, edit = draft) {
       <button class="step-chip" type="button" ${INLINE_STEP_ATTR}="-15">−15m</button>
       <button class="stepper-val inline-time-toggle" type="button"
         data-inline-wheel aria-expanded="${Boolean(edit.wheelOpen)}">` +
-        `<span data-inline-single-label>${escapeHtml(draft.time_hhmm)}</span> ▾</button>
+        `<span data-inline-single-label>${escapeHtml(draft.time_hhmm)}</span>` +
+        `${CARET_DOWN_ICON}</button>
       <button class="step-chip" type="button" ${INLINE_STEP_ATTR}="15">+15m</button>
       <button class="cmd-primary mini" type="button"
         data-detail-action="alarm-confirm">确定</button>
@@ -75,7 +77,8 @@ export function buildTimeEditorHtml(draft, edit = draft) {
         `<span data-inline-end-label>${escapeHtml(draft.end_hhmm)}</span></button>`
     : `<button class="stepper-val inline-time-toggle" type="button"
         data-inline-wheel aria-expanded="${Boolean(edit.wheelOpen)}">` +
-        `<span data-inline-single-label>${escapeHtml(draft.time_hhmm)}</span> ▾</button>`;
+        `<span data-inline-single-label>${escapeHtml(draft.time_hhmm)}</span>` +
+        `${CARET_DOWN_ICON}</button>`;
   return `<div class="inline-editor">
     <div class="stepper-line">
       <button class="step-chip" type="button" ${stepAttr}="-15">−15m</button>

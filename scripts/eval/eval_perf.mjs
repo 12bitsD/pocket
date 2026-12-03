@@ -3,7 +3,8 @@ import { performance } from 'node:perf_hooks';
 
 import { createCloudClient } from '../../apps/calendar/src/api/cloud-client.js';
 import {
-  annotateConflicts
+  annotateConflicts,
+  expandMasterEvents
 } from '../../apps/calendar/src/domain/calendar-model.js';
 import { addDaysIso } from '../../apps/calendar/src/domain/date-time.js';
 import { createAppStore } from '../../apps/calendar/src/state/app-store.js';
@@ -110,9 +111,19 @@ function benchmarkCpuHotPaths(store) {
   const swept = annotateConflicts(synthetic);
   const conflict400Ms = Number((performance.now() - sweepStart).toFixed(3));
   assert.equal(swept.length, 400);
+  const recStart = performance.now();
+  for (let i = 0; i < 1000; i += 1) {
+    expandMasterEvents(
+      store.getState().masterEvents, '2026-11-01', '2026-12-12'
+    );
+  }
+  const recurrence1000Ms = Number((performance.now() - recStart).toFixed(3));
   assert.ok(selector500Ms < 25, `selector500Ms too slow: ${selector500Ms}ms`);
   assert.ok(conflict400Ms < 25, `conflict400Ms too slow: ${conflict400Ms}ms`);
-  return { selector500Ms, conflict400Ms };
+  assert.ok(
+    recurrence1000Ms < 50, `recurrence1000Ms too slow: ${recurrence1000Ms}ms`
+  );
+  return { selector500Ms, conflict400Ms, recurrence1000Ms };
 }
 
 async function verifyTabPersistenceAndSuspend(store, storage, tracker) {

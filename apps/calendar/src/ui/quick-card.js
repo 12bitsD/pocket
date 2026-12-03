@@ -6,6 +6,7 @@ import {
   isLocalSessionState,
   normalizeTodoTags
 } from '../domain/todo-model.js';
+import { reconcileFragment } from './dom-reconcile.js';
 import { closeMoreMenu } from './extra-handlers.js';
 import { runSafely, setShellInert, showToast } from './mobile-ux.js';
 import { handlePickerClick } from './pickers.js';
@@ -45,7 +46,7 @@ export function syncQuickCardDom(ui) {
   setShellInert(ui.doc, Boolean(ui.quickCard));
   const form = ui.doc.querySelector('#quick-card');
   if (form) {
-    form.innerHTML = ui.quickCard ? buildQuickCardHtml(ui) : '';
+    reconcileFragment(form, ui.quickCard ? buildQuickCardHtml(ui) : '');
     bindQuickCardTimeWheel(ui, form);
   }
 }

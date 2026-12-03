@@ -1,6 +1,6 @@
 {
   "name": "pocket",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "description": "Self-hosted, Agent-native personal schedule and notes",
   "workspaces": [
@@ -10,7 +10,7 @@
   "scripts": {
     "build": "npm --workspace @pocket/calendar run build",
     "check": "node scripts/check-apps.js",
-    "test": "node --test packages/agent-core/test/*.test.js apps/calendar/test/*.test.js",
+    "test": "node --test packages/agent-core/test/*.test.js apps/calendar/test/*.test.js apps/calendar/test/properties/*.test.js",
     "style": "bits style check . --config bits.toml --baseline bits-baseline.json --format compact",
     "style:diff": "bits style check --diff --commit origin/main --config bits.toml --format compact",
     "style:fix": "bits style fix --diff --commit origin/main --config bits.toml",
@@ -19,5 +19,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "devDependencies": {
+    "fast-check": "^4.11.0"
   }
 }

@@ -2,14 +2,21 @@ import {
   DOW_LABELS,
   addDaysIso,
   escapeHtml,
-  toMinutes
+  formatDurationLabel
 } from '../domain/date-time.js';
 import {
   TODO_SCHEDULES,
   isLocalSessionState,
   normalizeTodoTags
 } from '../domain/todo-model.js';
+import {
+  CARET_DOWN_ICON,
+  CARET_UP_ICON,
+  CHEVRON_RIGHT_ICON
+} from './icons.js';
 import { buildDatePanelHtml, buildTimeWheelHtml } from './picker-views.js';
+
+export { formatDurationLabel };
 
 const REMINDER_LABELS = Object.freeze({
   none: '不提醒',
@@ -29,14 +36,6 @@ function reminderOptionLabel(key, draft) {
     draft.reminder === 'notify' &&
     (draft.reminderOffset ?? 10) !== 10;
   return custom ? '重置 -10m' : REMINDER_LABELS[key];
-}
-
-export function formatDurationLabel(start, end) {
-  const mins = Math.max(15, toMinutes(end) - toMinutes(start));
-  if (mins % 60 === 0) {
-    return `${mins / 60}h`;
-  }
-  return mins % 30 === 0 ? `${Math.floor(mins / 60)}.5h` : `${mins}m`;
 }
 
 function formatDateChipLabel(iso, todayIso) {
@@ -186,7 +185,7 @@ export function formatWhenRowParts(draft, todayIso) {
       mainHtml:
         `${dateLabel} · ${escapeHtml(draft.start)}` +
         `<span class="sep">–</span>${escapeHtml(draft.end)}`,
-      durText: `${formatDurationLabel(draft.start, draft.end)} ▾`
+      durText: formatDurationLabel(draft.start, draft.end)
     };
   }
   return {
@@ -213,9 +212,11 @@ function buildWhenSectionHtml(state, card) {
   const cal = card.calendarOpen
     ? buildDatePanelHtml('qc-date', draft.date, state.todayIso, null)
     : '';
+  const durIcon = draft.route === 'event' ? CARET_DOWN_ICON : '';
   return `<button class="mini-when-row" type="button" data-qc-action="time">
       <span class="mini-when-main" data-qc-when-main>${parts.mainHtml}</span>` +
-      `<span class="mini-dur" data-qc-when-dur>${parts.durText}</span>
+      `<span class="mini-dur"><span data-qc-when-dur>${parts.durText}</span>` +
+      `${durIcon}</span>
     </button>
     ${buildTimePanelSectionHtml(card)}
     ${buildDateChipsHtml(draft, state.todayIso)}
@@ -292,10 +293,14 @@ function buildOptionsFooterHtml(card, state) {
       ? buildEventMoreHtml(draft)
       : buildTodoMoreHtml(draft, state);
   }
+  const moreLabel = card.moreOpen
+    ? `收起 ${CARET_UP_ICON}`
+    : `更多 ${CHEVRON_RIGHT_ICON}`;
   return `<div class="mini-foot">
-      <button type="button" data-qc-action="more">${escapeHtml(summary)} ›</button>
+      <button type="button" data-qc-action="more">` +
+      `${escapeHtml(summary)} ${CHEVRON_RIGHT_ICON}</button>
       <button type="button" data-qc-action="more" class="mini-more">` +
-      `${card.moreOpen ? '收起 ▴' : '更多 ›'}</button>
+      `${moreLabel}</button>
     </div>${more}`;
 }
 
@@ -315,7 +320,8 @@ export function buildQuickCardHtml(ui) {
       <input id="qc-title" name="title" placeholder="要做什么？" required
         value="${escapeHtml(card.draft.title)}" autocomplete="off">
       <button class="route-tag-btn ${card.draft.route === '@me' ? 'me' : ''}"
-        type="button" data-qc-action="route">${escapeHtml(label)} ▾</button>
+        type="button" data-qc-action="route">` +
+      `${escapeHtml(label)} ${CARET_DOWN_ICON}</button>
     </div>
     ${buildRouteMenuHtml(state, card)}
     ${buildWhenSectionHtml(state, card)}

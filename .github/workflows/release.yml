@@ -52,6 +52,7 @@ jobs:
           ASSETS=("dist/${APP_NAME}-${VER}.zip")
           if [[ "$APP_NAME" == "calendar" ]]; then
             ASSETS+=("dist/pocket-calendar-${VER}.apk")
+            ASSETS+=("dist/pocket-calendar-${VER}-arm64-v8a.apk")
           fi
           EXTRA_FLAGS=()
           if [[ "$VER" == *-* ]]; then

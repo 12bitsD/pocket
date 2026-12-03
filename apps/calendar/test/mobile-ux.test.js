@@ -512,5 +512,5 @@ test('keeps dark muted text readable and mutes retreated state dots', () => {
   assert.match(css, /\.row\.ultra\.past \.state-dot/);
   assert.match(css, /\.todo-row\.past \.state-dot/);
   assert.match(css, /\.quick-card-scrim\s*\{[^}]*inset-block-end:/);
-  assert.match(css, /\.mini-stepper-row\s*\{[^}]*flex-wrap:\s*nowrap/);
+  assert.match(css, /\.qc-time-head\s*\{[^}]*flex-wrap:\s*nowrap/);
 });

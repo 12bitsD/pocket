@@ -1,4 +1,5 @@
 import { normalizeBaseUrl } from '../api/cloud-client.js';
+import { CLOSE_ICON } from '../ui/icons.js';
 import { escapeHtml } from '../domain/date-time.js';
 import {
   captureCloudSession,
@@ -17,8 +18,9 @@ export function buildAppUpdateBannerHtml(state) {
     <div class="inline-actions">
       <button class="cmd-primary mini" type="button"
         data-install-app-update>立即更新</button>
-      <button class="ghost-chip" type="button" aria-label="忽略本次更新提示"
-        data-dismiss-app-update>✕</button>
+      <button class="ghost-chip with-icon" type="button"
+        aria-label="忽略本次更新提示"
+        data-dismiss-app-update>${CLOSE_ICON}</button>
     </div>
   </div>`;
 }
@@ -27,7 +29,7 @@ export function buildAppUpdateRowHtml(state) {
   if (!state.isNativeAndroid) {
     return '';
   }
-  const cur = escapeHtml(state.installedApp?.versionName || '0.2.3');
+  const cur = escapeHtml(state.installedApp?.versionName || '0.2.6');
   const upd = state.appUpdate;
   const sub = upd
     ? `有新版 v${escapeHtml(upd.version_name)}`

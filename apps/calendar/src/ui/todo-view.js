@@ -9,6 +9,14 @@ import {
   normalizeTodoTags
 } from '../domain/todo-model.js';
 import { buildAppUpdateBannerHtml } from '../native/update-bridge.js';
+import {
+  ARROW_RIGHT_ICON,
+  CARET_DOWN_ICON,
+  CARET_UP_ICON,
+  CHECK_ICON,
+  CHEVRON_RIGHT_ICON,
+  PLUS_ICON
+} from './icons.js';
 import { buildItemDetailHtml } from './item-detail.js';
 import { buildDateFieldHtml, buildTimeFieldHtml } from './pickers.js';
 
@@ -67,7 +75,7 @@ function buildComposerWhenPanelHtml(composer) {
 function buildAgentRouteMenuHtml(state, composer, agentMenuOpen) {
   const activeAgents = state.agents.filter((ag) => ag.active !== false);
   const isAgent = isAgentAssignee(composer.target);
-  const agentLabel = isAgent ? composer.target : '@agent ▾';
+  const agentLabel = isAgent ? escapeHtml(composer.target) : '@agent';
   const menu = !agentMenuOpen || activeAgents.length === 0
     ? ''
     : `<div class="agent-route-menu">${activeAgents.map((ag) => (
@@ -75,9 +83,10 @@ function buildAgentRouteMenuHtml(state, composer, agentMenuOpen) {
       `${escapeHtml(ag.agent_id)}</button>`
     )).join('')}</div>`;
   return `<div class="agent-route-wrap">
-    <button class="route-seg-btn ${isAgent ? 'on' : ''}" type="button" ` +
-    `data-agent-route aria-expanded="${Boolean(agentMenuOpen)}">` +
-    `${escapeHtml(agentLabel)}</button>${menu}</div>`;
+    <button class="route-seg-btn with-icon ${isAgent ? 'on' : ''}" ` +
+    `type="button" data-agent-route ` +
+    `aria-expanded="${Boolean(agentMenuOpen)}">` +
+    `${agentLabel} ${CARET_DOWN_ICON}</button>${menu}</div>`;
 }
 
 function buildComposerBarHtml(state, composer, expanded, agentMenuOpen) {
@@ -91,7 +100,7 @@ function buildComposerBarHtml(state, composer, expanded, agentMenuOpen) {
       `aria-expanded="${Boolean(composer.whenOpen)}">` +
       `<span data-composer-when-text>` +
       `${escapeHtml(formatComposerWhenSummary(composer))}</span>` +
-      `<i class="when-caret" aria-hidden="true">▾</i></button>`;
+      `<i class="when-caret" aria-hidden="true">${CARET_DOWN_ICON}</i></button>`;
   const noneCls = composer.target === 'none' ? 'on' : '';
   const meCls = composer.target === '@me' ? 'on' : '';
   const agentMenu = buildAgentRouteMenuHtml(state, composer, agentMenuOpen);
@@ -117,7 +126,7 @@ function buildComposerHtml(state, composer, uiPrefs) {
   return `<form class="composer-card ${expanded ? '' : 'collapsed'}" ` +
     'id="quick-todo-form">' +
     `<div class="composer-top">
-      <span class="composer-plus" aria-hidden="true">+</span>
+      <span class="composer-plus" aria-hidden="true">${PLUS_ICON}</span>
       <input class="composer-input" id="quick-todo-input" enterkeyhint="done"
         placeholder="写待办，@me 07:30 或 #工作…"
         value="${escapeHtml(composer.text)}" autocomplete="off" required>
@@ -139,8 +148,8 @@ function buildPermissionAlertHtml(perms) {
   }
   return `<div class="perm-alert-bar" role="status">
     <span>闹钟权限未就绪，可能无法准点响铃</span>
-    <button class="cmd-quiet outlined mini" type="button"
-      data-open-settings>去开启 →</button>
+    <button class="cmd-quiet outlined mini with-icon" type="button"
+      data-open-settings>去开启 ${ARROW_RIGHT_ICON}</button>
   </div>`;
 }
 
@@ -154,9 +163,10 @@ function buildTodoLeftControl(item, lockedBlocked) {
       `aria-label="启停${label}" aria-pressed="${Boolean(item.enabled)}" ` +
       `data-switch-todo="${id}"></button>`;
   }
+  const mark = item.done ? CHECK_ICON : '';
   return `<button class="todo-check" type="button" ${disAttr} ` +
     `aria-label="完成${label}" aria-pressed="${Boolean(item.done)}" ` +
-    `data-toggle-todo="${id}">${item.done ? '✓' : ''}</button>`;
+    `data-toggle-todo="${id}">${mark}</button>`;
 }
 
 function buildTodoTimeHtml(item) {
@@ -244,10 +254,11 @@ function buildRetreatedSectionHtml(retreated, showDone, ctx) {
       .map((it) => buildTodoRowHtml(it, ctx))
       .join('')}</div>`
     : '';
+  const foldIcon = showDone ? CARET_UP_ICON : CHEVRON_RIGHT_ICON;
   return `<button class="done-link" type="button" data-toggle-done ` +
     `aria-expanded="${Boolean(showDone)}">` +
     `<span>已完成或暂停 · ${retreated.length}</span>` +
-    `<span>${showDone ? '▴' : '›'}</span></button>${rows}`;
+    `<span class="with-icon">${foldIcon}</span></button>${rows}`;
 }
 
 function buildGroupedTodoRows(todos, ctx) {

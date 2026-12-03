@@ -20,7 +20,7 @@ def resolvedKeystoreFile = envKeystorePath
 def resolvedStorePassword = System.getenv('POCKET_KEYSTORE_PASSWORD') ?: 'pocketrelease'
 def resolvedKeyAlias = System.getenv('POCKET_KEY_ALIAS') ?: 'pocket-calendar'
 def resolvedKeyPassword = System.getenv('POCKET_KEY_PASSWORD') ?: resolvedStorePassword
-def resolvedVersionName = (project.findProperty('pocketVersionName') ?: '0.2.5').toString()
+def resolvedVersionName = (project.findProperty('pocketVersionName') ?: '0.2.6').toString()
 def explicitCode = project.findProperty('pocketVersionCode')?.toString()?.toInteger()
 def resolvedVersionCode = explicitCode ?: computeSemverCode(resolvedVersionName)
 
@@ -59,8 +59,18 @@ android {
         targetSdk rootProject.ext.targetSdkVersion
         versionCode resolvedVersionCode
         versionName resolvedVersionName
+        resConfigs 'en', 'zh', 'zh-rCN', 'zh-rTW', 'zh-rHK'
         aaptOptions {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a', 'x86_64'
+            universalApk true
         }
     }
 
@@ -87,7 +97,8 @@ android {
     buildTypes {
         release {
             signingConfig signingConfigs.release
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }

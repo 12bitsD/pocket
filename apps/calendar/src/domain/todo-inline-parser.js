@@ -11,7 +11,11 @@ export function normalizeTodoTags(raw) {
     : String(raw || '').split(/[\s,，、;；]+/);
   const out = [];
   for (const item of list) {
-    const clean = String(item || '').trim().replace(/^#+/, '').slice(0, 24);
+    const clean = String(item || '')
+      .trim()
+      .replace(/^#+/, '')
+      .trim()
+      .slice(0, 24);
     if (clean && !out.includes(clean)) {
       out.push(clean);
     }

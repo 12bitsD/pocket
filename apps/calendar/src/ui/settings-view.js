@@ -1,6 +1,7 @@
 import { describeConnection } from '../domain/calendar-model.js';
 import { escapeHtml } from '../domain/date-time.js';
 import { buildAppUpdateRowHtml } from '../native/update-bridge.js';
+import { PLUS_ICON } from './icons.js';
 import { buildExternalCalendarsFoldHtml } from './settings-sections.js';
 
 const PERMISSION_ITEMS = Object.freeze([
@@ -167,8 +168,8 @@ function buildThemeRowHtml(theme) {
 function buildAgentsSectionHtml(state, canAdmin) {
   if (state.agents.length === 0) {
     return '<div class="empty">尚未绑定外部 Agent<br>' +
-      '<button class="cmd-quiet outlined" type="button" data-open-agent>' +
-      '+ 绑定首个 Agent</button></div>';
+      '<button class="cmd-quiet outlined with-icon" type="button" ' +
+      `data-open-agent>${PLUS_ICON} 绑定首个 Agent</button></div>`;
   }
   const cards = state.agents
     .map((ag) => buildAgentCardHtml(ag, canAdmin))
@@ -202,8 +203,8 @@ export function renderSettingsView(state, uiPrefs) {
     </div>
     <div class="col-head">
       <span>BOUND AGENTS (${state.agents.length})</span>
-      <button class="cmd-quiet outlined mini" type="button"
-        data-open-agent>+ 绑定 Agent</button>
+      <button class="cmd-quiet outlined mini with-icon" type="button"
+        data-open-agent>${PLUS_ICON} 绑定 Agent</button>
     </div>
     ${buildAgentsSectionHtml(state, canAdmin)}
     <p class="man-line kbd-hint">
