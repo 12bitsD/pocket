@@ -1,0 +1,85 @@
+name: deploy-production
+
+on:
+  workflow_run:
+    workflows: [test]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+  checks: read
+
+concurrency:
+  group: pocket-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: https://${{ vars.POCKET_DEPLOY_HOST }}
+    env:
+      DEPLOY_HOST: ${{ vars.POCKET_DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.POCKET_DEPLOY_USER }}
+    steps:
+      - name: Install SSH credentials
+        env:
+          SSH_KEY: ${{ secrets.POCKET_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.POCKET_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          : "${SSH_KEY:?missing secret POCKET_DEPLOY_SSH_KEY}"
+          : "${KNOWN_HOSTS:?missing secret POCKET_DEPLOY_KNOWN_HOSTS}"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+      - name: Verify bits-style check passed on target commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          conclusion=""
+          for attempt in $(seq 1 18); do
+            if response=$(gh api \
+              "repos/${{ github.repository }}/commits/${TARGET_SHA}/check-runs?check_name=bits-style&per_page=1" \
+              --jq '.check_runs[0].conclusion // empty'); then
+              conclusion="$response"
+            fi
+            if [ -n "$conclusion" ]; then
+              break
+            fi
+            sleep 10
+          done
+          if [ "$conclusion" != "success" ]; then
+            echo "bits-style conclusion on $TARGET_SHA: ${conclusion:-missing}" >&2
+            exit 1
+          fi
+      - name: Deploy tested main commit
+        env:
+          TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          : "${DEPLOY_HOST:?missing vars.POCKET_DEPLOY_HOST}"
+          : "${DEPLOY_USER:?missing vars.POCKET_DEPLOY_USER}"
+          ssh -o BatchMode=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "TARGET_SHA='$TARGET_SHA' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/pocket
+          git fetch origin main
+          git checkout main
+          git reset --hard "$TARGET_SHA"
+          if ! sudo docker compose -f cloud/docker-compose.yml \
+              --env-file cloud/.env \
+              up -d --build --no-deps --wait --wait-timeout 60 pocket-cloud; then
+            sudo docker compose -f cloud/docker-compose.yml \
+              --env-file cloud/.env logs --tail=80 pocket-cloud
+            echo "Pocket Cloud failed to become healthy at $TARGET_SHA" >&2
+            exit 1
+          fi
+          echo "Pocket Cloud healthy at $TARGET_SHA"
+          REMOTE
