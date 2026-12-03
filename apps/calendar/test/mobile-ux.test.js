@@ -396,6 +396,10 @@ test('uses custom paper time/date pickers with no native OS pickers', () => {
     assert.equal(html.includes('type="date"'), false);
     assert.equal(html.includes('<select'), false);
   }
+  store.destroy();
+});
+
+test('steps the custom paper time picker', () => {
   const timeInput = { value: '13:10' };
   const labelEl = { textContent: '13:10' };
   const root = makePickerMockRoot(timeInput, labelEl, {
@@ -414,7 +418,6 @@ test('uses custom paper time/date pickers with no native OS pickers', () => {
   assert.equal(timeInput.value, '13:11');
   assert.equal(labelEl.textContent, '13:11');
   assert.deepEqual(changes, [['ev-start', '13:11']]);
-  store.destroy();
 });
 
 test('counts unique active todos and labels retreated count', async () => {

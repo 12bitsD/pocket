@@ -256,7 +256,7 @@ test('refreshes on 409 conflict with server-authoritative todo', async () => {
   store.destroy();
 });
 
-test('applies delete push over stale cache, halts on 4401', async () => {
+test('applies delete push over stale cache', async () => {
   const harness = createMockHarness(3);
   harness.state.eventsPayload = [];
   const storage = createMemoryStorage({
@@ -301,7 +301,21 @@ test('applies delete push over stale cache, halts on 4401', async () => {
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(store.getState().masterEvents.length, 0);
   assert.equal(store.getState().lastSeq, 4);
+  store.destroy();
+});
 
+test('halts reconnect on 4401', async () => {
+  const harness = createMockHarness(3);
+  const store = createAppStore({
+    storage: createMemoryStorage(),
+    fetchImpl: harness.fetchImpl,
+    WebSocketImpl: harness.socketCtor,
+    reconnectBaseMs: 25
+  });
+  await store.connectCloud({
+    baseUrl: 'http://127.0.0.1:8787',
+    namespace: 'alpha'
+  });
   const countBefore = harness.sockets.length;
   harness.sockets.at(-1).emit('close', { code: 4401, reason: 'Revoked' });
   assert.equal(store.getState().connectionStatus, 'revoked');
