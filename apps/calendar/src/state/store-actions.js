@@ -16,6 +16,8 @@ import {
 import { buildTodoSetParams } from '../domain/todo-model.js';
 import { flushOfflineQueue } from './offline-flush.js';
 import {
+  callSessionRpc,
+  captureCloudSession,
   isCloudSessionCurrent,
   isCurrentSessionFlushActive
 } from './session-guard.js';
@@ -61,9 +63,9 @@ function commitUpsert(ctx, kind, item) {
   return item;
 }
 
-async function callWriteWithConflictSync(ctx, method, params) {
+async function callWriteWithConflictSync(ctx, session, method, params) {
   try {
-    return await ctx.client.callRpc(method, params);
+    return await ctx.client.callRpc(method, params, { signal: session.signal });
   } catch (err) {
     if (err?.status === 409 && typeof ctx.resyncSnapshot === 'function') {
       await ctx.resyncSnapshot();
@@ -82,18 +84,18 @@ function runOfflinePath(ctx, spec) {
 }
 
 async function runCloudWriteWithOffline(ctx, spec) {
-  const signal = ctx.sessionAbort.signal;
+  const session = captureCloudSession(ctx);
   if (shouldBypassRpcOffline(ctx, spec.entityType, spec.entityId)) {
     return { stale: false, ...runOfflinePath(ctx, spec) };
   }
   try {
     const value = await callWriteWithConflictSync(
-      ctx, spec.method, spec.params
+      ctx, session, spec.method, spec.params
     );
-    const stale = !isCloudSessionCurrent(ctx, signal);
+    const stale = !isCloudSessionCurrent(ctx, session);
     return { stale, offline: false, value };
   } catch (err) {
-    if (!isCloudSessionCurrent(ctx, signal)) {
+    if (!isCloudSessionCurrent(ctx, session)) {
       return { stale: true, offline: false, value: null };
     }
     if (isOfflineFallbackError(ctx, err)) {
@@ -228,13 +230,15 @@ export async function triggerAgentTodoAction(ctx, todoId) {
     throw new CloudRpcError(400, 'DEMO_MODE', 'Connect Pocket Cloud first');
   }
   const id = String(todoId);
-  const signal = ctx.sessionAbort.signal;
-  const result = await ctx.client.callRpc('todo.trigger', { todo_id: id });
-  if (!isCloudSessionCurrent(ctx, signal)) {
+  const session = captureCloudSession(ctx);
+  const result = await callSessionRpc(ctx, session, 'todo.trigger', {
+    todo_id: id
+  });
+  if (!result) {
     return result;
   }
-  const tdRes = await ctx.client.callRpc('todo.list', {});
-  if (!isCloudSessionCurrent(ctx, signal)) {
+  const tdRes = await callSessionRpc(ctx, session, 'todo.list', {});
+  if (!tdRes) {
     return result;
   }
   ctx.state = {
@@ -278,13 +282,13 @@ export async function refreshMonthRangeAction(ctx, monthSpec) {
   if (!canRead || shouldBypassRpcOffline(ctx, 'event', null)) {
     return;
   }
-  const signal = ctx.sessionAbort.signal;
+  const session = captureCloudSession(ctx);
   const range = computeMonthFetchRange(targetYear, targetMonth);
-  const res = await ctx.client.callRpc('event.list', {
+  const res = await callSessionRpc(ctx, session, 'event.list', {
     start_date: range.startDate,
     end_date: range.endDate
   });
-  if (!isCloudSessionCurrent(ctx, signal)) {
+  if (!res) {
     return;
   }
   ctx.state = {

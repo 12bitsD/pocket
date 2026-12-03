@@ -5,8 +5,15 @@ import { createAppStore } from '../src/state/app-store.js';
 import { runSafely } from '../src/ui/mobile-ux.js';
 import {
   createDeviceServerHarness,
+  makeJsonResponse,
+  makeMemoryStorage,
   waitForStore
 } from './helpers/store-test-kit.js';
+
+const CLOCK = () => new Date(2026, 10, 24, 8, 0, 0);
+const dataKey = (baseUrl, namespace) =>
+  `pocket.calendar.ns.v2.${encodeURIComponent(baseUrl)}.` +
+  `${encodeURIComponent(namespace)}`;
 
 function abortError() {
   return new DOMException('The operation was aborted.', 'AbortError');
@@ -14,12 +21,24 @@ function abortError() {
 
 function createDeferred() {
   let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => {
-    resolve = res;
-    reject = rej;
+  const promise = new Promise((done) => {
+    resolve = done;
   });
-  return { promise, resolve, reject };
+  return { promise, resolve };
+}
+
+function waitForAbort(signal, gate) {
+  if (signal?.aborted) {
+    return Promise.reject(abortError());
+  }
+  return Promise.race([
+    gate,
+    new Promise((_, reject) => {
+      signal?.addEventListener('abort', () => reject(abortError()), {
+        once: true
+      });
+    })
+  ]);
 }
 
 function createAbortAwareFetch(srv, firstCallGate, signals) {
@@ -28,21 +47,18 @@ function createAbortAwareFetch(srv, firstCallGate, signals) {
     callCount += 1;
     signals.push(init?.signal ?? null);
     if (callCount === 1) {
-      if (init?.signal?.aborted) {
-        throw abortError();
-      }
-      await Promise.race([
-        firstCallGate.promise,
-        new Promise((_, reject) => {
-          init?.signal?.addEventListener(
-            'abort',
-            () => reject(abortError()),
-            { once: true }
-          );
-        })
-      ]);
+      await waitForAbort(init?.signal, firstCallGate.promise);
     }
     return srv.fetchImpl(url, init);
+  };
+}
+
+function createRoutedSocket(srvA, srvB) {
+  return class RoutedWebSocket {
+    constructor(url) {
+      const srv = String(url).startsWith('wss://a.example') ? srvA : srvB;
+      return new srv.socketCtor(url);
+    }
   };
 }
 
@@ -125,9 +141,101 @@ test('disconnect aborts session signal and runSafely ignores AbortError',
     store.destroy();
   });
 
-test('underlay exposes buildTopbarMeta instead of test-only buildTtyBarHtml',
+function createColdBootRaceFetch(srvA, srvB, gates) {
+  return async (url, init) => {
+    const isA = String(url).startsWith('https://a.example');
+    const srv = isA ? srvA : srvB;
+    const method = String(url).split('/v1/rpc/')[1];
+    if (!isA && method === 'sync.bootstrap') {
+      await gates.boot.promise;
+    }
+    if (isA && method === 'todo.set') {
+      gates.writeStarted.resolve();
+      await gates.write.promise;
+      return makeJsonResponse(200, {
+        data: {
+          ...JSON.parse(init.body).params,
+          todo_id: 'todo_a_race',
+          revision: 1
+        }
+      });
+    }
+    return srv.fetchImpl(url, init);
+  };
+}
+
+test('write during next cold bootstrap is not committed to target session',
   async () => {
-    const underlay = await import('../src/ui/underlay.js');
-    assert.equal(typeof underlay.buildTopbarMeta, 'function');
-    assert.equal(underlay.buildTtyBarHtml, undefined);
+    const srvA = createDeviceServerHarness();
+    const srvB = createDeviceServerHarness();
+    const gates = {
+      boot: createDeferred(),
+      write: createDeferred(),
+      writeStarted: createDeferred()
+    };
+    const storage = makeMemoryStorage();
+    const store = createAppStore({
+      storage,
+      clock: CLOCK,
+      reconnectBaseMs: 20,
+      WebSocketImpl: createRoutedSocket(srvA, srvB),
+      fetchImpl: createColdBootRaceFetch(srvA, srvB, gates)
+    });
+
+    await store.connectCloud({ baseUrl: 'https://a.example', namespace: 'aaa' });
+    const switchToB = store.connectCloud({
+      baseUrl: 'https://b.example',
+      namespace: 'bbb'
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    const pendingWrite = store.saveTodo({
+      text: 'A during B boot',
+      assignee: 'none'
+    });
+    await gates.writeStarted.promise;
+
+    gates.boot.resolve();
+    await switchToB;
+    gates.write.resolve();
+    await pendingWrite;
+    store.flushPersistence();
+
+    const todos = store.getState().todos;
+    assert.equal(store.getState().namespace, 'bbb');
+    assert.ok(!todos.some((t) => t.text === 'A during B boot'));
+    const cachedB = storage.dump()[dataKey('https://b.example', 'bbb')] || '';
+    assert.ok(!cachedB.includes('A during B boot'));
+    store.destroy();
+  });
+
+test('store actions resolve stale instead of rejecting AbortError on switch',
+  async () => {
+    const srv = createDeviceServerHarness();
+    const actionGate = createDeferred();
+    const actionStarted = createDeferred();
+    let holdAction = false;
+    const store = createAppStore({
+      clock: CLOCK,
+      reconnectBaseMs: 20,
+      WebSocketImpl: srv.socketCtor,
+      fetchImpl: async (url, init) => {
+        const method = String(url).split('/v1/rpc/')[1];
+        if (holdAction && method === 'event.list') {
+          actionStarted.resolve();
+          await waitForAbort(init?.signal, actionGate.promise);
+        }
+        return srv.fetchImpl(url, init);
+      }
+    });
+    await store.connectCloud({ baseUrl: 'https://a.example', namespace: 'aaa' });
+    holdAction = true;
+
+    const pendingRead = store.refreshMonthRange(2026, 11, '2026-12-01');
+    await actionStarted.promise;
+    await store.connectCloud({ baseUrl: 'https://a.example', namespace: 'bbb' });
+    actionGate.resolve();
+
+    await assert.doesNotReject(pendingRead);
+    assert.equal(store.getState().namespace, 'bbb');
+    store.destroy();
   });

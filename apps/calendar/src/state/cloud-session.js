@@ -15,6 +15,7 @@ import {
 import {
   abortCloudSession,
   beginCloudSession,
+  captureCloudSession,
   isCloudSessionCurrent,
   isSessionSignalCurrent
 } from './session-guard.js';
@@ -55,7 +56,7 @@ async function openAndSyncLink(ctx, signal, cursor) {
     }
     throw err;
   }
-  if (!isCloudSessionCurrent(ctx, signal)) {
+  if (!isSessionSignalCurrent(ctx, signal)) {
     return;
   }
   if (ctx.pendingHelloTask) {
@@ -129,7 +130,7 @@ export async function connectCloudSession(ctx, opts) {
       signal
     });
   } catch (err) {
-    if (isCloudSessionCurrent(ctx, signal) &&
+    if (isCloudSessionCurrent(ctx, captureCloudSession(ctx)) &&
         ctx.state.baseUrl === baseUrl && ctx.state.namespace === namespace &&
         ctx.state.identity) {
       ctx.client.scheduleRetry();

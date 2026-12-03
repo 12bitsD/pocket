@@ -42,6 +42,7 @@ import {
 } from './state-cache.js';
 import {
   abortCloudSession,
+  captureCloudSession,
   isCloudSessionCurrent
 } from './session-guard.js';
 import {
@@ -251,10 +252,10 @@ async function resyncCloudSnapshot(ctx) {
   if (ctx.state.mode !== 'cloud' || !ctx.state.identity) {
     return;
   }
-  const signal = ctx.sessionAbort.signal;
-  const snap = await fetchCloudSnapshot(ctx)
+  const session = captureCloudSession(ctx);
+  const snap = await fetchCloudSnapshot(ctx, session)
     .catch(() => null);
-  if (snap && isCloudSessionCurrent(ctx, signal)) {
+  if (snap && isCloudSessionCurrent(ctx, session)) {
     ctx.state = reapplyOfflineOverlay({ ...ctx.state, ...snap });
     notifySubscribers(ctx);
   }
@@ -285,7 +286,7 @@ export function createAppStore(options) {
     lastBootError: null,
     lastBridgeError: null,
     flushingOffline: false,
-    activeFlushSignal: null,
+    activeFlushSession: null,
     flushChain: Promise.resolve(),
     notify: () => notifySubscribers(ctx),
     getPublicState: () => selectPublicState(ctx),

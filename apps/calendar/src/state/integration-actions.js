@@ -1,7 +1,7 @@
 import { CloudRpcError } from '../api/cloud-client.js';
 import { fetchCloudSnapshot } from './cloud-session.js';
 import { reapplyOfflineOverlay } from './offline-flush.js';
-import { isCloudSessionCurrent } from './session-guard.js';
+import { callSessionRpc, captureCloudSession } from './session-guard.js';
 
 const ERR_DEMO_MODE = 'DEMO_MODE';
 
@@ -15,9 +15,9 @@ export async function refreshIntegrationsAction(ctx) {
   if (ctx.state.mode !== 'cloud') {
     return [];
   }
-  const signal = ctx.sessionAbort.signal;
-  const res = await ctx.client.callRpc('integration.list', {});
-  if (!isCloudSessionCurrent(ctx, signal)) {
+  const session = captureCloudSession(ctx);
+  const res = await callSessionRpc(ctx, session, 'integration.list', {});
+  if (!res) {
     return [];
   }
   const integrations = res.integrations || [];
@@ -30,12 +30,17 @@ export async function configureFeishuAction(ctx, spec) {
   if (ctx.state.mode !== 'cloud') {
     throw new CloudRpcError(400, ERR_DEMO_MODE, '请先连接 Pocket Cloud');
   }
-  const signal = ctx.sessionAbort.signal;
-  const updated = await ctx.client.callRpc('integration.feishu.configure', {
-    app_id: String(spec?.appId || '').trim(),
-    app_secret: String(spec?.appSecret || '').trim()
-  });
-  if (!isCloudSessionCurrent(ctx, signal)) {
+  const session = captureCloudSession(ctx);
+  const updated = await callSessionRpc(
+    ctx,
+    session,
+    'integration.feishu.configure',
+    {
+      app_id: String(spec?.appId || '').trim(),
+      app_secret: String(spec?.appSecret || '').trim()
+    }
+  );
+  if (!updated) {
     return updated;
   }
   ctx.state = {
@@ -50,9 +55,11 @@ export async function startFeishuOAuthAction(ctx) {
   if (ctx.state.mode !== 'cloud') {
     throw new CloudRpcError(400, ERR_DEMO_MODE, '请先连接 Pocket Cloud');
   }
-  const signal = ctx.sessionAbort.signal;
-  const res = await ctx.client.callRpc('integration.feishu.auth_url', {});
-  if (!isCloudSessionCurrent(ctx, signal)) {
+  const session = captureCloudSession(ctx);
+  const res = await callSessionRpc(
+    ctx, session, 'integration.feishu.auth_url', {}
+  );
+  if (!res) {
     return res;
   }
   const url = String(res?.auth_url || '');
@@ -69,14 +76,15 @@ export async function syncFeishuNowAction(ctx) {
   if (ctx.state.mode !== 'cloud') {
     throw new CloudRpcError(400, ERR_DEMO_MODE, '请先连接 Pocket Cloud');
   }
-  const signal = ctx.sessionAbort.signal;
-  const identity = ctx.state.identity;
-  const stats = await ctx.client.callRpc('integration.feishu.sync', {});
-  if (!isCloudSessionCurrent(ctx, signal)) {
+  const session = captureCloudSession(ctx);
+  const stats = await callSessionRpc(
+    ctx, session, 'integration.feishu.sync', {}
+  );
+  if (!stats) {
     return stats;
   }
-  const snap = await fetchCloudSnapshot(ctx);
-  if (!isCloudSessionCurrent(ctx, signal)) {
+  const snap = await fetchCloudSnapshot(ctx, session);
+  if (!snap) {
     return stats;
   }
   ctx.state = reapplyOfflineOverlay({ ...ctx.state, ...snap });
@@ -88,9 +96,11 @@ export async function unbindFeishuAction(ctx) {
   if (ctx.state.mode !== 'cloud') {
     throw new CloudRpcError(400, ERR_DEMO_MODE, '请先连接 Pocket Cloud');
   }
-  const signal = ctx.sessionAbort.signal;
-  const updated = await ctx.client.callRpc('integration.feishu.unbind', {});
-  if (!isCloudSessionCurrent(ctx, signal)) {
+  const session = captureCloudSession(ctx);
+  const updated = await callSessionRpc(
+    ctx, session, 'integration.feishu.unbind', {}
+  );
+  if (!updated) {
     return updated;
   }
   ctx.state = {

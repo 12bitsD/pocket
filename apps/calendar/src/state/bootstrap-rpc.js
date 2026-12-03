@@ -3,6 +3,7 @@ import {
   computeDefaultSyncRange,
   localDateIso
 } from '../domain/date-time.js';
+import { callSessionRpc, captureCloudSession } from './session-guard.js';
 
 function inferSource(identity, explicitSource, isNative) {
   if (explicitSource) {
@@ -17,11 +18,14 @@ function inferSource(identity, explicitSource, isNative) {
   return 'web';
 }
 
-async function requireBootstrapSnapshot(ctx, range, callOpts) {
-  const boot = await ctx.client.callRpc('sync.bootstrap', {
-    start_date: range.startDate,
-    end_date: range.endDate
-  }, callOpts);
+async function requireBootstrapSnapshot(ctx, range, callOpts, session) {
+  const params = { start_date: range.startDate, end_date: range.endDate };
+  const boot = session
+    ? await callSessionRpc(ctx, session, 'sync.bootstrap', params)
+    : await ctx.client.callRpc('sync.bootstrap', params, callOpts);
+  if (boot === null && session) {
+    return null;
+  }
   if (!Array.isArray(boot?.events) || !Array.isArray(boot?.todos)) {
     throw new Error('sync.bootstrap returned an invalid snapshot');
   }
@@ -38,10 +42,13 @@ async function requireBootstrapSnapshot(ctx, range, callOpts) {
   };
 }
 
-export async function fetchCloudSnapshot(ctx) {
+export async function fetchCloudSnapshot(
+  ctx,
+  session = captureCloudSession(ctx)
+) {
   const range = computeDefaultSyncRange(localDateIso(0, ctx.clock()));
-  const fast = await requireBootstrapSnapshot(ctx, range);
-  return fast.snapshot;
+  const fast = await requireBootstrapSnapshot(ctx, range, undefined, session);
+  return fast?.snapshot || null;
 }
 
 export async function loadColdBootstrap(ctx, baseUrl, namespace, opts) {
