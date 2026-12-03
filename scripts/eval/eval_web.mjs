@@ -134,7 +134,11 @@ async function verifyAgentWriteSync(baseUrl, namespace, webStore) {
     credential: ''
   });
   assert.equal(saved.agent_id, '@host-eval-agent');
-  assert.equal(saved.name, 'Host Eval Agent Renamed');
+  assert.equal(saved.active, true);
+  const renamed = webStore.getState().agents.find(
+    (agent) => agent.agent_id === saved.agent_id
+  );
+  assert.equal(renamed?.name, 'Host Eval Agent Renamed');
 
   const agentClient = createCloudClient({
     getSession: () => ({ baseUrl, namespace, source: 'agent' })
