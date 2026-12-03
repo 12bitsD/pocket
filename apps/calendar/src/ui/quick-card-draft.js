@@ -128,6 +128,7 @@ export function buildQuickCardModel(state, kind, editId, presetRoute) {
     editId: editId ? String(editId) : null,
     routeMenuOpen: false,
     timeOpen: false,
+    timeTarget: 'start',
     calendarOpen: false,
     moreOpen: shouldOpenMore(kind, draft, existing),
     draft

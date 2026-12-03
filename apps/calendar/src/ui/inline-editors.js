@@ -1,5 +1,12 @@
 import { addDaysIso, escapeHtml } from '../domain/date-time.js';
+import { buildTimeWheelHtml } from './picker-views.js';
 import { buildDateFieldHtml } from './pickers.js';
+
+export const INLINE_TIME_ID = 'inline-time';
+export const INLINE_STEP_ATTR = 'data-inline-step';
+export const INLINE_END_STEP_ATTR = 'data-inline-end-step';
+
+const INLINE_TIME_PRESETS = Object.freeze(['09:00', '14:00', '18:00']);
 
 function buildAlarmDatePickerHtml(draft) {
   if (draft.schedule !== '指定日期' || !draft.showCalendar) {
@@ -13,7 +20,19 @@ function buildAlarmDatePickerHtml(draft) {
   });
 }
 
-export function buildAlarmEditorHtml(draft, todayIso) {
+function buildInlineWheelSlotHtml(edit, activeVal, isEnd) {
+  if (!edit.wheelOpen) {
+    return '';
+  }
+  const wheel = buildTimeWheelHtml(INLINE_TIME_ID, activeVal, {
+    stepAttr: isEnd ? INLINE_END_STEP_ATTR : INLINE_STEP_ATTR,
+    presets: isEnd ? [] : INLINE_TIME_PRESETS
+  });
+  return `<div class="inline-wheel-slot" data-wheel-slot="${INLINE_TIME_ID}">` +
+    `${wheel}</div>`;
+}
+
+export function buildAlarmEditorHtml(draft, todayIso, edit = draft) {
   const tomorrowIso = addDaysIso(todayIso, 1);
   return `<div class="inline-editor">
     <div class="inline-editor-head">
@@ -29,25 +48,43 @@ export function buildAlarmEditorHtml(draft, todayIso) {
     </div>
     ${buildAlarmDatePickerHtml(draft)}
     <div class="stepper-line">
-      <button class="step-chip" type="button" data-inline-step="-15">−15m</button>
-      <span class="stepper-val">${escapeHtml(draft.time_hhmm)}</span>
-      <button class="step-chip" type="button" data-inline-step="15">+15m</button>
+      <button class="step-chip" type="button" ${INLINE_STEP_ATTR}="-15">−15m</button>
+      <button class="stepper-val inline-time-toggle" type="button"
+        data-inline-wheel aria-expanded="${Boolean(edit.wheelOpen)}">` +
+        `<span data-inline-single-label>${escapeHtml(draft.time_hhmm)}</span> ▾</button>
+      <button class="step-chip" type="button" ${INLINE_STEP_ATTR}="15">+15m</button>
       <button class="cmd-primary mini" type="button"
         data-detail-action="alarm-confirm">确定</button>
     </div>
+    ${buildInlineWheelSlotHtml(edit, draft.time_hhmm, false)}
   </div>`;
 }
 
-export function buildTimeEditorHtml(draft) {
-  const endNote = draft.end_hhmm ? ` → ${escapeHtml(draft.end_hhmm)}` : '';
+export function buildTimeEditorHtml(draft, edit = draft) {
+  const isEvent = Boolean(draft.end_hhmm);
+  const target = edit.timeTarget === 'end' && isEvent ? 'end' : 'start';
+  const isEnd = target === 'end';
+  const stepAttr = isEnd ? INLINE_END_STEP_ATTR : INLINE_STEP_ATTR;
+  const activeVal = isEnd ? draft.end_hhmm : draft.time_hhmm;
+  const timeLabel = isEvent
+    ? `<button class="step-chip ${isEnd ? '' : 'on'}" type="button"
+        data-inline-target="start">始 ` +
+        `<span data-inline-start-label>${escapeHtml(draft.time_hhmm)}</span></button>
+      <button class="step-chip ${isEnd ? 'on' : ''}" type="button"
+        data-inline-target="end">终 ` +
+        `<span data-inline-end-label>${escapeHtml(draft.end_hhmm)}</span></button>`
+    : `<button class="stepper-val inline-time-toggle" type="button"
+        data-inline-wheel aria-expanded="${Boolean(edit.wheelOpen)}">` +
+        `<span data-inline-single-label>${escapeHtml(draft.time_hhmm)}</span> ▾</button>`;
   return `<div class="inline-editor">
     <div class="stepper-line">
-      <button class="step-chip" type="button" data-inline-step="-15">−15m</button>
-      <span class="stepper-val">${escapeHtml(draft.time_hhmm)}${endNote}</span>
-      <button class="step-chip" type="button" data-inline-step="15">+15m</button>
+      <button class="step-chip" type="button" ${stepAttr}="-15">−15m</button>
+      ${timeLabel}
+      <button class="step-chip" type="button" ${stepAttr}="15">+15m</button>
       <button class="cmd-primary mini" type="button"
         data-detail-action="time-confirm">保存</button>
     </div>
+    ${buildInlineWheelSlotHtml(edit, activeVal, isEnd)}
   </div>`;
 }
 
@@ -71,10 +108,10 @@ export function buildInlineEditorHtml(kind, item, state, ui) {
     return '';
   }
   if (edit.mode === 'alarm') {
-    return buildAlarmEditorHtml(edit.draft, state.todayIso);
+    return buildAlarmEditorHtml(edit.draft, state.todayIso, edit);
   }
   if (edit.mode === 'time') {
-    return buildTimeEditorHtml(edit.draft);
+    return buildTimeEditorHtml(edit.draft, edit);
   }
   if (edit.mode === 'reminder') {
     return buildReminderEditorHtml(

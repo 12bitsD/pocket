@@ -24,6 +24,7 @@ import {
   syncMoreMenuDom,
   toggleMoreMenu
 } from './ui/extra-handlers.js';
+import { syncInlineTimeWheel } from './ui/inline-time-editor.js';
 import {
   handleDialogClick,
   handleDialogSubmit,
@@ -91,6 +92,7 @@ function renderContentPane(ui, animateClass) {
   const focusSnap = captureActiveInputFocus(ui.doc, content);
   content.innerHTML = renderActivePageHtml(state, ui);
   restoreActiveInputFocus(ui.doc, focusSnap);
+  syncInlineTimeWheel(ui);
   if (anim) {
     content.classList.remove(anim);
     void content.offsetWidth;

@@ -1,11 +1,14 @@
 import {
   addDaysIso,
   localDateTimeMs,
-  minutesToHhmm,
-  toMinutes
+  minutesToHhmm
 } from '../domain/date-time.js';
 import { isRecurringTodo } from '../domain/todo-model.js';
 import { closeMoreMenu } from './extra-handlers.js';
+import {
+  handleInlineWheelPick,
+  INLINE_TIME_CLICK_HANDLERS
+} from './inline-time-editor.js';
 import { buildItemDetailHtml } from './item-detail-view.js';
 import { runSafely, showToast, showUndoToast } from './mobile-ux.js';
 
@@ -108,32 +111,14 @@ function openInlineMode(ui, kind, item, mode) {
       ? { time_hhmm: item.start_hhmm, end_hhmm: item.end_hhmm }
       : { time_hhmm: item.time_hhmm, once_date: item.once_date };
   }
-  ui.inlineEdit = { key, mode, draft };
+  ui.inlineEdit = {
+    key,
+    mode,
+    draft,
+    wheelOpen: mode === 'time',
+    timeTarget: 'start'
+  };
   ui.render();
-}
-
-function stepInlineDraft(ui) {
-  const draft = ui.inlineEdit?.draft;
-  if (!draft) {
-    return;
-  }
-  const delta = Number(draft.stepDelta || 0);
-  if (draft.end_hhmm) {
-    const dur = toMinutes(draft.end_hhmm) - toMinutes(draft.time_hhmm);
-    const nextStart = toMinutes(draft.time_hhmm) + delta;
-    const maxStart = 23 * 60 + 45 - dur;
-    const clamped = Math.max(0, Math.min(maxStart, nextStart));
-    draft.time_hhmm = minutesToHhmm(clamped);
-    draft.end_hhmm = minutesToHhmm(clamped + dur);
-  } else {
-    const total = toMinutes(draft.time_hhmm) + delta;
-    const next = ((total % 1440) + 1440) % 1440;
-    if (draft.once_date && total >= 1440) {
-      draft.once_date = addDaysIso(draft.once_date, 1);
-      draft.schedule = '指定日期';
-    }
-    draft.time_hhmm = minutesToHhmm(next);
-  }
 }
 
 function saveInlineTodoTime(ui, item, btn) {
@@ -210,15 +195,6 @@ function handleSkipNextClick(ui, btn) {
     '已更新跳过状态', { trigger: btn });
 }
 
-function handleStepClick(ui, btn) {
-  if (!ui.inlineEdit?.draft) {
-    return;
-  }
-  ui.inlineEdit.draft.stepDelta = Number(btn.dataset.inlineStep);
-  stepInlineDraft(ui);
-  ui.render();
-}
-
 function handleReminderClick(ui, btn) {
   const { kind, item } = findExpandedItem(ui);
   if (kind !== 'event' || !item) {
@@ -235,7 +211,7 @@ function handleReminderClick(ui, btn) {
 
 const DETAIL_CLICK_HANDLERS = Object.freeze([
   Object.freeze(['[data-skip-next]', handleSkipNextClick]),
-  Object.freeze(['[data-inline-step]', handleStepClick]),
+  ...INLINE_TIME_CLICK_HANDLERS,
   Object.freeze(['[data-inline-reminder]', handleReminderClick]),
   Object.freeze(['[data-alarm-date]', applyAlarmDateClick]),
   Object.freeze(['[data-detail-action]', (ui, btn) => applyDetailAction(
@@ -247,6 +223,9 @@ export function handleItemDetailClick(ui, event) {
   const target = event.target;
   if (!target?.closest || !ui.expandedItemKey) {
     return false;
+  }
+  if (ui.inlineEdit?.wheelOpen && handleInlineWheelPick(ui, event)) {
+    return true;
   }
   for (const [selector, handler] of DETAIL_CLICK_HANDLERS) {
     const btn = target.closest(selector);

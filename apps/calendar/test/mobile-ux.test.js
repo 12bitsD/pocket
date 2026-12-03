@@ -411,9 +411,9 @@ test('steps the custom paper time picker', () => {
   const fakeEvent = {
     target: { closest: (s) => (s === '[data-pick-min-step]' ? stepBtn : null) }
   };
-  const handled = handlePickerClick(
-    root, fakeEvent, '2026-11-27', (tid, val) => changes.push([tid, val])
-  );
+  const handled = handlePickerClick(root, fakeEvent, '2026-11-27', {
+    onChange: (tid, val) => changes.push([tid, val])
+  });
   assert.equal(handled, true);
   assert.equal(timeInput.value, '13:11');
   assert.equal(labelEl.textContent, '13:11');

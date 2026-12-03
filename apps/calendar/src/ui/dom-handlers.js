@@ -5,7 +5,12 @@ import {
   syncComposerWhenSummaryText
 } from './composer-handlers.js';
 import { handleExtraContentClick } from './extra-handlers.js';
-import { handleItemDetailClick, toggleItemExpansion } from './item-detail.js';
+import { INLINE_TIME_ID } from './inline-editors.js';
+import { applyInlineWheelValue } from './inline-time-editor.js';
+import {
+  handleItemDetailClick,
+  toggleItemExpansion
+} from './item-detail.js';
 import {
   runSafely,
   showToast,
@@ -161,16 +166,20 @@ const CLICK_HANDLERS = [
 export function handleContentClick(ui, event) {
   const content = ui.doc.querySelector('#content');
   const todayIso = ui.store.getState().todayIso;
-  const picked = handlePickerClick(content, event, todayIso, (tid, val) => {
-    if (tid === 'quick-time') {
-      ui.composer.time = val;
-      syncComposerWhenSummaryText(content, ui.composer);
-    } else if (tid === 'quick-date') {
-      ui.composer.date = val;
-      syncComposerWhenSummaryText(content, ui.composer);
-    } else if (tid === 'inline-alarm-date' && ui.inlineEdit?.draft) {
-      ui.inlineEdit.draft.once_date = val;
-      ui.render();
+  const picked = handlePickerClick(content, event, todayIso, {
+    onChange: (tid, val) => {
+      if (tid === 'quick-time') {
+        ui.composer.time = val;
+        syncComposerWhenSummaryText(content, ui.composer);
+      } else if (tid === 'quick-date') {
+        ui.composer.date = val;
+        syncComposerWhenSummaryText(content, ui.composer);
+      } else if (tid === 'inline-alarm-date' && ui.inlineEdit?.draft) {
+        ui.inlineEdit.draft.once_date = val;
+        ui.render();
+      } else if (tid === INLINE_TIME_ID) {
+        applyInlineWheelValue(ui, val);
+      }
     }
   });
   if (picked || handleExtraContentClick(ui, event) ||
