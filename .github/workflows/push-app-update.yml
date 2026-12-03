@@ -79,19 +79,6 @@ jobs:
               -f cloud/docker-compose.yml --env-file cloud/.env exec -T \
               -e RELEASE_VERSION='$VERSION' \
               -e RELEASE_NOTES_B64='$NOTES_B64' \
-              pocket-cloud uv run --no-sync python -c '
-          import base64, os, sys, httpx
-          notes = base64.b64decode(os.environ.get("RELEASE_NOTES_B64", "")).decode("utf-8")
-          res = httpx.post(
-              "http://127.0.0.1:8787/v1/app/releases",
-              params={"version": os.environ["RELEASE_VERSION"], "notes": notes},
-              headers={
-                  "Authorization": "Bearer " + os.environ["POCKET_BOOTSTRAP_KEY"],
-                  "Content-Type": "application/vnd.android.package-archive",
-              },
-              content=sys.stdin.buffer.read(),
-              timeout=60.0,
-          )
-          res.raise_for_status()
-          print(res.text)
-          '"
+              -e RELEASE_SCRIPT_B64='aW1wb3J0IGJhc2U2NCwgb3MsIHN5cywgaHR0cHgKbm90ZXMgPSBiYXNlNjQuYjY0ZGVjb2RlKG9zLmVudmlyb24uZ2V0KCJSRUxFQVNFX05PVEVTX0I2NCIsICIiKSkuZGVjb2RlKCJ1dGYtOCIpCnJlcyA9IGh0dHB4LnBvc3QoCiAgICAiaHR0cDovLzEyNy4wLjAuMTo4Nzg3L3YxL2FwcC9yZWxlYXNlcyIsCiAgICBwYXJhbXM9eyJ2ZXJzaW9uIjogb3MuZW52aXJvblsiUkVMRUFTRV9WRVJTSU9OIl0sICJub3RlcyI6IG5vdGVzfSwKICAgIGhlYWRlcnM9ewogICAgICAgICJBdXRob3JpemF0aW9uIjogIkJlYXJlciAiICsgb3MuZW52aXJvblsiUE9DS0VUX0JPT1RTVFJBUF9LRVkiXSwKICAgICAgICAiQ29udGVudC1UeXBlIjogImFwcGxpY2F0aW9uL3ZuZC5hbmRyb2lkLnBhY2thZ2UtYXJjaGl2ZSIsCiAgICB9LAogICAgY29udGVudD1zeXMuc3RkaW4uYnVmZmVyLnJlYWQoKSwKICAgIHRpbWVvdXQ9NjAuMCwKKQpyZXMucmFpc2VfZm9yX3N0YXR1cygpCnByaW50KHJlcy50ZXh0KQ==' \
+              pocket-cloud uv run --no-sync python -c \
+              \"import base64,os;exec(base64.b64decode(os.environ['RELEASE_SCRIPT_B64']))\""
