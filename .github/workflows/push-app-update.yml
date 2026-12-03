@@ -1,0 +1,95 @@
+name: push-app-update
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      notes:
+        type: string
+        required: false
+        default: ''
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Released calendar version (e.g. 0.2.6)'
+        type: string
+        required: true
+      notes:
+        description: 'Update notes shown in the client'
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  push-update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: production
+    env:
+      DEPLOY_HOST: ${{ vars.POCKET_DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.POCKET_DEPLOY_USER }}
+      VERSION: ${{ inputs.version }}
+      NOTES: ${{ inputs.notes }}
+    steps:
+      - name: Validate version and encode notes
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
+            echo "Invalid version: $VERSION" >&2
+            exit 1
+          fi
+          if [[ "${#NOTES}" -gt 500 ]]; then
+            echo "Notes exceed 500 characters" >&2
+            exit 1
+          fi
+      - name: Download official signed APK from GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "calendar-v${VERSION}" \
+            --pattern "pocket-calendar-${VERSION}.apk" --dir /tmp
+          test -s "/tmp/pocket-calendar-${VERSION}.apk"
+      - name: Install SSH credentials
+        env:
+          SSH_KEY: ${{ secrets.POCKET_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.POCKET_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          : "${SSH_KEY:?missing secret POCKET_DEPLOY_SSH_KEY}"
+          : "${KNOWN_HOSTS:?missing secret POCKET_DEPLOY_KNOWN_HOSTS}"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+      - name: Register APK into Pocket Cloud in-app updater
+        run: |
+          NOTES_B64="$(printf '%s' "$NOTES" | base64 | tr -d '\n')"
+          cat "/tmp/pocket-calendar-${VERSION}.apk" | ssh \
+            -o BatchMode=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd /opt/pocket && sudo docker compose \
+              -f cloud/docker-compose.yml --env-file cloud/.env exec -T \
+              -e RELEASE_VERSION='$VERSION' \
+              -e RELEASE_NOTES_B64='$NOTES_B64' \
+              pocket-cloud uv run --no-sync python -c '
+          import base64, os, sys, httpx
+          notes = base64.b64decode(os.environ.get("RELEASE_NOTES_B64", "")).decode("utf-8")
+          res = httpx.post(
+              "http://127.0.0.1:8787/v1/app/releases",
+              params={"version": os.environ["RELEASE_VERSION"], "notes": notes},
+              headers={
+                  "Authorization": "Bearer " + os.environ["POCKET_BOOTSTRAP_KEY"],
+                  "Content-Type": "application/vnd.android.package-archive",
+              },
+              content=sys.stdin.buffer.read(),
+              timeout=60.0,
+          )
+          res.raise_for_status()
+          print(res.text)
+          '"
