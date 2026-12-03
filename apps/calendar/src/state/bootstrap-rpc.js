@@ -47,7 +47,7 @@ export async function fetchCloudSnapshot(ctx) {
 export async function loadColdBootstrap(ctx, baseUrl, namespace, opts) {
   const reqSrc = opts?.source || (ctx.isNative ? 'local' : 'web');
   const range = computeDefaultSyncRange(localDateIso(0, ctx.clock()));
-  const callOpts = { baseUrl, namespace, source: reqSrc };
+  const callOpts = { baseUrl, namespace, source: reqSrc, signal: opts?.signal };
   const fast = await requireBootstrapSnapshot(ctx, range, callOpts);
   return {
     identity: {

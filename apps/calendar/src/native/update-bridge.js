@@ -1,9 +1,6 @@
 import { normalizeBaseUrl } from '../api/cloud-client.js';
 import { escapeHtml } from '../domain/date-time.js';
-import {
-  captureSessionGuard,
-  isSessionGuardCurrent
-} from '../state/session-guard.js';
+import { isCloudSessionCurrent } from '../state/session-guard.js';
 
 export function buildAppUpdateBannerHtml(state) {
   const upd = state.appUpdate;
@@ -85,9 +82,9 @@ export async function applyIncomingRelease(ctx, release) {
   if (!ctx.isNative || !release) {
     return null;
   }
-  const guard = captureSessionGuard(ctx);
+  const signal = ctx.sessionAbort.signal;
   const installed = await ensureInstalledAppInfo(ctx);
-  if (!installed || !isSessionGuardCurrent(ctx, guard)) {
+  if (!installed || !isCloudSessionCurrent(ctx, signal)) {
     return null;
   }
   const nextUpdate = isNewerRelease(installed, release) ? release : null;
@@ -107,13 +104,13 @@ export async function checkAppUpdateAction(ctx) {
   if (ctx.state.mode !== 'cloud') {
     throw new Error('请先连接 Pocket Cloud 后再检查更新');
   }
-  const guard = captureSessionGuard(ctx);
+  const signal = ctx.sessionAbort.signal;
   const installed = await ensureInstalledAppInfo(ctx);
-  if (!isSessionGuardCurrent(ctx, guard)) {
+  if (!isCloudSessionCurrent(ctx, signal)) {
     return { available: false, release: null, installed };
   }
   const release = await ctx.client.fetchLatestApp();
-  if (!isSessionGuardCurrent(ctx, guard)) {
+  if (!isCloudSessionCurrent(ctx, signal)) {
     return { available: false, release: null, installed };
   }
   const newer = installed && isNewerRelease(installed, release)

@@ -12,7 +12,12 @@ import {
   flushOfflineQueue,
   reapplyOfflineOverlay
 } from './offline-flush.js';
-import { captureSessionGuard, isSessionGuardCurrent } from './session-guard.js';
+import {
+  abortCloudSession,
+  beginCloudSession,
+  isCloudSessionCurrent,
+  isSessionSignalCurrent
+} from './session-guard.js';
 import {
   EMPTY_OFFLINE_QUEUE,
   normalizeOfflineQueue
@@ -34,24 +39,23 @@ export function stripSensitiveUrlParams(page) {
   window.history.replaceState({ page }, '', `?page=${page}`);
 }
 
-async function openAndSyncLink(ctx, epoch, cursor) {
+async function openAndSyncLink(ctx, signal, cursor) {
   if (!hasScope(ctx.state.identity, '*')) {
     ctx.state = { ...ctx.state, connectionStatus: 'online' };
     ctx.notify();
     return;
   }
-  const guard = captureSessionGuard(ctx);
   ctx.helloCursor = cursor;
   let ack = null;
   try {
     ack = await ctx.client.connectWs();
   } catch (err) {
-    if (err?.code !== 'SUSPENDED') {
-      throw err;
+    if (!isSessionSignalCurrent(ctx, signal) || err?.code === 'SUSPENDED') {
+      return;
     }
-    return;
+    throw err;
   }
-  if (!isSessionGuardCurrent(ctx, guard)) {
+  if (!isCloudSessionCurrent(ctx, signal)) {
     return;
   }
   if (ctx.pendingHelloTask) {
@@ -103,14 +107,13 @@ function isSameCloudSession(state, baseUrl, namespace) {
 export async function connectCloudSession(ctx, opts) {
   const baseUrl = normalizeBaseUrl(opts?.baseUrl);
   const namespace = normalizeNamespace(opts?.namespace);
-  ctx.sessionEpoch += 1;
-  const epoch = ctx.sessionEpoch;
+  const signal = beginCloudSession(ctx);
   ctx.client.disconnect();
   const same = isSameCloudSession(ctx.state, baseUrl, namespace);
   if (canResumeWarmSession(ctx, opts, same)) {
     ctx.state = { ...ctx.state, mode: 'cloud', connectionStatus: 'connecting' };
     ctx.notify();
-    await openAndSyncLink(ctx, epoch, ctx.state.lastSeq);
+    await openAndSyncLink(ctx, signal, ctx.state.lastSeq);
     return ctx.getPublicState();
   }
   const cachedTarget = same
@@ -121,16 +124,19 @@ export async function connectCloudSession(ctx, opts) {
   // previous namespace. The namespace rides on callOpts instead.
   let boot = null;
   try {
-    boot = await loadColdBootstrap(ctx, baseUrl, namespace, opts);
+    boot = await loadColdBootstrap(ctx, baseUrl, namespace, {
+      ...opts,
+      signal
+    });
   } catch (err) {
-    if (ctx.sessionEpoch === epoch && ctx.state.mode === 'cloud' &&
+    if (isCloudSessionCurrent(ctx, signal) &&
         ctx.state.baseUrl === baseUrl && ctx.state.namespace === namespace &&
         ctx.state.identity) {
       ctx.client.scheduleRetry();
     }
     throw err;
   }
-  if (ctx.sessionEpoch !== epoch) {
+  if (!isSessionSignalCurrent(ctx, signal)) {
     return ctx.getPublicState();
   }
   const cursor = applyColdSessionState(ctx, {
@@ -140,7 +146,7 @@ export async function connectCloudSession(ctx, opts) {
     cachedTarget
   });
   ctx.notify();
-  await openAndSyncLink(ctx, epoch, cursor);
+  await openAndSyncLink(ctx, signal, cursor);
   return ctx.getPublicState();
 }
 
@@ -172,7 +178,7 @@ export function handleHelloAckSession(ctx, ack) {
 }
 
 export function disconnectCloudSession(ctx) {
-  ctx.sessionEpoch += 1;
+  abortCloudSession(ctx);
   ctx.syncBuffer = null;
   ctx.pendingHelloTask = null;
   ctx.client.disconnect();

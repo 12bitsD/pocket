@@ -40,7 +40,10 @@ import {
   createSelectorCache,
   selectPublicState
 } from './state-cache.js';
-import { captureSessionGuard, isSessionGuardCurrent } from './session-guard.js';
+import {
+  abortCloudSession,
+  isCloudSessionCurrent
+} from './session-guard.js';
 import {
   refreshMonthRangeAction,
   removeEventAction,
@@ -83,7 +86,8 @@ function attachStoreClient(ctx, options) {
       baseUrl: ctx.state.baseUrl,
       namespace: ctx.state.namespace,
       source: ctx.state.identity?.source || (ctx.isNative ? 'local' : 'web'),
-      lastSeq: ctx.helloCursor ?? ctx.state.lastSeq
+      lastSeq: ctx.helloCursor ?? ctx.state.lastSeq,
+      signal: ctx.sessionAbort.signal
     }),
     onSyncFrame: (frame) => {
       if (ctx.state.mode !== 'cloud') {
@@ -169,7 +173,7 @@ function buildStoreApi(ctx) {
       return () => ctx.listeners.delete(fn);
     },
     destroy: () => {
-      ctx.sessionEpoch += 1;
+      abortCloudSession(ctx);
       ctx.unbindPower?.();
       ctx.persistence.dispose();
       ctx.alarmBridge?.destroy();
@@ -204,8 +208,10 @@ function buildStoreApi(ctx) {
 function handleBootFailure(ctx, err) {
   ctx.lastBootError = err;
   if (ctx.state.mode !== 'cloud' ||
+      err?.name === 'AbortError' ||
       err?.code === 'SUSPENDED' ||
-      err?.code === 'DISCONNECTED') {
+      err?.code === 'DISCONNECTED' ||
+      err?.code === 'SUPERSEDED') {
     return;
   }
   if (err?.status === 401 || err?.status === 403) {
@@ -245,10 +251,10 @@ async function resyncCloudSnapshot(ctx) {
   if (ctx.state.mode !== 'cloud' || !ctx.state.identity) {
     return;
   }
-  const guard = captureSessionGuard(ctx);
+  const signal = ctx.sessionAbort.signal;
   const snap = await fetchCloudSnapshot(ctx)
     .catch(() => null);
-  if (snap && isSessionGuardCurrent(ctx, guard)) {
+  if (snap && isCloudSessionCurrent(ctx, signal)) {
     ctx.state = reapplyOfflineOverlay({ ...ctx.state, ...snap });
     notifySubscribers(ctx);
   }
@@ -272,14 +278,14 @@ export function createAppStore(options) {
     alarmBridge: null,
     updatePlugin: options?.nativeAlarmPlugin ||
       globalThis?.Capacitor?.Plugins?.PocketAlarm || null,
-    sessionEpoch: 0,
+    sessionAbort: new AbortController(),
     helloCursor: null,
     syncBuffer: null,
     pendingHelloTask: null,
     lastBootError: null,
     lastBridgeError: null,
     flushingOffline: false,
-    activeFlushGuard: null,
+    activeFlushSignal: null,
     flushChain: Promise.resolve(),
     notify: () => notifySubscribers(ctx),
     getPublicState: () => selectPublicState(ctx),

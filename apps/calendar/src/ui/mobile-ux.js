@@ -75,7 +75,9 @@ export function runSafely(ui, promise, okMessage, opts) {
       return res;
     })
     .catch((err) => {
-      showToast(ui, err?.message || '操作失败');
+      if (err?.name !== 'AbortError') {
+        showToast(ui, err?.message || '操作失败');
+      }
       return null;
     })
     .finally(() => {

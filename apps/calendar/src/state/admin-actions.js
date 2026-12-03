@@ -1,13 +1,13 @@
-import { captureSessionGuard, isSessionGuardCurrent } from './session-guard.js';
+import { isCloudSessionCurrent } from './session-guard.js';
 import { hasScope } from './sync-reducer.js';
 
 export async function refreshAdminLists(ctx) {
   if (ctx.state.mode !== 'cloud' || !hasScope(ctx.state.identity, '*')) {
     return;
   }
-  const guard = captureSessionGuard(ctx);
+  const signal = ctx.sessionAbort.signal;
   const agRes = await ctx.client.callRpc('agent.list', {});
-  if (!isSessionGuardCurrent(ctx, guard)) {
+  if (!isCloudSessionCurrent(ctx, signal)) {
     return;
   }
   ctx.state = {
@@ -49,9 +49,9 @@ export async function saveAgentAction(ctx, draft) {
     ctx.notify();
     return { agent_id: spec.agent_id, active: true };
   }
-  const guard = captureSessionGuard(ctx);
+  const signal = ctx.sessionAbort.signal;
   const res = await ctx.client.callRpc('agent.set', spec);
-  if (!isSessionGuardCurrent(ctx, guard)) {
+  if (!isCloudSessionCurrent(ctx, signal)) {
     return res;
   }
   await refreshAdminLists(ctx);
@@ -60,9 +60,9 @@ export async function saveAgentAction(ctx, draft) {
 
 export async function revokeAgentAction(ctx, agentId) {
   if (ctx.state.mode === 'cloud') {
-    const guard = captureSessionGuard(ctx);
+    const signal = ctx.sessionAbort.signal;
     await ctx.client.callRpc('agent.revoke', { agent_id: agentId });
-    if (!isSessionGuardCurrent(ctx, guard)) {
+    if (!isCloudSessionCurrent(ctx, signal)) {
       return;
     }
     await refreshAdminLists(ctx);

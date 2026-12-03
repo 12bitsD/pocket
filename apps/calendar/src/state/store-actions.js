@@ -16,9 +16,8 @@ import {
 import { buildTodoSetParams } from '../domain/todo-model.js';
 import { flushOfflineQueue } from './offline-flush.js';
 import {
-  captureSessionGuard,
-  isCurrentSessionFlushActive,
-  isSessionGuardCurrent
+  isCloudSessionCurrent,
+  isCurrentSessionFlushActive
 } from './session-guard.js';
 import {
   isOfflineFallbackError,
@@ -83,7 +82,7 @@ function runOfflinePath(ctx, spec) {
 }
 
 async function runCloudWriteWithOffline(ctx, spec) {
-  const guard = captureSessionGuard(ctx);
+  const signal = ctx.sessionAbort.signal;
   if (shouldBypassRpcOffline(ctx, spec.entityType, spec.entityId)) {
     return { stale: false, ...runOfflinePath(ctx, spec) };
   }
@@ -91,9 +90,10 @@ async function runCloudWriteWithOffline(ctx, spec) {
     const value = await callWriteWithConflictSync(
       ctx, spec.method, spec.params
     );
-    return { stale: !isSessionGuardCurrent(ctx, guard), offline: false, value };
+    const stale = !isCloudSessionCurrent(ctx, signal);
+    return { stale, offline: false, value };
   } catch (err) {
-    if (!isSessionGuardCurrent(ctx, guard)) {
+    if (!isCloudSessionCurrent(ctx, signal)) {
       return { stale: true, offline: false, value: null };
     }
     if (isOfflineFallbackError(ctx, err)) {
@@ -228,13 +228,13 @@ export async function triggerAgentTodoAction(ctx, todoId) {
     throw new CloudRpcError(400, 'DEMO_MODE', 'Connect Pocket Cloud first');
   }
   const id = String(todoId);
-  const guard = captureSessionGuard(ctx);
+  const signal = ctx.sessionAbort.signal;
   const result = await ctx.client.callRpc('todo.trigger', { todo_id: id });
-  if (!isSessionGuardCurrent(ctx, guard)) {
+  if (!isCloudSessionCurrent(ctx, signal)) {
     return result;
   }
   const tdRes = await ctx.client.callRpc('todo.list', {});
-  if (!isSessionGuardCurrent(ctx, guard)) {
+  if (!isCloudSessionCurrent(ctx, signal)) {
     return result;
   }
   ctx.state = {
@@ -278,13 +278,13 @@ export async function refreshMonthRangeAction(ctx, monthSpec) {
   if (!canRead || shouldBypassRpcOffline(ctx, 'event', null)) {
     return;
   }
-  const guard = captureSessionGuard(ctx);
+  const signal = ctx.sessionAbort.signal;
   const range = computeMonthFetchRange(targetYear, targetMonth);
   const res = await ctx.client.callRpc('event.list', {
     start_date: range.startDate,
     end_date: range.endDate
   });
-  if (!isSessionGuardCurrent(ctx, guard)) {
+  if (!isCloudSessionCurrent(ctx, signal)) {
     return;
   }
   ctx.state = {

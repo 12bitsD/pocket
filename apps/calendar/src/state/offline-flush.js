@@ -13,9 +13,8 @@ import {
   replaceEntityItem
 } from './offline-queue.js';
 import {
-  captureSessionGuard,
-  isCurrentSessionFlushActive,
-  isSessionGuardCurrent
+  isCloudSessionCurrent,
+  isCurrentSessionFlushActive
 } from './session-guard.js';
 import {
   deleteByRevision,
@@ -106,11 +105,11 @@ function sendRawReceiptFrame(ctx, rec) {
 }
 
 async function sendLiveReceiptOrFallback(ctx, rec) {
-  const guard = captureSessionGuard(ctx);
+  const signal = ctx.sessionAbort.signal;
   try {
     return await sendRawReceiptFrame(ctx, rec);
   } catch (err) {
-    if (!isSessionGuardCurrent(ctx, guard)) {
+    if (!isCloudSessionCurrent(ctx, signal)) {
       return { type: 'STALE_SESSION', status: rec.status };
     }
     if (isOfflineFallbackError(ctx, err)) {
@@ -210,12 +209,12 @@ function applyRpcFlushResult(ctx, item, res) {
   }
 }
 
-async function flushNextMutation(ctx, item, stats, guard) {
+async function flushNextMutation(ctx, item, stats, signal) {
   let res = null;
   try {
     res = await ctx.client.callRpc(item.method, item.params);
   } catch (err) {
-    if (!isSessionGuardCurrent(ctx, guard)) {
+    if (!isCloudSessionCurrent(ctx, signal)) {
       stats.stale = true;
       return 'pause';
     }
@@ -226,7 +225,7 @@ async function flushNextMutation(ctx, item, stats, guard) {
     dropQueueEntry(ctx, 'mutation', item);
     return 'continue';
   }
-  if (!isSessionGuardCurrent(ctx, guard)) {
+  if (!isCloudSessionCurrent(ctx, signal)) {
     stats.stale = true;
     return 'pause';
   }
@@ -237,8 +236,8 @@ async function flushNextMutation(ctx, item, stats, guard) {
   return 'continue';
 }
 
-async function flushNextReceipt(ctx, rec, stats, guard) {
-  if (!isSessionGuardCurrent(ctx, guard)) {
+async function flushNextReceipt(ctx, rec, stats, signal) {
+  if (!isCloudSessionCurrent(ctx, signal)) {
     stats.stale = true;
     return 'pause';
   }
@@ -249,7 +248,7 @@ async function flushNextReceipt(ctx, rec, stats, guard) {
   try {
     await sendRawReceiptFrame(ctx, rec);
   } catch (err) {
-    if (!isSessionGuardCurrent(ctx, guard)) {
+    if (!isCloudSessionCurrent(ctx, signal)) {
       stats.stale = true;
       return 'pause';
     }
@@ -259,7 +258,7 @@ async function flushNextReceipt(ctx, rec, stats, guard) {
     dropQueueEntry(ctx, 'receipt', rec);
     return 'continue';
   }
-  if (!isSessionGuardCurrent(ctx, guard)) {
+  if (!isCloudSessionCurrent(ctx, signal)) {
     stats.stale = true;
     return 'pause';
   }
@@ -270,18 +269,18 @@ async function flushNextReceipt(ctx, rec, stats, guard) {
   return 'continue';
 }
 
-async function drainOfflineQueueItems(ctx, stats, guard) {
+async function drainOfflineQueueItems(ctx, stats, signal) {
   while (hasPendingOfflineItems(ctx.state.offlineQueue)) {
-    if (!isSessionGuardCurrent(ctx, guard) ||
+    if (!isCloudSessionCurrent(ctx, signal) ||
         ctx.state.connectionStatus !== 'online') {
-      stats.stale = !isSessionGuardCurrent(ctx, guard);
+      stats.stale = !isCloudSessionCurrent(ctx, signal);
       return;
     }
     const q = normalizeOfflineQueue(ctx.state.offlineQueue);
     const nextMut = q.mutations[0] || null;
     const step = nextMut
-      ? await flushNextMutation(ctx, nextMut, stats, guard)
-      : await flushNextReceipt(ctx, q.receipts[0], stats, guard);
+      ? await flushNextMutation(ctx, nextMut, stats, signal)
+      : await flushNextReceipt(ctx, q.receipts[0], stats, signal);
     if (step === 'pause') {
       return;
     }
@@ -294,22 +293,22 @@ export function flushOfflineQueue(ctx) {
     return Promise.resolve();
   }
   const runFlush = async () => {
-    const guard = captureSessionGuard(ctx);
-    if (!isSessionGuardCurrent(ctx, guard) ||
+    const signal = ctx.sessionAbort.signal;
+    if (!isCloudSessionCurrent(ctx, signal) ||
         ctx.state.connectionStatus !== 'online') {
       return;
     }
     const stats = { hadConflictOrMissing: false, stale: false };
     ctx.flushingOffline = true;
-    ctx.activeFlushGuard = guard;
+    ctx.activeFlushSignal = signal;
     try {
-      await drainOfflineQueueItems(ctx, stats, guard);
+      await drainOfflineQueueItems(ctx, stats, signal);
     } finally {
-      if (ctx.activeFlushGuard === guard) {
+      if (ctx.activeFlushSignal === signal) {
         ctx.flushingOffline = false;
-        ctx.activeFlushGuard = null;
+        ctx.activeFlushSignal = null;
       }
-      if (!stats.stale && isSessionGuardCurrent(ctx, guard)) {
+      if (!stats.stale && isCloudSessionCurrent(ctx, signal)) {
         ctx.state = reapplyOfflineOverlay(ctx.state);
         ctx.notify();
       }

@@ -18,7 +18,7 @@ import {
 } from '../../apps/calendar/src/ui/settings-view.js';
 import { renderTodoView } from '../../apps/calendar/src/ui/todo-view.js';
 import {
-  buildTtyBarHtml
+  buildTopbarMeta
 } from '../../apps/calendar/src/ui/underlay.js';
 import { verifyNativeMobileOfflineFlush } from './eval_mobile_web.mjs';
 import { countHero, waitForStore } from './eval_web_utils.mjs';
@@ -215,7 +215,8 @@ async function runHostWebEval(baseUrl, bootstrapToken) {
   try {
     await webStore.connectCloud({ baseUrl, namespace, source: 'web' });
     assert.equal(webStore.getState().connectionStatus, 'online');
-    assert.ok(buildTtyBarHtml(webStore.getState()).statHtml.includes('ONLINE'));
+    const topbar = buildTopbarMeta(webStore.getState());
+    assert.ok(topbar.statusText.includes('ONLINE'));
 
     await verifyEventsAndViews(webStore);
     await verifyNamespaceLockAndReceipt(

@@ -103,6 +103,10 @@ async function executeRpc(ctx, method, params, callOpts) {
   const session = ctx.getSession();
   const baseUrl = normalizeBaseUrl(callOpts?.baseUrl ?? session.baseUrl);
   const init = buildRpcInit(method, params, session, callOpts);
+  const signal = callOpts?.signal ?? session.signal;
+  if (signal) {
+    init.signal = signal;
+  }
   const res = await ctx.fetchImpl(`${baseUrl}/v1/rpc/${method}`, init);
   const payload = await parseJsonSafe(res);
   if (!res.ok) {
@@ -122,7 +126,8 @@ async function executeGetLatestApp(ctx) {
   }
   const res = await ctx.fetchImpl(`${baseUrl}/v1/app/latest`, {
     method: 'GET',
-    headers
+    headers,
+    signal: session.signal
   });
   const payload = await parseJsonSafe(res);
   if (!res.ok) {

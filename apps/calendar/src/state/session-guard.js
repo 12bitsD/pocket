@@ -1,25 +1,27 @@
-export function captureSessionGuard(ctx) {
-  return {
-    epoch: ctx.sessionEpoch,
-    baseUrl: ctx.state.baseUrl,
-    namespace: ctx.state.namespace
-  };
+export function beginCloudSession(ctx) {
+  ctx.sessionAbort.abort();
+  ctx.sessionAbort = new AbortController();
+  return ctx.sessionAbort.signal;
 }
 
-export function isSessionGuardCurrent(ctx, guard) {
+export function abortCloudSession(ctx) {
+  ctx.sessionAbort.abort();
+}
+
+export function isSessionSignalCurrent(ctx, signal) {
   return Boolean(
-    guard &&
-      ctx.sessionEpoch === guard.epoch &&
-      ctx.state.mode === 'cloud' &&
-      ctx.state.baseUrl === guard.baseUrl &&
-      ctx.state.namespace === guard.namespace
+    signal && !signal.aborted && ctx.sessionAbort.signal === signal
   );
 }
 
+export function isCloudSessionCurrent(ctx, signal) {
+  return isSessionSignalCurrent(ctx, signal) && ctx.state.mode === 'cloud';
+}
+
 export function isCurrentSessionFlushActive(ctx) {
-  if (!ctx.flushingOffline) {
-    return false;
-  }
-  return !ctx.activeFlushGuard ||
-    isSessionGuardCurrent(ctx, ctx.activeFlushGuard);
+  return Boolean(
+    ctx.flushingOffline &&
+      ctx.activeFlushSignal &&
+      isCloudSessionCurrent(ctx, ctx.activeFlushSignal)
+  );
 }
