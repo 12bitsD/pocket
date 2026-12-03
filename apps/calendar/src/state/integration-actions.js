@@ -75,7 +75,7 @@ export async function syncFeishuNowAction(ctx) {
   if (!isSessionGuardCurrent(ctx, guard)) {
     return stats;
   }
-  const snap = await fetchCloudSnapshot(ctx, identity);
+  const snap = await fetchCloudSnapshot(ctx);
   if (!isSessionGuardCurrent(ctx, guard)) {
     return stats;
   }

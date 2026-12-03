@@ -6,7 +6,10 @@ import {
   parseInlineTags
 } from '../src/domain/todo-model.js';
 import { createAppStore } from '../src/state/app-store.js';
-import { buildTodoDialogHtml } from '../src/ui/dialogs.js';
+import {
+  buildQuickCardHtml,
+  openQuickCard
+} from '../src/ui/quick-card.js';
 import { renderSettingsView } from '../src/ui/settings-view.js';
 import { renderTodoView } from '../src/ui/todo-view.js';
 
@@ -32,9 +35,16 @@ test('parses inline #tags, stacks todo decks, and edits tags', async () => {
   assert.ok(filtered.includes('准备周会材料'));
   assert.equal(filtered.includes('早起晨间洗漱与出发准备'), false);
 
-  const editHtml = buildTodoDialogHtml(store.getState(), saved.todo_id);
-  assert.ok(editHtml.includes('id="td-tags"'));
-  assert.ok(editHtml.includes('data-dialog-tag="工作" aria-pressed="true"'));
+  const quickCardUi = {
+    store,
+    doc: { querySelector: () => null },
+    quickCard: null,
+    render: () => {}
+  };
+  openQuickCard(quickCardUi, 'todo', saved.todo_id);
+  const editHtml = buildQuickCardHtml(quickCardUi);
+  assert.ok(editHtml.includes('id="qc-tags"'));
+  assert.ok(editHtml.includes('value="工作 项目"'));
   store.destroy();
 });
 

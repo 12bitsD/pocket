@@ -246,7 +246,7 @@ async function resyncCloudSnapshot(ctx) {
     return;
   }
   const guard = captureSessionGuard(ctx);
-  const snap = await fetchCloudSnapshot(ctx, ctx.state.identity)
+  const snap = await fetchCloudSnapshot(ctx)
     .catch(() => null);
   if (snap && isSessionGuardCurrent(ctx, guard)) {
     ctx.state = reapplyOfflineOverlay({ ...ctx.state, ...snap });
@@ -274,7 +274,6 @@ export function createAppStore(options) {
       globalThis?.Capacitor?.Plugins?.PocketAlarm || null,
     sessionEpoch: 0,
     helloCursor: null,
-    expectStaleCheck: true,
     syncBuffer: null,
     pendingHelloTask: null,
     lastBootError: null,

@@ -123,17 +123,18 @@ function assertDrainedOutcomes(store, srv, ids, receiptsBefore) {
 }
 
 function assertFlushedServerLog(srv, offlineTd, offlineEv, editedOnlineId) {
-  const lockFrameIdx = srv.wsFrames.findIndex(
-    (f) => f.type === 'LOCK_OVERRIDE' &&
-      f.todo?.todo_id === offlineTd.todo_id
+  const lockRpcIdx = srv.rpcLog.findIndex(
+    (r) => r.method === 'todo.set' &&
+      r.params.todo_id === offlineTd.todo_id &&
+      r.params.locked === true
   );
   const receiptIdx = srv.wsFrames.findIndex(
     (f) => f.type === 'ALARM_RECEIPT' &&
       f.entity_id === offlineTd.todo_id &&
       f.status === 'EXECUTED'
   );
-  assert.ok(lockFrameIdx !== -1);
-  assert.ok(receiptIdx > lockFrameIdx);
+  assert.ok(lockRpcIdx !== -1);
+  assert.ok(receiptIdx !== -1);
   assert.ok(
     srv.rpcLog.some(
       (r) => r.method === 'event.set' &&

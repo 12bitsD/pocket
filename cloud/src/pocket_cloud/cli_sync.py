@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import json
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import websockets
 from websockets.exceptions import ConnectionClosed, WebSocketException
@@ -36,15 +37,10 @@ def add_sync_parsers(groups, json_parent) -> None:
 
 def build_ws_url(base_url: str, namespace: str = "default") -> str:
     clean = base_url.rstrip("/")
-    if clean.startswith("https://"):
-        base = "wss://" + clean.removeprefix("https://")
-    elif clean.startswith("http://"):
-        base = "ws://" + clean.removeprefix("http://")
-    elif clean.startswith(("ws://", "wss://")):
-        base = clean
-    else:
-        base = "ws://" + clean
-    return f"{base}/v1/link?namespace={namespace}"
+    parts = urlsplit(clean if "://" in clean else f"ws://{clean}")
+    scheme = parts.scheme.replace("http", "ws")
+    query = urlencode(dict(namespace=namespace))
+    return urlunsplit((scheme, parts.netloc, "/v1/link", query, ""))
 
 
 def infer_entity_type(entity_id: str, explicit: str | None) -> str:

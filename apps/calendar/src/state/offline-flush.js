@@ -213,9 +213,7 @@ function applyRpcFlushResult(ctx, item, res) {
 async function flushNextMutation(ctx, item, stats, guard) {
   let res = null;
   try {
-    res = item.kind === 'lock_override'
-      ? await ctx.client.sendWsFrame({ type: 'LOCK_OVERRIDE', todo: item.todo })
-      : await ctx.client.callRpc(item.method, item.params);
+    res = await ctx.client.callRpc(item.method, item.params);
   } catch (err) {
     if (!isSessionGuardCurrent(ctx, guard)) {
       stats.stale = true;
@@ -280,8 +278,7 @@ async function drainOfflineQueueItems(ctx, stats, guard) {
       return;
     }
     const q = normalizeOfflineQueue(ctx.state.offlineQueue);
-    const nextLock = q.mutations.find((m) => m.kind === 'lock_override');
-    const nextMut = nextLock || q.mutations[0] || null;
+    const nextMut = q.mutations[0] || null;
     const step = nextMut
       ? await flushNextMutation(ctx, nextMut, stats, guard)
       : await flushNextReceipt(ctx, q.receipts[0], stats, guard);

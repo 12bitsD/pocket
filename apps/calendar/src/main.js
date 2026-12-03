@@ -15,9 +15,7 @@ import {
 } from './ui/agenda-month-view.js';
 import {
   buildAgentDialogHtml,
-  buildEventDialogHtml,
-  buildFeishuDialogHtml,
-  buildTodoDialogHtml
+  buildFeishuDialogHtml
 } from './ui/dialogs.js';
 import {
   buildInitialUiState,
@@ -29,7 +27,6 @@ import {
 import {
   handleDialogClick,
   handleDialogSubmit,
-  syncEventEndOnStartEdit,
   updateFormDialogDom
 } from './ui/dialog-handlers.js';
 import { handleComposerFocus } from './ui/composer-handlers.js';
@@ -66,8 +63,6 @@ const KEY_PAGE_MAP = Object.freeze({
 });
 
 const DIALOG_FOCUS_SELECTOR = Object.freeze({
-  event: '#ev-title',
-  todo: '#td-text',
   agent: '#ag-id',
   feishu: '#fsh-app-id'
 });
@@ -138,7 +133,7 @@ function openDialogWith(ui, kind, title, html) {
   form.dataset.kind = kind;
   ui.doc.querySelector('#dialog-title').textContent = title;
   form.innerHTML = html;
-  updateFormDialogDom(form, ui.store.getState().todayIso);
+  updateFormDialogDom(form);
   if (typeof dialog.showModal === 'function') {
     dialog.showModal();
   } else {
@@ -152,10 +147,8 @@ function openDialogWith(ui, kind, title, html) {
 }
 
 const MODAL_SPECS = Object.freeze({
-  todo: ['todo', '新建 Todo', '编辑 Todo 与唤醒对象', buildTodoDialogHtml],
   agent: ['agent', '绑定外部 Agent', '编辑外部 Agent', buildAgentDialogHtml],
-  feishu: ['feishu', '配置飞书日历', '配置飞书日历', buildFeishuDialogHtml],
-  event: ['event', '新建日程', '编辑日程', buildEventDialogHtml]
+  feishu: ['feishu', '配置飞书日历', '配置飞书日历', buildFeishuDialogHtml]
 });
 
 function openModalByKind(ui, kind, editId) {
@@ -269,9 +262,8 @@ function bindPaneAndFormEvents(ui) {
   content.addEventListener('click', (ev) => handleContentClick(ui, ev));
   content.addEventListener('toggle', (ev) => handleFoldToggle(ui, ev), true);
   const form = doc.querySelector('#active-form');
-  const syncDom = (ev) => {
-    syncEventEndOnStartEdit(form, ev);
-    updateFormDialogDom(form, store.getState().todayIso);
+  const syncDom = () => {
+    updateFormDialogDom(form);
   };
   form.addEventListener('input', syncDom);
   form.addEventListener('change', syncDom);

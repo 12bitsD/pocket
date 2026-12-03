@@ -9,7 +9,6 @@ import {
 } from '../src/api/cloud-client.js';
 import { createAppStore } from '../src/state/app-store.js';
 import { stripSensitiveUrlParams } from '../src/state/cloud-session.js';
-import { loadNamespaceState } from '../src/state/sync-reducer.js';
 import {
   createDeviceServerHarness,
   makeJsonResponse,
@@ -329,19 +328,26 @@ test('namespace cache is scoped by normalized base URL', async () => {
     (st) => st.offlineQueue.mutations.length === 0,
     'A queue flushed'
   );
-  srvA.sockets.at(-1).send(JSON.stringify({
-    type: 'LOCK_OVERRIDE',
-    todo: {
-      todo_id: 'todo_locked_a',
-      text: 'A locked',
-      assignee: '@me',
-      schedule_kind: 'once',
-      time_hhmm: '09:00',
-      once_date: '2026-11-24',
-      enabled: true,
-      revision: 1
-    }
-  }));
+  srvA.sockets.at(-1).emit('message', {
+    data: JSON.stringify({
+      type: 'SYNC_PUSH',
+      seq: 2,
+      entity_type: 'todo',
+      entity_id: 'todo_locked_a',
+      action: 'upsert',
+      revision: 1,
+      payload: {
+        todo_id: 'todo_locked_a',
+        text: 'A locked',
+        assignee: '@me',
+        schedule_kind: 'once',
+        time_hhmm: '09:00',
+        once_date: '2026-11-24',
+        enabled: true,
+        revision: 1
+      }
+    })
+  });
   await waitForStore(
     store,
     (st) => st.lastSeq > 1,
@@ -359,35 +365,6 @@ test('namespace cache is scoped by normalized base URL', async () => {
   assert.ok(dump[dataKey('https://b.example', 'same')]);
   store.destroy();
 });
-
-test('legacy namespace cache migrates only for the linked endpoint pair',
-  () => {
-    const storage = makeMemoryStorage();
-    storage.setItem('pocket.calendar.link.v1', JSON.stringify({
-      mode: 'cloud',
-      baseUrl: 'https://a.example',
-      namespace: 'bbb',
-      theme: 'white'
-    }));
-    storage.setItem('pocket.calendar.ns.v1.bbb', JSON.stringify({
-      lastSeq: 9,
-      offlineQueue: { mutations: [], receipts: [] }
-    }));
-
-    assert.equal(
-      loadNamespaceState(storage, 'https://a.example', 'aaa'),
-      null
-    );
-    const migrated = loadNamespaceState(
-      storage,
-      'https://a.example',
-      'bbb'
-    );
-    assert.equal(migrated.lastSeq, 9);
-    assert.equal(storage.dump()['pocket.calendar.ns.v1.bbb'], undefined);
-    assert.ok(storage.dump()[dataKey('https://a.example', 'bbb')]);
-  });
-
 
 test('namespace or cloud URL params are stripped independently', () => {
   const originalWindow = globalThis.window;

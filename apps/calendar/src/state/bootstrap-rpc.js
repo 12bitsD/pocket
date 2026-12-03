@@ -3,7 +3,6 @@ import {
   computeDefaultSyncRange,
   localDateIso
 } from '../domain/date-time.js';
-import { hasScope } from './sync-reducer.js';
 
 function inferSource(identity, explicitSource, isNative) {
   if (explicitSource) {
@@ -18,45 +17,13 @@ function inferSource(identity, explicitSource, isNative) {
   return 'web';
 }
 
-function queryEventSnapshot(ctx, identity, range, callOpts) {
-  if (!hasScope(identity, 'event.read')) {
-    return Promise.resolve({ events: [] });
-  }
-  return ctx.client.callRpc('event.list', {
+async function requireBootstrapSnapshot(ctx, range, callOpts) {
+  const boot = await ctx.client.callRpc('sync.bootstrap', {
     start_date: range.startDate,
     end_date: range.endDate
   }, callOpts);
-}
-
-function queryTodoSnapshot(ctx, identity, callOpts) {
-  if (!hasScope(identity, 'todo.read')) {
-    return Promise.resolve({ todos: [] });
-  }
-  return ctx.client.callRpc('todo.list', {}, callOpts);
-}
-
-export function queryAdminSnapshots(ctx, identity, callOpts) {
-  if (!hasScope(identity, '*')) {
-    return Promise.resolve({ agents: [] });
-  }
-  return ctx.client.callRpc('agent.list', {}, callOpts);
-}
-
-async function tryBootstrapSnapshot(ctx, range, callOpts) {
-  let boot = null;
-  try {
-    boot = await ctx.client.callRpc('sync.bootstrap', {
-      start_date: range.startDate,
-      end_date: range.endDate
-    }, callOpts);
-  } catch (err) {
-    if (err?.code !== 'METHOD_NOT_FOUND') {
-      throw err;
-    }
-    boot = null;
-  }
   if (!Array.isArray(boot?.events) || !Array.isArray(boot?.todos)) {
-    return null;
+    throw new Error('sync.bootstrap returned an invalid snapshot');
   }
   return {
     identity: boot.identity || null,
@@ -71,49 +38,24 @@ async function tryBootstrapSnapshot(ctx, range, callOpts) {
   };
 }
 
-export async function fetchLegacySnapshot(ctx, identity, range, callOpts) {
-  const [evRes, tdRes, agRes] = await Promise.all([
-    queryEventSnapshot(ctx, identity, range, callOpts),
-    queryTodoSnapshot(ctx, identity, callOpts),
-    queryAdminSnapshots(ctx, identity, callOpts)
-  ]);
-  return {
-    masterEvents: extractMasterEvents(evRes.events || []),
-    todos: tdRes.todos || [],
-    agents: agRes.agents || []
-  };
-}
-
-export async function fetchCloudSnapshot(ctx, identity) {
+export async function fetchCloudSnapshot(ctx) {
   const range = computeDefaultSyncRange(localDateIso(0, ctx.clock()));
-  const fast = await tryBootstrapSnapshot(ctx, range);
-  if (fast) {
-    return fast.snapshot;
-  }
-  return fetchLegacySnapshot(ctx, identity, range);
+  const fast = await requireBootstrapSnapshot(ctx, range);
+  return fast.snapshot;
 }
 
 export async function loadColdBootstrap(ctx, baseUrl, namespace, opts) {
   const reqSrc = opts?.source || (ctx.isNative ? 'local' : 'web');
   const range = computeDefaultSyncRange(localDateIso(0, ctx.clock()));
   const callOpts = { baseUrl, namespace, source: reqSrc };
-  const fast = await tryBootstrapSnapshot(ctx, range, callOpts);
-  if (fast?.identity) {
-    return {
-      identity: {
-        ...fast.identity,
-        source: inferSource(fast.identity, opts?.source, ctx.isNative)
-      },
-      snapshot: fast.snapshot,
-      latestSeq: fast.latestSeq,
-      hasLatestSeq: fast.hasLatestSeq
-    };
-  }
-  const statusData = await ctx.client.callRpc('auth.status', {}, callOpts);
-  const identity = {
-    ...statusData,
-    source: inferSource(statusData, opts?.source, ctx.isNative)
+  const fast = await requireBootstrapSnapshot(ctx, range, callOpts);
+  return {
+    identity: {
+      ...fast.identity,
+      source: inferSource(fast.identity, opts?.source, ctx.isNative)
+    },
+    snapshot: fast.snapshot,
+    latestSeq: fast.latestSeq,
+    hasLatestSeq: fast.hasLatestSeq
   };
-  const snapshot = await fetchLegacySnapshot(ctx, identity, range, callOpts);
-  return { identity, snapshot, latestSeq: 0, hasLatestSeq: false };
 }

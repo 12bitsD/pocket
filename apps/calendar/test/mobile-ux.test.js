@@ -14,15 +14,6 @@ import {
   renderAgendaView,
   renderMonthView
 } from '../src/ui/agenda-month-view.js';
-import {
-  buildEventDialogHtml,
-  buildTodoDialogHtml
-} from '../src/ui/dialogs.js';
-import {
-  handleDialogClick,
-  syncEventEndOnStartEdit,
-  updateFormDialogDom
-} from '../src/ui/dialog-handlers.js';
 import { handleComposerFocus } from '../src/ui/composer-handlers.js';
 import {
   stepCalendarRange,
@@ -30,6 +21,10 @@ import {
 } from '../src/ui/dom-handlers.js';
 import { handleAppBack } from '../src/ui/mobile-ux.js';
 import { handlePickerClick } from '../src/ui/pickers.js';
+import {
+  buildQuickCardHtml,
+  openQuickCard
+} from '../src/ui/quick-card.js';
 import { renderSettingsView } from '../src/ui/settings-view.js';
 import { renderTodoView } from '../src/ui/todo-view.js';
 import {
@@ -175,20 +170,7 @@ test('navigates Android/mobile back stack from dialog -> settings -> agenda',
     store.destroy();
   });
 
-test('auto-advances end time on start edit and toggles secret inputs', () => {
-  const startEl = { value: '14:30' };
-  const endEl = { value: '11:00' };
-  const form = {
-    querySelector: (sel) => {
-      if (sel === '#ev-start') {
-        return startEl;
-      }
-      return sel === '#ev-end' ? endEl : null;
-    }
-  };
-  syncEventEndOnStartEdit(form, { target: { id: 'ev-start' } });
-  assert.equal(endEl.value, '15:30');
-
+test('toggles secret inputs', () => {
   const secretInput = { type: 'password' };
   const toggleBtn = { dataset: { toggleSecret: 'ag-key' }, textContent: '显示' };
   const box = {
@@ -329,56 +311,19 @@ test('renders empty states, past-event retreat, and offline queue badges',
     store.destroy();
   });
 
-test('normalizes uppercase mobile @Agent handles and applies duration chips',
-  async () => {
-    const store = createAppStore({
-      clock: () => new Date(2026, 10, 24, 9, 0, 0)
-    });
-    const saved = await store.saveAgent({
-      agentId: '  @Work-Mobile-Bot  ',
-      name: 'Mobile Bot',
-      endpointUrl: 'https://bot.example.com',
-      credential: 'sec_1'
-    });
-    assert.equal(saved.agent_id, '@work-mobile-bot');
-
-    const startEl = { value: '13:15' };
-    const endEl = { value: '14:15' };
-    const previewEl = { innerHTML: '' };
-    const form = {
-      dataset: { kind: 'event' },
-      querySelector: (sel) => {
-        if (sel === '#ev-start') {
-          return startEl;
-        }
-        if (sel === '#ev-end') {
-          return endEl;
-        }
-        if (sel === '#cli-preview') {
-          return previewEl;
-        }
-        return null;
-      }
-    };
-    const ui = {
-      doc: {
-        querySelector: (sel) => (sel === '#active-form' ? form : { close() {} })
-      },
-      store,
-      editingId: null
-    };
-    const durBtn = { dataset: { durMins: '120' } };
-    handleDialogClick(ui, {
-      target: { closest: (s) => (s === '[data-dur-mins]' ? durBtn : null) }
-    });
-    assert.equal(endEl.value, '15:15');
-    assert.ok(previewEl.innerHTML.includes('13:15..15:15'));
-
-    endEl.value = '12:00';
-    updateFormDialogDom(form, '2026-11-24');
-    assert.ok(previewEl.innerHTML.includes('13:15..13:45 (自动顺延 +30m)'));
-    store.destroy();
+test('normalizes uppercase mobile @Agent handles', async () => {
+  const store = createAppStore({
+    clock: () => new Date(2026, 10, 24, 9, 0, 0)
   });
+  const saved = await store.saveAgent({
+    agentId: '  @Work-Mobile-Bot  ',
+    name: 'Mobile Bot',
+    endpointUrl: 'https://bot.example.com',
+    credential: 'sec_1'
+  });
+  assert.equal(saved.agent_id, '@work-mobile-bot');
+  store.destroy();
+});
 
 function selectorZIndex(css, className) {
   let zIndex = 0;
@@ -435,9 +380,15 @@ test('uses custom paper time/date pickers with no native OS pickers', () => {
     clock: () => new Date(2026, 10, 27, 13, 15, 0)
   });
   const st = store.getState();
+  const quickCardUi = {
+    store,
+    doc: { querySelector: () => null },
+    quickCard: null,
+    render: () => {}
+  };
+  openQuickCard(quickCardUi, 'event', null);
   const views = [
-    buildEventDialogHtml(st, null),
-    buildTodoDialogHtml(st, null),
+    buildQuickCardHtml(quickCardUi),
     renderTodoView(st)
   ];
   for (const html of views) {
@@ -463,10 +414,6 @@ test('uses custom paper time/date pickers with no native OS pickers', () => {
   assert.equal(timeInput.value, '13:11');
   assert.equal(labelEl.textContent, '13:11');
   assert.deepEqual(changes, [['ev-start', '13:11']]);
-  assert.ok(
-    views[0].includes('</div>\n      <div class="picker-slot"'),
-    'time picker slots must sit full-width below range row'
-  );
   store.destroy();
 });
 

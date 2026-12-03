@@ -30,51 +30,108 @@ from .todo_trigger import trigger_todo
 from .tokens import create_token, list_tokens, revoke_token
 from .validators import require_text
 
-PUBLIC_METHODS = ("pairing.claim",)
-# Management surface keeps requiring a bearer token; everything else is
-# reachable with just a namespace (no-auth mode chosen by the operator).
-BEARER_REQUIRED_METHODS = (
-    "pairing.create",
-    "token.create",
-    "token.list",
-    "token.revoke",
-)
-READ_METHODS = (
-    "auth.status",
-    "sync.bootstrap",
-    "token.list",
-    "agent.list",
-    "integration.list",
-    "event.list",
-    "todo.list",
-)
-STANDALONE_WRITE_METHODS = ("todo.trigger", "integration.feishu.sync")
-ADMIN_METHODS = (
-    "pairing.create",
-    "token.create",
-    "token.list",
-    "token.revoke",
-    "agent.set",
-    "agent.list",
-    "agent.revoke",
-    "integration.list",
-    "integration.feishu.configure",
-    "integration.feishu.auth_url",
-    "integration.feishu.sync",
-    "integration.feishu.unbind",
-)
-SCOPED_METHODS = MappingProxyType(
+
+def auth_status(ctx, conn, identity, params) -> dict:
+    return dict(
+        kind=identity.kind,
+        label=identity.label,
+        scopes=identity.scopes,
+    )
+
+
+@dataclass(frozen=True)
+class RpcRoute:
+    handler: object
+    auth: str = "namespace"
+    tx: str = "write"
+    scope: str | None = None
+    admin: bool = False
+
+
+def _route(handler, **kwargs) -> RpcRoute:
+    return RpcRoute(handler=handler, **kwargs)
+
+
+# Single dispatch source: every RPC method declares its handler, auth
+# level, transaction mode, optional scope, and admin flag here.
+ROUTES = MappingProxyType(
     {
-        "event.list": "event.read",
-        "event.set": "event.write",
-        "event.delete": "event.write",
-        "todo.list": "todo.read",
-        "todo.set": "todo.write",
-        "todo.toggle": "todo.write",
-        "todo.delete": "todo.write",
-        "todo.trigger": "todo.write",
+        "pairing.claim": _route(claim_pairing, auth="public"),
+        "pairing.create": _route(create_pairing, auth="bearer", admin=True),
+        "token.create": _route(create_token, auth="bearer", admin=True),
+        "token.list": _route(list_tokens, auth="bearer", tx="read",
+                             admin=True),
+        "token.revoke": _route(revoke_token, auth="bearer", admin=True),
+        "auth.status": _route(auth_status, tx="read"),
+        "sync.bootstrap": _route(bootstrap_snapshot, tx="read"),
+        "agent.list": _route(list_agents, tx="read", admin=True),
+        "agent.set": _route(set_agent, admin=True),
+        "agent.revoke": _route(revoke_agent, admin=True),
+        "integration.list": _route(list_integrations, tx="read", admin=True),
+        "integration.feishu.configure": _route(configure_feishu, admin=True),
+        "integration.feishu.auth_url": _route(create_feishu_auth_url,
+                                              admin=True),
+        "integration.feishu.sync": _route(sync_feishu_rpc, tx="standalone",
+                                          admin=True),
+        "integration.feishu.unbind": _route(unbind_feishu, admin=True),
+        "event.list": _route(list_events, tx="read", scope="event.read"),
+        "event.set": _route(set_event, scope="event.write"),
+        "event.delete": _route(delete_event, scope="event.write"),
+        "todo.list": _route(list_todos, tx="read", scope="todo.read"),
+        "todo.set": _route(set_todo, scope="todo.write"),
+        "todo.toggle": _route(toggle_todo, scope="todo.write"),
+        "todo.delete": _route(delete_todo, scope="todo.write"),
+        "todo.trigger": _route(trigger_todo, tx="standalone",
+                               scope="todo.write"),
     }
 )
+
+
+def parse_source(body: dict) -> str | None:
+    source = body.get("source")
+    if source is None:
+        return None
+    if not isinstance(source, str) or source not in VALID_SOURCES:
+        raise RpcError(
+            422, "INVALID_SOURCE", "source must be local, web, or agent"
+        )
+    return source
+
+
+def check_permissions(route: RpcRoute, identity) -> None:
+    if route.auth == "public":
+        return
+    if identity is None:
+        raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
+    if "*" in identity.scopes:
+        return
+    if route.admin:
+        raise RpcError(403, "FORBIDDEN", "Personal token required")
+    if route.scope is not None and route.scope not in identity.scopes:
+        raise RpcError(
+            403, "FORBIDDEN", "Missing required scope: %s" % route.scope
+        )
+
+
+def extract_bearer_token(
+    route: RpcRoute, authorization: str | None
+) -> str | None:
+    if isinstance(authorization, str) and authorization.strip():
+        if not authorization.startswith("Bearer "):
+            # Never silently degrade a malformed credential to the
+            # anonymous namespace identity.
+            raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
+        return authorization.removeprefix("Bearer ")
+    if route.auth == "bearer":
+        raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
+    return None
+
+
+def extract_params(body: dict) -> dict:
+    params = body.get("params", dict())
+    if not isinstance(params, dict):
+        raise RpcError(422, "INVALID_PARAMS", "params must be an object")
+    return params
 
 
 @dataclass(frozen=True)
@@ -94,91 +151,6 @@ class Call:
     params: dict
 
 
-def auth_status(ctx, conn, identity, params) -> dict:
-    return dict(
-        kind=identity.kind,
-        label=identity.label,
-        scopes=identity.scopes,
-    )
-
-
-HANDLERS = MappingProxyType(
-    dict(
-        (
-            ("agent.set", set_agent),
-            ("agent.list", list_agents),
-            ("agent.revoke", revoke_agent),
-            ("integration.list", list_integrations),
-            ("integration.feishu.configure", configure_feishu),
-            ("integration.feishu.auth_url", create_feishu_auth_url),
-            ("integration.feishu.sync", sync_feishu_rpc),
-            ("integration.feishu.unbind", unbind_feishu),
-            ("auth.status", auth_status),
-            ("sync.bootstrap", bootstrap_snapshot),
-            ("pairing.create", create_pairing),
-            ("pairing.claim", claim_pairing),
-            ("token.create", create_token),
-            ("token.list", list_tokens),
-            ("token.revoke", revoke_token),
-            ("event.list", list_events),
-            ("event.set", set_event),
-            ("event.delete", delete_event),
-            ("todo.list", list_todos),
-            ("todo.set", set_todo),
-            ("todo.toggle", toggle_todo),
-            ("todo.delete", delete_todo),
-            ("todo.trigger", trigger_todo),
-        )
-    )
-)
-
-
-def parse_source(body: dict) -> str | None:
-    source = body.get("source")
-    if source is None:
-        return None
-    if not isinstance(source, str) or source not in VALID_SOURCES:
-        raise RpcError(
-            422, "INVALID_SOURCE", "source must be local, web, or agent"
-        )
-    return source
-
-
-def check_permissions(method: str, identity) -> None:
-    if method in PUBLIC_METHODS:
-        return
-    if identity is None:
-        raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
-    if "*" in identity.scopes:
-        return
-    if method in ADMIN_METHODS:
-        raise RpcError(403, "FORBIDDEN", "Personal token required")
-    required_scope = SCOPED_METHODS.get(method)
-    if required_scope is not None and required_scope not in identity.scopes:
-        raise RpcError(
-            403, "FORBIDDEN", "Missing required scope: %s" % required_scope
-        )
-
-
-def extract_bearer_token(method: str, authorization: str | None) -> str | None:
-    if isinstance(authorization, str) and authorization.strip():
-        if not authorization.startswith("Bearer "):
-            # Never silently degrade a malformed credential to the
-            # anonymous namespace identity.
-            raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
-        return authorization.removeprefix("Bearer ")
-    if method in BEARER_REQUIRED_METHODS:
-        raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
-    return None
-
-
-def extract_params(body: dict) -> dict:
-    params = body.get("params", dict())
-    if not isinstance(params, dict):
-        raise RpcError(422, "INVALID_PARAMS", "params must be an object")
-    return params
-
-
 async def resolve_call(ctx, conn, req: RawRpcRequest) -> Call:
     raw_id = await authenticate_raw_conn(conn, req.raw_token)
     if raw_id is None and req.raw_token is not None:
@@ -193,22 +165,23 @@ async def resolve_call(ctx, conn, req: RawRpcRequest) -> Call:
         # Anonymous namespace identities must opt in to the advisory
         # local source; the safe default is web.
         identity = namespace_identity(req.namespace, req.source or "web")
-    check_permissions(req.method, identity)
+    check_permissions(ROUTES[req.method], identity)
     return Call(ctx, req.method, identity, extract_params(req.body))
 
 
 async def dispatch(ctx, method, body, *, authorization, namespace):
-    if method not in HANDLERS:
+    route = ROUTES.get(method)
+    if route is None:
         raise RpcError(404, "METHOD_NOT_FOUND", "Unknown RPC method")
     source = parse_source(body)
-    raw_token = extract_bearer_token(method, authorization)
+    raw_token = extract_bearer_token(route, authorization)
     req = RawRpcRequest(method, body, source, raw_token, namespace)
-    if method in READ_METHODS:
+    if route.tx == "read":
         async with ctx.pool.connection() as conn:
             call = await resolve_call(ctx, conn, req)
             data = await call_handler(call, conn)
         return dict(data=data)
-    if method in STANDALONE_WRITE_METHODS:
+    if route.tx == "standalone":
         return await dispatch_standalone_write(ctx, req)
     try:
         return await dispatch_write(ctx, req)
@@ -220,28 +193,19 @@ async def dispatch(ctx, method, body, *, authorization, namespace):
 
 
 async def call_handler(call: Call, conn):
-    handler = HANDLERS[call.method]
+    handler = ROUTES[call.method].handler
     result = handler(call.ctx, conn, call.identity, call.params)
     return await result if hasattr(result, "__await__") else result
 
 
-def prepare_idempotency(
-    call: Call, body: dict, declared_source: str | None
-) -> tuple[str, str]:
+def prepare_idempotency(call: Call, body: dict) -> tuple[str, str]:
     request_id = require_text(
         body.get("request_id"), "REQUEST_ID_REQUIRED", "request_id is required"
     )
-    token_id = call.identity.token_id if call.identity is not None else None
-    # namespace is intentionally NOT hashed: the (namespace, method,
-    # request_id) primary key already isolates replays per namespace, and
-    # keeping it out of the payload preserves replay of idempotency rows
-    # written before namespaces existed (default namespace).
-    # Likewise the hash keeps the legacy "local" default for requests
-    # that declare no source; the identity's effective source (web for
-    # anonymous namespace identities) is a permission concern only.
     payload = dict(
-        token_id=token_id,
-        source=declared_source or "local",
+        namespace=call.identity.namespace,
+        token_id=call.identity.token_id,
+        source=call.identity.source,
         params=call.params,
     )
     return request_id, hash_payload(payload)
@@ -271,9 +235,7 @@ async def dispatch_write(ctx, req: RawRpcRequest) -> dict:
     response = None
     async with ctx.write_tx() as tx:
         call = await resolve_call(ctx, tx, req)
-        request_id, payload_hash = prepare_idempotency(
-            call, req.body, req.source
-        )
+        request_id, payload_hash = prepare_idempotency(call, req.body)
         cached = await replay_response(
             tx,
             namespace=call.identity.namespace,
@@ -315,9 +277,7 @@ async def run_standalone_write_locked(ctx, req: RawRpcRequest) -> dict:
     payload_hash = ""
     async with ctx.write_tx() as tx:
         call = await resolve_call(ctx, tx, req)
-        request_id, payload_hash = prepare_idempotency(
-            call, req.body, req.source
-        )
+        request_id, payload_hash = prepare_idempotency(call, req.body)
         cached = await replay_response(
             tx,
             namespace=call.identity.namespace,
@@ -327,7 +287,7 @@ async def run_standalone_write_locked(ctx, req: RawRpcRequest) -> dict:
         )
         if cached is not None:
             return cached
-    handler = HANDLERS[call.method]
+    handler = ROUTES[call.method].handler
     data = await handler(ctx, call.identity, call.params)
     response = dict(data=data)
     entry = dict(hash=payload_hash, response=response)

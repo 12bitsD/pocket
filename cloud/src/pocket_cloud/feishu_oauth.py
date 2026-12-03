@@ -130,15 +130,13 @@ async def create_feishu_auth_url(ctx, conn, identity, params) -> dict:
         )
     raw_state = f"fsh_{secrets.token_urlsafe(24)}"
     expires_at = ctx.clock() + timedelta(minutes=10)
-    return_to = str(params.get("return_to") or "").strip()[:256]
     await conn.execute(
         "INSERT INTO oauth_states (state_hash, namespace, provider,"
-        " return_to, expires_at) VALUES (%s, %s, %s, %s, %s)",
+        " expires_at) VALUES (%s, %s, %s, %s)",
         (
             hash_secret(raw_state),
             identity.namespace,
             PROVIDER_FEISHU,
-            return_to,
             expires_at,
         ),
     )

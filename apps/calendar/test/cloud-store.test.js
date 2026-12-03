@@ -7,7 +7,16 @@ import { createAppStore } from '../src/state/app-store.js';
 function createMemoryStorage(initialObj) {
   const map = new Map();
   if (initialObj) {
-    map.set('pocket.calendar.state.v4', JSON.stringify(initialObj));
+    map.set('pocket.calendar.link.v1', JSON.stringify({
+      mode: 'cloud',
+      baseUrl: 'http://127.0.0.1:8787',
+      namespace: 'default',
+      theme: 'white'
+    }));
+    map.set(
+      'pocket.calendar.ns.v2.http%3A%2F%2F127.0.0.1%3A8787.default',
+      JSON.stringify(initialObj)
+    );
   }
   return {
     getItem: (key) => (map.has(key) ? map.get(key) : null),
@@ -24,9 +33,16 @@ function makeJsonRes(status, payload) {
 }
 
 function routeMockRpc(method, body, state) {
-  if (method === 'auth.status') {
+  if (method === 'sync.bootstrap') {
     return makeJsonRes(200, {
-      data: { kind: 'web', label: 'UnitWeb', scopes: ['*'] }
+      data: {
+        identity: { kind: 'web', label: 'UnitWeb', scopes: ['*'] },
+        latest_seq: state.serverSeq,
+        events: state.eventsPayload,
+        todos: state.todosPayload,
+        agents: state.agentsPayload,
+        integrations: []
+      }
     });
   }
   if (method === 'event.list') {
@@ -36,17 +52,7 @@ function routeMockRpc(method, body, state) {
     return makeJsonRes(200, { data: { todos: state.todosPayload } });
   }
   if (method === 'agent.list') {
-    return makeJsonRes(200, {
-      data: {
-        agents: [{
-          agent_id: '@bot',
-          name: 'Bot',
-          endpoint_url: 'https://bot.example.com',
-          active: true,
-          updated_at: ''
-        }]
-      }
-    });
+    return makeJsonRes(200, { data: { agents: state.agentsPayload } });
   }
   if (method === 'todo.set' && body.params.todo_id === 'todo_locked') {
     state.todosPayload = [{
@@ -116,6 +122,13 @@ function createMockHarness(initialSeq) {
   const rpcCalls = [];
   const state = {
     serverSeq: initialSeq ?? 10,
+    agentsPayload: [{
+      agent_id: '@bot',
+      name: 'Bot',
+      endpoint_url: 'https://bot.example.com',
+      active: true,
+      updated_at: ''
+    }],
     eventsPayload: [{
       event_id: 'evt_1',
       event_date: '2026-11-24',
@@ -243,7 +256,7 @@ test('refreshes on 409 conflict with server-authoritative todo', async () => {
   store.destroy();
 });
 
-test('recovers from latest_seq reset and halts on 4401 revoke', async () => {
+test('applies delete push over stale cache, halts on 4401', async () => {
   const harness = createMockHarness(3);
   harness.state.eventsPayload = [];
   const storage = createMemoryStorage({
@@ -275,7 +288,19 @@ test('recovers from latest_seq reset and halts on 4401 revoke', async () => {
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(store.getState().namespace, 'default');
   assert.equal(store.getState().lastSeq, 3);
+  harness.sockets.at(-1).emit('message', {
+    data: JSON.stringify({
+      type: 'SYNC_PUSH',
+      seq: 4,
+      entity_type: 'event',
+      entity_id: 'stale_ev',
+      action: 'delete',
+      revision: 10
+    })
+  });
+  await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(store.getState().masterEvents.length, 0);
+  assert.equal(store.getState().lastSeq, 4);
 
   const countBefore = harness.sockets.length;
   harness.sockets.at(-1).emit('close', { code: 4401, reason: 'Revoked' });

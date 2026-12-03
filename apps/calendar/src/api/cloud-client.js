@@ -57,9 +57,13 @@ export function normalizeBaseUrl(rawUrl) {
 
 export function buildWsUrl(baseUrl, namespace) {
   const clean = normalizeBaseUrl(baseUrl);
-  const wsBase = clean.replace(/^http/i, 'ws');
-  const ns = encodeURIComponent(namespace || '');
-  return `${wsBase}/v1/link?namespace=${ns}`;
+  if (!clean) {
+    throw new CloudRpcError(400, 'INVALID_URL', 'Cloud URL must be http(s)');
+  }
+  const url = new URL('/v1/link', clean);
+  url.protocol = url.protocol.replace('http', 'ws');
+  url.searchParams.set('namespace', namespace || '');
+  return url.toString();
 }
 
 function makeRequestId() {

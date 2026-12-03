@@ -48,35 +48,6 @@ function nsState(state, namespace) {
   return state.namespaces[key];
 }
 
-function handleLockOverrideFrame(ws, msg, state, ns) {
-  ns.seq += 1;
-  const saved = {
-    ...msg.todo,
-    locked: true,
-    alarm_status: msg.todo.assignee === '@me' ? 'QUEUED' : 'NONE',
-    revision: 1
-  };
-  ns.todos.push(saved);
-  ws.emit('message', {
-    data: JSON.stringify({
-      type: 'SYNC_PUSH',
-      seq: ns.seq,
-      entity_type: 'todo',
-      entity_id: saved.todo_id,
-      action: 'upsert',
-      revision: 1,
-      payload: saved
-    })
-  });
-  ws.emit('message', {
-    data: JSON.stringify({
-      type: 'OVERRIDE_ACK',
-      todo_id: saved.todo_id,
-      revision: 1
-    })
-  });
-}
-
 function handleAlarmReceiptFrame(ws, msg, state, ns) {
   const td = ns.todos.find((t) => t.todo_id === msg.entity_id);
   const invalidTodo = msg.entity_type === 'todo' &&
@@ -115,10 +86,6 @@ function replyMockSocketFrame(ws, msg, state, namespace) {
         replayed: 0
       })
     });
-    return;
-  }
-  if (msg.type === 'LOCK_OVERRIDE') {
-    handleLockOverrideFrame(ws, msg, state, ns);
     return;
   }
   if (msg.type === 'ALARM_RECEIPT') {
@@ -170,7 +137,14 @@ function createFakeSocketClass(sockets, wsFrames, state) {
 }
 
 const MOCK_RPC_HANDLERS = Object.freeze({
-  'auth.status': () => ({ kind: 'device', label: 'Pixel8', scopes: ['*'] }),
+  'sync.bootstrap': (params, ns) => ({
+    identity: { kind: 'namespace', label: 'default', scopes: ['*'] },
+    latest_seq: ns.seq,
+    events: ns.events,
+    todos: ns.todos,
+    agents: [],
+    integrations: []
+  }),
   'event.list': (params, ns) => ({ events: ns.events }),
   'todo.list': (params, ns) => ({ todos: ns.todos }),
   'agent.list': () => ({ agents: [] }),

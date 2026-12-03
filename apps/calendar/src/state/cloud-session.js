@@ -6,11 +6,7 @@ import {
   dateViewPatch,
   localDateIso
 } from '../domain/date-time.js';
-import {
-  fetchCloudSnapshot,
-  loadColdBootstrap,
-  queryAdminSnapshots
-} from './bootstrap-rpc.js';
+import { loadColdBootstrap } from './bootstrap-rpc.js';
 import { createDemoSeed } from './demo-seed.js';
 import {
   flushOfflineQueue,
@@ -29,9 +25,7 @@ import {
   parseUrlBootstrap
 } from './sync-reducer.js';
 
-export { fetchCloudSnapshot, queryAdminSnapshots };
-
-const SKIP_HISTORY_SEQ = Number.MAX_SAFE_INTEGER;
+export { fetchCloudSnapshot } from './bootstrap-rpc.js';
 
 export function stripSensitiveUrlParams(page) {
   if (typeof window === 'undefined' || !window.history?.replaceState) {
@@ -40,15 +34,14 @@ export function stripSensitiveUrlParams(page) {
   window.history.replaceState({ page }, '', `?page=${page}`);
 }
 
-async function openAndSyncLink(ctx, epoch, cursorSpec) {
+async function openAndSyncLink(ctx, epoch, cursor) {
   if (!hasScope(ctx.state.identity, '*')) {
     ctx.state = { ...ctx.state, connectionStatus: 'online' };
     ctx.notify();
     return;
   }
   const guard = captureSessionGuard(ctx);
-  ctx.helloCursor = cursorSpec.cursor;
-  ctx.expectStaleCheck = cursorSpec.checkReset;
+  ctx.helloCursor = cursor;
   let ack = null;
   try {
     ack = await ctx.client.connectWs();
@@ -100,11 +93,7 @@ function applyColdSessionState(ctx, { auth, boot, same, cachedTarget }) {
     ...boot.snapshot
   };
   ctx.state = reapplyOfflineOverlay(baseState);
-  const cursor = boot.hasLatestSeq || same ? initSeq : SKIP_HISTORY_SEQ;
-  return {
-    cursor,
-    checkReset: same && prevSeq > 0 && !boot.hasLatestSeq
-  };
+  return initSeq;
 }
 
 function isSameCloudSession(state, baseUrl, namespace) {
@@ -121,10 +110,7 @@ export async function connectCloudSession(ctx, opts) {
   if (canResumeWarmSession(ctx, opts, same)) {
     ctx.state = { ...ctx.state, mode: 'cloud', connectionStatus: 'connecting' };
     ctx.notify();
-    await openAndSyncLink(ctx, epoch, {
-      cursor: ctx.state.lastSeq,
-      checkReset: true
-    });
+    await openAndSyncLink(ctx, epoch, ctx.state.lastSeq);
     return ctx.getPublicState();
   }
   const cachedTarget = same
@@ -147,39 +133,15 @@ export async function connectCloudSession(ctx, opts) {
   if (ctx.sessionEpoch !== epoch) {
     return ctx.getPublicState();
   }
-  const cursorSpec = applyColdSessionState(ctx, {
+  const cursor = applyColdSessionState(ctx, {
     auth: { baseUrl, namespace },
     boot,
     same,
     cachedTarget
   });
   ctx.notify();
-  await openAndSyncLink(ctx, epoch, cursorSpec);
+  await openAndSyncLink(ctx, epoch, cursor);
   return ctx.getPublicState();
-}
-
-async function runResetResync(ctx, ack, epoch) {
-  ctx.syncBuffer = [];
-  let snap = null;
-  try {
-    snap = await fetchCloudSnapshot(ctx, ctx.state.identity);
-  } finally {
-    const buffered = ctx.syncBuffer || [];
-    ctx.syncBuffer = null;
-    if (snap && ctx.sessionEpoch === epoch && ctx.state.mode === 'cloud') {
-      const baseState = {
-        ...ctx.state,
-        ...snap,
-        lastSeq: ack.latest_seq,
-        connectionStatus: 'online'
-      };
-      ctx.state = reapplyOfflineOverlay(applySyncBatch(baseState, buffered));
-      ctx.notify();
-    }
-  }
-  if (ctx.sessionEpoch === epoch && ctx.state.mode === 'cloud') {
-    await flushOfflineQueue(ctx);
-  }
 }
 
 function trackPendingHelloTask(ctx, promise) {
@@ -196,14 +158,7 @@ export function handleHelloAckSession(ctx, ack) {
   if (ctx.state.mode !== 'cloud' || !ctx.state.identity) {
     return Promise.resolve();
   }
-  const isReset = Boolean(ctx.expectStaleCheck) && ack.reset;
-  ctx.expectStaleCheck = true;
   ctx.helloCursor = null;
-  if (isReset) {
-    return trackPendingHelloTask(
-      ctx, runResetResync(ctx, ack, ctx.sessionEpoch)
-    );
-  }
   const baseState = {
     ...ctx.state,
     lastSeq: ack.latest_seq,

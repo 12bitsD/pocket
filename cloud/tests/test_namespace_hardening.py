@@ -1,12 +1,10 @@
 import asyncio
 import json
 
-from psycopg.types.json import Jsonb
 
 from helpers import run_loopback_server
 from pocket_cloud.context import AppContext
 from pocket_cloud.crypto import hash_secret
-from pocket_cloud.rpc import hash_payload
 
 BOOTSTRAP = "test-bootstrap-key"
 BOOTSTRAP_TOKEN_ID = f"tok_bootstrap_{hash_secret(BOOTSTRAP)[:16]}"
@@ -180,94 +178,3 @@ def test_standalone_lock_key_includes_namespace():
     )
     assert lock_a is lock_a2
     assert lock_a is not lock_b
-
-
-async def test_legacy_idempotency_hash_replays_in_default_namespace(
-    client, app,
-):
-    params = dict(text="legacy replay")
-    legacy_hash = hash_payload(
-        dict(token_id=BOOTSTRAP_TOKEN_ID, source="local", params=params)
-    )
-    planted = dict(
-        data=dict(todo_id="todo_legacy", text="legacy replay", revision=7)
-    )
-    async with app.state.ctx.pool.connection() as conn:
-        await conn.execute(
-            "INSERT INTO idempotency (namespace, method, request_id,"
-            " payload_hash, response_body) VALUES ('default', 'todo.set',"
-            " 'legacy-req-1', %s, %s)",
-            (legacy_hash, Jsonb(planted)),
-        )
-
-    replay = await post_raw(
-        client,
-        "todo.set",
-        dict(params=params, request_id="legacy-req-1"),
-        {"Authorization": f"Bearer {BOOTSTRAP}"},
-    )
-    assert replay.status_code == 200
-    assert replay.json()["data"]["todo_id"] == "todo_legacy"
-    assert replay.json()["data"]["revision"] == 7
-    # The replay must not have executed the write.
-    listed = await post_raw(
-        client,
-        "todo.list",
-        dict(params=dict()),
-        {"Authorization": f"Bearer {BOOTSTRAP}"},
-    )
-    assert listed.json()["data"]["todos"] == []
-
-    # Same request_id in another namespace is isolated by the DB key and
-    # executes fresh.
-    other = await post_raw(
-        client,
-        "todo.set",
-        dict(params=params, request_id="legacy-req-1"),
-        {"X-Pocket-Namespace": "ns-other"},
-    )
-    assert other.status_code == 200
-    assert other.json()["data"]["revision"] == 1
-    assert other.json()["data"]["todo_id"] != "todo_legacy"
-
-
-async def test_legacy_idempotency_hash_replays_for_anonymous_no_source(
-    client, app,
-):
-    # Records written while the anonymous default source was still
-    # "local" carry that legacy value in their payload hash. A retry
-    # without a declared source must replay them even though the
-    # identity's effective source is now "web".
-    params = dict(text="anon legacy replay")
-    legacy_hash = hash_payload(
-        dict(token_id="ns:default", source="local", params=params)
-    )
-    planted = dict(
-        data=dict(
-            todo_id="todo_anon_legacy", text="anon legacy replay", revision=3
-        )
-    )
-    async with app.state.ctx.pool.connection() as conn:
-        await conn.execute(
-            "INSERT INTO idempotency (namespace, method, request_id,"
-            " payload_hash, response_body) VALUES ('default', 'todo.set',"
-            " 'legacy-anon-1', %s, %s)",
-            (legacy_hash, Jsonb(planted)),
-        )
-
-    replay = await post_raw(
-        client,
-        "todo.set",
-        dict(params=params, request_id="legacy-anon-1"),
-        {"X-Pocket-Namespace": "default"},
-    )
-    assert replay.status_code == 200
-    assert replay.json()["data"]["todo_id"] == "todo_anon_legacy"
-    assert replay.json()["data"]["revision"] == 3
-    listed = await post_raw(
-        client,
-        "todo.list",
-        dict(params=dict()),
-        {"X-Pocket-Namespace": "default"},
-    )
-    assert listed.json()["data"]["todos"] == []

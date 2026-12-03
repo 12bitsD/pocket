@@ -1,5 +1,4 @@
 import { addDaysIso, pad2 } from '../domain/date-time.js';
-import { normalizeTodoTags } from '../domain/todo-model.js';
 import { runSafely, showToast } from './mobile-ux.js';
 import { buildMoreMenuHtml } from './underlay.js';
 
@@ -99,19 +98,6 @@ export function handleFoldToggle(ui, event) {
     ui.prefs.openFolds.delete(foldId);
     ui.prefs.closedFolds.add(foldId);
   }
-}
-
-export function handleDialogTagChipClick(form, btn) {
-  const tag = btn.dataset.dialogTag;
-  const input = form.querySelector('#td-tags');
-  if (!tag || !input) {
-    return;
-  }
-  const tags = normalizeTodoTags(input.value);
-  const exists = tags.includes(tag);
-  const next = exists ? tags.filter((t) => t !== tag) : [...tags, tag];
-  input.value = next.join(' ');
-  btn.setAttribute('aria-pressed', String(!exists));
 }
 
 export function handleFeishuDialogSubmit(ui, fd, trigger, closeFn) {

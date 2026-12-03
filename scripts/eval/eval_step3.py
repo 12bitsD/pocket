@@ -3,8 +3,6 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 import json
-from urllib.parse import urlencode
-
 import httpx
 import websockets
 from websockets.exceptions import ConnectionClosed
@@ -16,6 +14,7 @@ from eval_step1 import (
     rpc_call,
 )
 from pocket_cloud.cli import run as run_cli
+from pocket_cloud.cli_sync import build_ws_url
 
 RPC_TODO_SET = "todo.set"
 STATUS_EXECUTED = "EXECUTED"
@@ -33,14 +32,7 @@ async def ws_recv(ws, timeout: float = 5.0) -> dict:
 
 
 def namespace_ws_url(base_url: str, namespace: str = EVAL_NAMESPACE) -> str:
-    clean = base_url.rstrip("/")
-    if clean.startswith("https://"):
-        clean = "wss://" + clean.removeprefix("https://")
-    elif clean.startswith("http://"):
-        clean = "ws://" + clean.removeprefix("http://")
-    elif not clean.startswith(("ws://", "wss://")):
-        clean = "ws://" + clean
-    return f"{clean}/v1/link?{urlencode(dict(namespace=namespace))}"
+    return build_ws_url(base_url, namespace)
 
 
 async def open_synced_ws(

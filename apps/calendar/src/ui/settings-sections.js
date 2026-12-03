@@ -1,5 +1,4 @@
 import { escapeHtml } from '../domain/date-time.js';
-import { TODO_PRESET_TAGS, normalizeTodoTags } from '../domain/todo-model.js';
 
 function formatSyncShortTime(iso) {
   if (!iso) {
@@ -103,30 +102,4 @@ export function buildFeishuDialogHtml(state) {
       </div>
     </div>
     <button class="btn-block primary" type="submit">保存并一键授权飞书</button>`;
-}
-
-export function buildTodoTagPickerHtml(state, selectedTags, disAttr) {
-  const activeSet = new Set(normalizeTodoTags(selectedTags));
-  const pool = [...TODO_PRESET_TAGS];
-  for (const td of state.todos || []) {
-    for (const tag of normalizeTodoTags(td.tags)) {
-      if (!pool.includes(tag)) {
-        pool.push(tag);
-      }
-    }
-  }
-  const chips = pool.map((tag) => {
-    const safe = escapeHtml(tag);
-    const pressed = activeSet.has(tag);
-    return `<button class="route-pill" type="button" ${disAttr} ` +
-      `data-dialog-tag="${safe}" aria-pressed="${pressed}">#${safe}</button>`;
-  }).join('');
-  const rawVal = escapeHtml([...activeSet].join(' '));
-  return `<div class="field">
-    <label for="td-tags">标签分类</label>
-    <div class="chip-strip">${chips}</div>
-    <input id="td-tags" name="tags" ${disAttr}
-      placeholder="自定义标签（空格分隔，如 采购 复盘）"
-      value="${rawVal}" autocomplete="off">
-  </div>`;
 }
