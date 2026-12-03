@@ -37,6 +37,7 @@ jobs:
       VERSION: ${{ inputs.version }}
       NOTES: ${{ inputs.notes }}
     steps:
+      - uses: actions/checkout@v4
       - name: Validate version and encode notes
         run: |
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
@@ -50,6 +51,7 @@ jobs:
       - name: Download official signed APK from GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release download "calendar-v${VERSION}" \
             --pattern "pocket-calendar-${VERSION}.apk" --dir /tmp
