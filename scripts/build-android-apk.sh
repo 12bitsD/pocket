@@ -7,6 +7,13 @@ cd "$ROOT_DIR"
 DEFAULT_VER="$(node -p "require('./apps/calendar/package.json').version")"
 VERSION="${1:-$DEFAULT_VER}"
 OUT_APK="dist/pocket-calendar-${VERSION}.apk"
+OUT_ARM64_APK="dist/pocket-calendar-${VERSION}-arm64-v8a.apk"
+MAX_APK_BYTES=5000000
+GRADLE_FLAGS=(
+  --no-daemon
+  --max-workers=2
+  -Dkotlin.compiler.execution.strategy=in-process
+)
 
 mkdir -p dist
 
@@ -48,12 +55,13 @@ if has_host_android_sdk; then
   (
     cd apps/calendar/android
     chmod +x gradlew
-    ./gradlew --no-daemon \
+    ./gradlew "${GRADLE_FLAGS[@]}" \
       -PpocketVersionName="$VERSION" \
       testReleaseUnitTest assembleRelease
   )
-  cp "apps/calendar/android/app/build/outputs/apk/release/app-release.apk" \
-    "$OUT_APK"
+  APK_DIR="apps/calendar/android/app/build/outputs/apk/release"
+  cp "$APK_DIR/app-universal-release.apk" "$OUT_APK"
+  cp "$APK_DIR/app-arm64-v8a-release.apk" "$OUT_ARM64_APK"
 else
   BUILDER_IMAGE="pocket-android-builder:35"
   if ! docker image inspect "$BUILDER_IMAGE" >/dev/null 2>&1; then
@@ -156,14 +164,34 @@ EOF
       rsync -a --delete /workspace/node_modules/@capacitor/core/ "$WORK_ROOT/node_modules/@capacitor/core/"
       cd "$WORK_ROOT/apps/calendar/android"
       chmod +x gradlew
-      ./gradlew --no-daemon \
+      ./gradlew --no-daemon --max-workers=2 \
+        -Dkotlin.compiler.execution.strategy=in-process \
         -PpocketBuildRoot="$BUILD_OUT" \
         -PpocketVersionName="$VERSION" \
         testReleaseUnitTest assembleRelease
-      cp "$BUILD_OUT/app/outputs/apk/release/app-release.apk" "/out/pocket-calendar-${VERSION}.apk"
-      chown "${HOST_UID}:${HOST_GID}" "/out/pocket-calendar-${VERSION}.apk" 2>/dev/null || true
+      APK_OUT="$BUILD_OUT/app/outputs/apk/release"
+      cp "$APK_OUT/app-universal-release.apk" "/out/pocket-calendar-${VERSION}.apk"
+      cp "$APK_OUT/app-arm64-v8a-release.apk" "/out/pocket-calendar-${VERSION}-arm64-v8a.apk"
+      chown "${HOST_UID}:${HOST_GID}" /out/pocket-calendar-"${VERSION}"*.apk 2>/dev/null || true
     '
 fi
 
-test -s "$OUT_APK"
+file_size_bytes() {
+  if stat -f %z "$1" >/dev/null 2>&1; then
+    stat -f %z "$1"
+  else
+    stat -c %s "$1"
+  fi
+}
+
+for apk in "$OUT_APK" "$OUT_ARM64_APK"; do
+  test -s "$apk"
+  SIZE="$(file_size_bytes "$apk")"
+  echo "APK size: $SIZE bytes ($apk)"
+  if [[ "$SIZE" -gt "$MAX_APK_BYTES" ]]; then
+    echo "APK exceeds ${MAX_APK_BYTES} bytes: $apk ($SIZE)" >&2
+    exit 1
+  fi
+done
+
 echo "$OUT_APK"

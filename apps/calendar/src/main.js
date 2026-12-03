@@ -1,10 +1,4 @@
-import '@fontsource/ibm-plex-mono/latin-300.css';
-import '@fontsource/ibm-plex-mono/latin-400.css';
-import '@fontsource/ibm-plex-mono/latin-500.css';
-import '@fontsource/ibm-plex-mono/latin-600.css';
-import '@fontsource/ibm-plex-sans/latin-400.css';
-import '@fontsource/ibm-plex-sans/latin-500.css';
-import '@fontsource/ibm-plex-sans/latin-600.css';
+import '../../../packages/design-system/fonts.css';
 import '../../../packages/design-system/terminal.css';
 
 import { createAppStore } from './state/app-store.js';
@@ -39,11 +33,11 @@ import {
   stepCalendarRange
 } from './ui/dom-handlers.js';
 import {
-  attachMobileUx,
-  captureActiveInputFocus,
-  closeTopOverlays,
-  restoreActiveInputFocus
-} from './ui/mobile-ux.js';
+  isChromeOnlyUpdate,
+  reconcileHtml,
+  replayEnterAnimation
+} from './ui/dom-reconcile.js';
+import { attachMobileUx, closeTopOverlays } from './ui/mobile-ux.js';
 import {
   closeQuickCard,
   handleQuickCardClick,
@@ -83,21 +77,18 @@ function renderActivePageHtml(state, ui) {
   return renderAgendaView(state, undefined, ui.expandedItemKey, ui);
 }
 
-function renderContentPane(ui, animateClass) {
+function renderContentPane(ui, animateClass, changedKeys) {
   const anim = animateClass || ui.pendingAnim || '';
   ui.pendingAnim = '';
   const state = ui.store.getState();
   syncShellChrome(ui, state);
-  const content = ui.doc.querySelector('#content');
-  const focusSnap = captureActiveInputFocus(ui.doc, content);
-  content.innerHTML = renderActivePageHtml(state, ui);
-  restoreActiveInputFocus(ui.doc, focusSnap);
-  syncInlineTimeWheel(ui);
-  if (anim) {
-    content.classList.remove(anim);
-    void content.offsetWidth;
-    content.classList.add(anim);
+  if (isChromeOnlyUpdate(changedKeys, state.page)) {
+    return;
   }
+  const content = ui.doc.querySelector('#content');
+  reconcileHtml(content, renderActivePageHtml(state, ui));
+  syncInlineTimeWheel(ui);
+  replayEnterAnimation(content, anim);
 }
 
 function navigateToPage(ui, page, navOpts) {
@@ -295,9 +286,16 @@ export function createCalendarApp(doc, store) {
   ui.render = () => renderContentPane(ui, '');
   ui.openModal = (kind, id) => openModalByKind(ui, kind, id);
   ui.navigate = (page) => navigateToPage(ui, page);
-  const unsubStore = store.subscribe(() => {
-    renderContentPane(ui, '');
-    syncQuickCardDom(ui);
+  let lastQcSyncKey = '';
+  const unsubStore = store.subscribe((snapshot, changedKeys) => {
+    renderContentPane(ui, '', changedKeys);
+    const qcKey = ui.quickCard
+      ? `${ui.quickCard.editId}:${snapshot.todayIso}:${snapshot.mode}`
+      : '';
+    if (qcKey !== lastQcSyncKey) {
+      lastQcSyncKey = qcKey;
+      syncQuickCardDom(ui);
+    }
   });
   bindTopChromeListeners(ui);
   bindPaneAndFormEvents(ui);

@@ -20,7 +20,9 @@ git push origin calendar-v0.2.0
 
 - **`calendar-v<version>`**:
   - `dist/calendar-<version>.zip` — standalone static Web bundle (`apps/calendar/dist`).
-  - `dist/pocket-calendar-<version>.apk` — v1+v2 signed Android Release APK (`com.pocket.calendar` with Capacitor + Kotlin Direct Boot alarm plugin).
+  - `dist/pocket-calendar-<version>.apk` — universal v1+v2 signed Android Release APK (`com.pocket.calendar` with Capacitor + Kotlin Direct Boot alarm plugin, R8 + resource shrinking enabled).
+  - `dist/pocket-calendar-<version>-arm64-v8a.apk` — `arm64-v8a` ABI split APK (same `versionCode` so in-app update checks stay aligned).
+  - Every APK is hard-gated at `<= 5,000,000` bytes by `scripts/build-android-apk.sh`.
 - **`notes-v<version>`**:
   - `dist/notes-<version>.zip` — standalone Pocket Notes Web package.
 

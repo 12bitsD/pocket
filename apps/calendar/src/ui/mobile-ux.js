@@ -192,7 +192,7 @@ function bindMonthSwipeGesture(ui, content, onMonthDelta) {
   content.addEventListener('touchstart', (ev) => {
     const touch = ev.touches?.[0];
     if (!touch || isInteractiveSwipeOrigin(ev.target) ||
-        !ev.target.closest?.('.cal-card, .cal-surface')) {
+        !ev.target.closest?.('.cal-surface')) {
       start = null;
       return;
     }

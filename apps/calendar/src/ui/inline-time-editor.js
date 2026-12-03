@@ -18,6 +18,10 @@ import {
 
 const MAX_END_MINS = 23 * 60 + 45;
 
+function normalizedStartMins(rawStart) {
+  return Math.max(0, Math.min(MAX_END_MINS - 15, toMinutes(rawStart)));
+}
+
 export function applyInlineTimePick(ui, nextVal) {
   const edit = ui.inlineEdit;
   if (!edit?.draft) {
@@ -26,8 +30,9 @@ export function applyInlineTimePick(ui, nextVal) {
   const draft = edit.draft;
   const next = toMinutes(nextVal);
   if (edit.timeTarget === 'end' && draft.end_hhmm) {
-    const minEnd = Math.min(MAX_END_MINS, toMinutes(draft.time_hhmm) + 15);
-    const end = Math.max(minEnd, Math.min(MAX_END_MINS, next));
+    const start = normalizedStartMins(draft.time_hhmm);
+    const end = Math.max(start + 15, Math.min(MAX_END_MINS, next));
+    draft.time_hhmm = minutesToHhmm(start);
     draft.end_hhmm = minutesToHhmm(end);
     return;
   }
@@ -35,7 +40,7 @@ export function applyInlineTimePick(ui, nextVal) {
     draft.time_hhmm = minutesToHhmm(next);
     return;
   }
-  const start = toMinutes(draft.time_hhmm);
+  const start = normalizedStartMins(draft.time_hhmm);
   const dur = Math.max(15, toMinutes(draft.end_hhmm) - start);
   const maxStart = Math.max(0, MAX_END_MINS - dur);
   const clamped = Math.max(0, Math.min(maxStart, next));
@@ -53,8 +58,10 @@ function rollOverOnceDate(draft) {
 
 function stepInlineDraft(draft, delta) {
   if (draft.end_hhmm) {
-    const dur = toMinutes(draft.end_hhmm) - toMinutes(draft.time_hhmm);
-    const maxStart = MAX_END_MINS - dur;
+    const dur = Math.max(
+      15, toMinutes(draft.end_hhmm) - toMinutes(draft.time_hhmm)
+    );
+    const maxStart = Math.max(0, MAX_END_MINS - dur);
     const start = toMinutes(draft.time_hhmm) + delta;
     const clamped = Math.max(0, Math.min(maxStart, start));
     draft.time_hhmm = minutesToHhmm(clamped);

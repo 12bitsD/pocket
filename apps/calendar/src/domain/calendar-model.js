@@ -1,10 +1,11 @@
 import {
-  addDaysIso,
+  dayNumberFromIso,
   isoWeekday,
   minutesToHhmm,
   mondayIndexFromIso,
   toMinutes
 } from './date-time.js';
+import { expandSingleMaster } from './recurrence.js';
 
 export const REPEAT_LABELS = Object.freeze({
   none: '不重复',
@@ -109,22 +110,23 @@ export function matchesRepeatRule(rule, anchorIso, candidateIso) {
   return isoWeekday(candidateIso) === isoWeekday(anchorIso);
 }
 
+function compareAscii(left, right) {
+  if (left < right) {
+    return -1;
+  }
+  return left > right ? 1 : 0;
+}
+
 function compareInstances(left, right) {
   return (
-    left.instance_date.localeCompare(right.instance_date) ||
-    left.start_hhmm.localeCompare(right.start_hhmm) ||
-    left.end_hhmm.localeCompare(right.end_hhmm) ||
-    String(left.event_id).localeCompare(String(right.event_id))
+    compareAscii(left.instance_date, right.instance_date) ||
+    compareAscii(left.start_hhmm, right.start_hhmm) ||
+    compareAscii(left.end_hhmm, right.end_hhmm) ||
+    compareAscii(String(left.event_id), String(right.event_id))
   );
 }
 
-export function annotateConflicts(instances) {
-  if (!instances || instances.length === 0) {
-    return [];
-  }
-  const ordered = instances
-    .map((item) => ({ ...item, has_conflict: false }))
-    .sort(compareInstances);
+function markOrderedConflicts(ordered) {
   let curDay = '';
   let maxItem = null;
   for (const target of ordered) {
@@ -141,6 +143,16 @@ export function annotateConflicts(instances) {
       maxItem = target;
     }
   }
+}
+
+export function annotateConflicts(instances) {
+  if (!instances || instances.length === 0) {
+    return [];
+  }
+  const ordered = instances
+    .map((item) => ({ ...item, has_conflict: false }))
+    .sort(compareInstances);
+  markOrderedConflicts(ordered);
   return ordered;
 }
 
@@ -190,35 +202,34 @@ function isNormalizedMaster(raw) {
   );
 }
 
-function expandSingleMaster(master, startDate, endDate, instances) {
-  if (master.event_date > endDate) {
-    return;
+function compareSameDay(left, right) {
+  if (left.start_hhmm !== right.start_hhmm) {
+    return left.start_hhmm < right.start_hhmm ? -1 : 1;
   }
-  if (master.repeat_rule === 'none') {
-    if (master.event_date >= startDate) {
-      instances.push({ ...master, instance_date: master.event_date });
-    }
-    return;
+  if (left.end_hhmm !== right.end_hhmm) {
+    return left.end_hhmm < right.end_hhmm ? -1 : 1;
   }
-  let cursor = master.event_date > startDate ? master.event_date : startDate;
-  while (cursor <= endDate) {
-    if (matchesRepeatRule(master.repeat_rule, master.event_date, cursor)) {
-      instances.push({ ...master, instance_date: cursor });
-    }
-    cursor = addDaysIso(cursor, 1);
-  }
+  return compareAscii(String(left.event_id), String(right.event_id));
 }
 
 export function expandMasterEvents(masterEvents, startDate, endDate) {
   if (!startDate || !endDate || endDate < startDate) {
     return [];
   }
-  const instances = [];
+  const span = dayNumberFromIso(endDate) - dayNumberFromIso(startDate);
+  const buckets = new Array(span + 1);
   for (const raw of masterEvents) {
     const master = isNormalizedMaster(raw) ? raw : toMasterEvent(raw);
-    expandSingleMaster(master, startDate, endDate, instances);
+    expandSingleMaster(master, startDate, endDate, buckets);
   }
-  return annotateConflicts(instances);
+  const ordered = [];
+  for (const bucket of buckets) {
+    if (bucket) {
+      markOrderedConflicts(bucket.sort(compareSameDay));
+      ordered.push(...bucket);
+    }
+  }
+  return ordered;
 }
 
 function resolveEventOffset(draft, existing, policy) {

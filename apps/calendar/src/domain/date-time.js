@@ -54,6 +54,39 @@ export function addDaysIso(dateIso, deltaDays) {
   return formatDateParts(dateObj);
 }
 
+export function dayNumberFromIso(dateIso) {
+  const year = Number(dateIso.slice(0, 4));
+  const month = Number(dateIso.slice(5, 7));
+  const day = Number(dateIso.slice(8, 10));
+  const y = year - (month <= 2 ? 1 : 0);
+  const era = Math.floor(y / 400);
+  const yoe = y - era * 400;
+  const mp = month > 2 ? month - 3 : month + 9;
+  const doy = Math.floor((153 * mp + 2) / 5) + day - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+const PAD100 = Object.freeze(
+  Array.from({ length: 100 }, (_, i) => (i < 10 ? `0${i}` : String(i)))
+);
+
+export function isoFromDayNumber(dayNum) {
+  const z = dayNum + 719468;
+  const era = Math.floor(z / 146097);
+  const doe = z - era * 146097;
+  const yoe = Math.floor(
+    (doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) -
+      Math.floor(doe / 146096)) / 365
+  );
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+  const mp = Math.floor((5 * doy + 2) / 153);
+  const day = doy - Math.floor((153 * mp + 2) / 5) + 1;
+  const month = mp < 10 ? mp + 3 : mp - 9;
+  const year = String(yoe + era * 400 + (month <= 2 ? 1 : 0)).padStart(4, '0');
+  return `${year}-${PAD100[month]}-${PAD100[day]}`;
+}
+
 export function isoWeekday(dateIso) {
   const [year, monthIdx, day] = parseIsoParts(dateIso);
   return new Date(year, monthIdx, day).getDay();
@@ -82,6 +115,14 @@ export function localDateTimeMs(dateIso, hhmm) {
 export function formatDelta(ms) {
   const mins = Math.max(1, Math.round(ms / 60000));
   return `${Math.floor(mins / 60)}h ${pad2(mins % 60)}m`;
+}
+
+export function formatDurationLabel(start, end) {
+  const mins = Math.max(15, toMinutes(end) - toMinutes(start));
+  if (mins % 60 === 0) {
+    return `${mins / 60}h`;
+  }
+  return mins % 30 === 0 ? `${Math.floor(mins / 60)}.5h` : `${mins}m`;
 }
 
 export function buildMonthCells(year, month) {

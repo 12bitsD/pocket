@@ -61,11 +61,16 @@ export function stepQuickCardTime(draft, deltaMins) {
   return draft;
 }
 
+function normalizedStartMins(rawStart) {
+  return Math.max(0, Math.min(MAX_END_MINS - 15, toMinutes(rawStart)));
+}
+
 export function applyQuickCardTimePick(draft, target, nextVal) {
   const next = toMinutes(nextVal);
   if (target === 'end' && draft.end) {
-    const minEnd = Math.min(MAX_END_MINS, toMinutes(draft.start) + 15);
-    const end = Math.max(minEnd, Math.min(MAX_END_MINS, next));
+    const start = normalizedStartMins(draft.start);
+    const end = Math.max(start + 15, Math.min(MAX_END_MINS, next));
+    draft.start = minutesToHhmm(start);
     draft.end = minutesToHhmm(end);
     return draft;
   }
@@ -73,7 +78,8 @@ export function applyQuickCardTimePick(draft, target, nextVal) {
     draft.start = minutesToHhmm(next);
     return draft;
   }
-  const dur = Math.max(15, toMinutes(draft.end) - toMinutes(draft.start));
+  const start = normalizedStartMins(draft.start);
+  const dur = Math.max(15, toMinutes(draft.end) - start);
   const maxStart = Math.max(0, MAX_END_MINS - dur);
   const clamped = Math.max(0, Math.min(maxStart, next));
   draft.start = minutesToHhmm(clamped);
@@ -87,9 +93,12 @@ export function stepQuickCardEnd(draft, deltaMins) {
 }
 
 export function applyQuickCardDuration(draft, mins) {
-  const start = toMinutes(draft.start);
-  const dur = Math.max(15, Number(mins) || 60);
-  draft.end = minutesToHhmm(Math.min(MAX_END_MINS, start + dur));
+  const dur = Math.min(MAX_END_MINS, Math.max(15, Number(mins) || 60));
+  const start = Math.max(
+    0, Math.min(MAX_END_MINS - dur, toMinutes(draft.start))
+  );
+  draft.start = minutesToHhmm(start);
+  draft.end = minutesToHhmm(start + dur);
 }
 
 export function cycleQuickCardDuration(draft) {

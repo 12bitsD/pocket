@@ -142,7 +142,7 @@ test('saves one-off todo alarms on the exact displayed date', async () => {
   ui.quickCard.draft.title = '后天闹钟';
   handleQuickCardClick(ui, clickDs('[data-qc-date]', { qcDate: '2' }));
   assert.match(buildQuickCardHtml(ui), /后天 · 07:30/);
-  assert.match(buildQuickCardHtml(ui), /指定日期 ›/);
+  assert.match(buildQuickCardHtml(ui), /指定日期/);
   assert.equal((await submit()).once_date, '2026-11-26');
 
   openQuickCard(ui, 'todo', null);

@@ -179,6 +179,45 @@ class AlarmTimeCalculatorTest {
     }
 
     @Test
+    fun seededPropertyRecurringTriggersStayFutureAndAligned() {
+        val rng = java.util.Random(20261204L)
+        val kinds = listOf("daily", "weekdays", "weekly")
+        repeat(2000) {
+            val kind = kinds[rng.nextInt(kinds.size)]
+            val hour = rng.nextInt(24)
+            val minute = rng.nextInt(60)
+            val dow = rng.nextInt(7)
+            val hhmm = "%02d:%02d".format(hour, minute)
+            val nowMs = msAt("2026-11-20T00:00") +
+                rng.nextInt(14 * 24 * 60) * 60_000L
+            val rec = AlarmRecord(
+                alarmKey = "todo:prop",
+                entityType = "todo",
+                entityId = "prop",
+                title = "Prop",
+                subtitle = "",
+                scheduleKind = kind,
+                timeHhmm = hhmm,
+                weeklyDow = dow,
+                skipNext = rng.nextBoolean(),
+                timezone = "Asia/Shanghai"
+            )
+            val res = AlarmTimeCalculator.computeSchedule(rec, nowMs)
+            val trigger = res.triggerAtMs
+            assertTrue(trigger != null && trigger > nowMs)
+            val zdt = java.time.Instant.ofEpochMilli(trigger!!).atZone(shanghai)
+            assertEquals(hour, zdt.hour)
+            assertEquals(minute, zdt.minute)
+            if (kind == "weekdays") {
+                assertTrue(zdt.dayOfWeek.value in 1..5)
+            }
+            if (kind == "weekly") {
+                assertEquals(dow, zdt.dayOfWeek.value % 7)
+            }
+        }
+    }
+
+    @Test
     fun ringingClockSchedulesExactNextMinuteBoundary() {
         assertEquals(
             60_000L,
