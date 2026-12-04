@@ -41,6 +41,16 @@ function makeRpcError(status, code, message) {
   return new CloudRpcError(status, code, message);
 }
 
+function isLocalOrLanHost(host) {
+  const name = String(host || '').toLowerCase();
+  return name === 'localhost' ||
+    name.endsWith('.local') ||
+    /^127\./.test(name) ||
+    /^10\./.test(name) ||
+    /^192\.168\./.test(name) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(name);
+}
+
 export function normalizeBaseUrl(rawUrl) {
   let trimmed = String(rawUrl || '').trim().replace(/\/+$/, '');
   if (!trimmed) {
@@ -48,9 +58,11 @@ export function normalizeBaseUrl(rawUrl) {
   }
   if (!/^https?:\/\//i.test(trimmed)) {
     if (!/^[a-z0-9.-]+(:\d+)?$/i.test(trimmed)) {
-      throw new CloudRpcError(400, 'INVALID_URL', 'Cloud URL must be http(s)');
+      throw new CloudRpcError(400, 'INVALID_URL', '云端地址需为 http(s) 链接');
     }
-    trimmed = `http://${trimmed}`;
+    const host = trimmed.split(':')[0];
+    const scheme = isLocalOrLanHost(host) ? 'http' : 'https';
+    trimmed = `${scheme}://${trimmed}`;
   }
   return trimmed;
 }

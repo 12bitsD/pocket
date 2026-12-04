@@ -1,19 +1,21 @@
 import {
   addDaysIso,
-  localDateTimeMs
+  isoWeekday
 } from '../domain/date-time.js';
-import {
-  isLocalSessionState,
-  normalizeTodoTags
-} from '../domain/todo-model.js';
 import { reconcileFragment } from './dom-reconcile.js';
 import { closeMoreMenu } from './extra-handlers.js';
-import { runSafely, setShellInert, showToast } from './mobile-ux.js';
+import { setShellInert } from './mobile-ux.js';
+import { showToast } from './mobile-ux.js';
 import { handlePickerClick } from './pickers.js';
+import { handlePowerClick } from './power-actions.js';
 import {
   buildQuickCardModel,
-  findExistingItem
+  clearQuickCardDraft,
+  getSessionStorage,
+  restoreQuickCardDraft
 } from './quick-card-draft.js';
+import { handleQuickCardInputImpl } from './quick-card-input.js';
+import { submitQuickCard } from './quick-card-submit.js';
 import {
   applyQuickCardDuration,
   applyQuickCardTimePick,
@@ -26,16 +28,19 @@ import {
   stepQuickCardTime,
   syncTodoRepeatFromDate
 } from './quick-card-time.js';
-import {
-  buildQuickCardHtml,
-  formatDurationLabel
-} from './quick-card-view.js';
+import { buildQuickCardHtml } from './quick-card-view.js';
 
 export { buildQuickCardHtml };
 export { applyQuickCardTimePick, stepQuickCardTime };
 
-const ONCE_REPEATS = Object.freeze(['今天', '明天', '指定日期']);
 const POLICY_OFFSETS = Object.freeze({ none: 0, notify: 10, alarm: 15 });
+
+function ensureQuickCardA11y(form, card) {
+  form.setAttribute('role', 'dialog');
+  form.setAttribute('aria-modal', 'true');
+  const title = card?.editId ? '编辑条目' : '新建条目';
+  form.setAttribute('aria-label', title);
+}
 
 export function syncQuickCardDom(ui) {
   const layer = ui.doc.querySelector('#quick-card-layer');
@@ -46,6 +51,7 @@ export function syncQuickCardDom(ui) {
   setShellInert(ui.doc, Boolean(ui.quickCard));
   const form = ui.doc.querySelector('#quick-card');
   if (form) {
+    ensureQuickCardA11y(form, ui.quickCard);
     reconcileFragment(form, ui.quickCard ? buildQuickCardHtml(ui) : '');
     bindQuickCardTimeWheel(ui, form);
   }
@@ -54,7 +60,14 @@ export function syncQuickCardDom(ui) {
 export function openQuickCard(ui, kind, editId, presetRoute) {
   closeMoreMenu(ui);
   const state = ui.store.getState();
-  ui.quickCard = buildQuickCardModel(state, kind, editId, presetRoute);
+  const card = buildQuickCardModel(state, kind, editId, presetRoute);
+  if (!editId) {
+    const saved = restoreQuickCardDraft(getSessionStorage(ui.doc), card.kind);
+    if (saved) {
+      card.draft = { ...card.draft, ...saved, todayIso: state.todayIso };
+    }
+  }
+  ui.quickCard = card;
   ui.render();
   syncQuickCardDom(ui);
 }
@@ -66,6 +79,11 @@ export function closeQuickCard(ui) {
 
 function applyRouteChange(ui, route) {
   const card = ui.quickCard;
+  const sameKind = (route === 'event') === (card.kind === 'event');
+  const crossKind = Boolean(card.editId) && !sameKind;
+  if (crossKind) {
+    return;
+  }
   const isEvent = route === 'event';
   card.kind = isEvent ? 'event' : 'todo';
   card.draft.route = route;
@@ -91,6 +109,17 @@ function applyRepeatChange(ui, label) {
     draft.date = todayIso;
   } else if (label === '明天') {
     draft.date = addDaysIso(todayIso, 1);
+  } else if (label === '每周' && draft.date) {
+    draft.weeklyDow = isoWeekday(draft.date);
+  }
+}
+
+function applyWeeklyDow(ui, dow) {
+  const draft = ui.quickCard.draft;
+  draft.weeklyDow = dow;
+  if (draft.route === 'event' && draft.repeat === '每周' && draft.date) {
+    const shift = (dow - isoWeekday(draft.date) + 7) % 7;
+    draft.date = addDaysIso(draft.date, shift);
   }
 }
 
@@ -126,6 +155,9 @@ const QC_ACTIONS = Object.freeze({
     ui.quickCard.calendarOpen = false;
   },
   more: (ui) => { ui.quickCard.moreOpen = !ui.quickCard.moreOpen; },
+  'toggle-lock': (ui) => {
+    ui.quickCard.draft.locked = !ui.quickCard.draft.locked;
+  },
   'cycle-dur': (ui) => cycleQuickCardDuration(ui.quickCard.draft)
 });
 
@@ -155,19 +187,40 @@ const QC_CLICK_HANDLERS = Object.freeze([
   Object.freeze(['[data-qc-reminder]', (ui, btn) => {
     applyReminderChange(ui, btn.dataset.qcReminder);
   }]),
+  Object.freeze(['[data-qc-reminder-offset]', (ui, btn) => {
+    ui.quickCard.draft.reminder = 'notify';
+    ui.quickCard.draft.reminderOffset = Number(btn.dataset.qcReminderOffset);
+  }]),
   Object.freeze(['[data-qc-repeat]', (ui, btn) => {
     applyRepeatChange(ui, btn.dataset.qcRepeat);
   }]),
   Object.freeze(['[data-qc-dow]', (ui, btn) => {
-    ui.quickCard.draft.weeklyDow = Number(btn.dataset.qcDow);
+    applyWeeklyDow(ui, Number(btn.dataset.qcDow));
   }])
 ]);
+
+function tryPowerQuickCard(ui, event) {
+  const task = handlePowerClick(ui, event);
+  if (!task || typeof task.then !== 'function') {
+    return false;
+  }
+  task.then((msg) => {
+    if (msg) {
+      showToast(ui, msg);
+    }
+    syncQuickCardDom(ui);
+  });
+  return true;
+}
 
 export function handleQuickCardClick(ui, event) {
   const card = ui.quickCard;
   const target = event.target;
   if (!card || !target?.closest) {
     return false;
+  }
+  if (tryPowerQuickCard(ui, event)) {
+    return true;
   }
   const form = ui.doc.querySelector('#quick-card');
   const todayIso = ui.store.getState().todayIso;
@@ -204,104 +257,14 @@ export function handleQuickCardClick(ui, event) {
 }
 
 export function handleQuickCardInput(ui, event) {
-  const card = ui.quickCard;
-  if (!card) {
-    return;
-  }
-  const el = event.target;
-  if (el.name === 'title') {
-    card.draft.title = el.value;
-  } else if (el.name === 'location') {
-    card.draft.location = el.value;
-  } else if (el.name === 'tags') {
-    card.draft.tags = normalizeTodoTags(el.value);
-  } else if (el.name === 'locked') {
-    card.draft.locked = Boolean(el.checked);
-  }
-}
-
-function buildQuickCardSaveCall(ui) {
-  const card = ui.quickCard;
-  const { kind, editId, draft } = card;
-  if (kind === 'event') {
-    return ui.store.saveEvent({
-      event_id: editId,
-      title: draft.title,
-      event_date: draft.date,
-      start_hhmm: draft.start,
-      end_hhmm: draft.end,
-      reminder: draft.reminder,
-      reminder_offset_minutes: draft.reminderOffset,
-      repeat: draft.repeat,
-      location: draft.location
-    });
-  }
-  const isLocal = isLocalSessionState(ui.store.getState());
-  if (draft.route === 'none') {
-    return ui.store.saveTodo({
-      todo_id: editId,
-      text: draft.title,
-      assignee: 'none',
-      once_date: draft.date || null,
-      tags: draft.tags
-    });
-  }
-  const isOnce = ONCE_REPEATS.includes(draft.repeat);
-  return ui.store.saveTodo({
-    todo_id: editId,
-    text: draft.title,
-    assignee: draft.route,
-    schedule: isOnce ? '指定日期' : draft.repeat,
-    time_hhmm: draft.start,
-    once_date: draft.date,
-    weekly_dow: draft.weeklyDow,
-    locked: draft.route === '@me' && isLocal && draft.locked,
-    tags: draft.tags
-  });
-}
-
-function buildSaveSuccessMessage(kind, draft) {
-  if (kind === 'event') {
-    const dur = formatDurationLabel(draft.start, draft.end);
-    return `日程已保存 · ${draft.start}–${draft.end} (${dur})`;
-  }
-  return draft.route === '@me' ? `已设闹钟 · ${draft.start}` : '待办已保存';
-}
-
-function validateTodoSubmit(ui) {
-  const card = ui.quickCard;
-  const draft = card.draft;
-  const st = ui.store.getState();
-  const existing = findExistingItem(st, 'todo', card.editId);
-  if (existing?.locked && !isLocalSessionState(st)) {
-    showToast(ui, '本机锁条目仅可在手机本机修改');
-    return false;
-  }
-  if (draft.route === 'none' || !ONCE_REPEATS.includes(draft.repeat)) {
-    return true;
-  }
-  const nowMs = ui.store.now ? ui.store.now() : Date.now();
-  const fireMs = localDateTimeMs(draft.date, draft.start);
-  if (!Number.isFinite(fireMs) || fireMs <= nowMs) {
-    showToast(ui, '该时间已过，请选择稍晚时间或明天');
-    return false;
-  }
-  return true;
+  handleQuickCardInputImpl(ui, event, () => syncQuickCardDom(ui));
 }
 
 export function handleQuickCardSubmit(ui, event) {
   event.preventDefault();
-  const card = ui.quickCard;
-  if (!card || !card.draft.title.trim()) {
-    return;
-  }
-  if (card.kind === 'todo' && !validateTodoSubmit(ui)) {
-    return;
-  }
-  const label = buildSaveSuccessMessage(card.kind, card.draft);
-  const submitBtn = ui.doc.querySelector('#quick-card .qc-save');
-  return runSafely(ui, buildQuickCardSaveCall(ui), label, {
-    trigger: submitBtn,
-    onOk: () => closeQuickCard(ui)
+  const kind = ui.quickCard?.kind;
+  return submitQuickCard(ui, () => {
+    clearQuickCardDraft(getSessionStorage(ui.doc), kind);
+    closeQuickCard(ui);
   });
 }

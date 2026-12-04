@@ -1,0 +1,87 @@
+/* 1. Tokens, Themes & Motion ----------------------------------------------- */
+:root {
+  --canvas: #dfd8ca;
+  --paper: #f6f2e9;
+  --card: rgba(254, 253, 250, 0.95);
+  --subtle: rgba(235, 229, 217, 0.8);
+  --bar: rgba(238, 232, 220, 0.88);
+  --ink: #1a1917;
+  --ink-2: #59544c;
+  --ink-3: #6e675c;
+  --rule: rgba(26, 25, 23, 0.08);
+  --border: #c5bcab;
+  --line-hair: rgba(26, 25, 23, 0.085);
+  --line-ctrl: rgba(26, 25, 23, 0.13);
+  --well: rgba(26, 25, 23, 0.048);
+  --elev-1: 0 1px 2px rgba(26, 24, 20, 0.035), 0 6px 18px rgba(26, 24, 20, 0.025);
+  --elev-2: 0 1px 2px rgba(26, 24, 20, 0.04), 0 10px 26px rgba(26, 24, 20, 0.055);
+  --char-ink: rgba(74, 67, 56, 0.28);
+  --char-strong: rgba(48, 43, 35, 0.5);
+  --char-accent: rgba(196, 67, 38, 0.68);
+  --vermilion: #c44326;
+  --vermilion-wash: rgba(196, 67, 38, 0.09);
+  --pine: #2d6a4f;
+  --cli-bg: #1d1c19;
+  --cli-fg: #e8e3d8;
+  --cli-accent: #e57a5c;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-press: 110ms;
+  --dur-ui: 160ms;
+  --dur-enter: 220ms;
+  --mono: "IBM Plex Mono", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "OPPO Sans", "Hiragino Sans GB", "Noto Sans CJK SC", ui-monospace, monospace;
+  --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans", "OPPO Sans", "Hiragino Sans GB", "Noto Sans CJK SC", sans-serif;
+  color-scheme: light;
+}
+
+body[data-theme="black"] {
+  --canvas: #0e0d0c;
+  --paper: #191816;
+  --card: rgba(33, 31, 28, 0.96);
+  --subtle: rgba(48, 45, 40, 0.88);
+  --bar: rgba(21, 20, 18, 0.92);
+  --ink: #ede8df;
+  --ink-2: #aba497;
+  --ink-3: #968f83;
+  --rule: rgba(237, 232, 223, 0.085);
+  --border: #3d3a34;
+  --line-hair: rgba(237, 232, 223, 0.09);
+  --line-ctrl: rgba(237, 232, 223, 0.14);
+  --well: rgba(237, 232, 223, 0.075);
+  --elev-1: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 6px 18px rgba(0, 0, 0, 0.24);
+  --elev-2: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 12px 28px rgba(0, 0, 0, 0.38);
+  --char-ink: rgba(230, 222, 206, 0.16);
+  --char-strong: rgba(230, 222, 206, 0.34);
+  --char-accent: rgba(224, 90, 63, 0.62);
+  --vermilion: #e05a3f;
+  --vermilion-wash: rgba(224, 90, 63, 0.16);
+  --pine: #529975;
+  --cli-bg: #121110;
+  --cli-fg: #ede8df;
+  --cli-accent: #ea7b63;
+  color-scheme: dark;
+  background-image:
+    radial-gradient(circle at 50% 48%, rgba(36, 33, 29, 0.25) 0%, rgba(0, 0, 0, 0.68) 100%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='112'%3E%3Cg font-family='ui-monospace,monospace' font-size='10' fill='%23e6dece' fill-opacity='0.065'%3E%3Ctext x='14' y='22'%3E+%3C/text%3E%3Ctext x='54' y='22'%3E%C2%B7%3C/text%3E%3Ctext x='94' y='22'%3E%E2%88%B6%3C/text%3E%3Ctext x='134' y='22'%3E%C2%B7%3C/text%3E%3Ctext x='14' y='58'%3E%C2%B7%3C/text%3E%3Ctext x='54' y='58'%3E%E2%89%A1%3C/text%3E%3Ctext x='94' y='58'%3E%C2%B7%3C/text%3E%3Ctext x='134' y='58'%3E%CE%94%3C/text%3E%3Ctext x='14' y='94'%3E%E2%88%B6%3C/text%3E%3Ctext x='54' y='94'%3E%C2%B7%3C/text%3E%3Ctext x='94' y='94'%3E+%3C/text%3E%3Ctext x='134' y='94'%3E%E2%88%88%3C/text%3E%3C/g%3E%3C/svg%3E");
+  background-size: 100% 100%, 160px 112px;
+}
+
+@keyframes pane-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes sheet-up {
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes panel-reveal {
+  from { opacity: 0; transform: translateY(-4px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes indicator-in {
+  from { opacity: 0; transform: scaleX(0.35); }
+  to { opacity: 1; transform: scaleX(1); }
+}

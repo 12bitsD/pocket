@@ -4,4 +4,8 @@
     <string name="title_activity_main">Pocket Calendar</string>
     <string name="package_name">com.pocket.calendar</string>
     <string name="custom_url_scheme">com.pocket.calendar</string>
+    <string name="shortcut_new_event_short">新建日程</string>
+    <string name="shortcut_new_event_long">新建 Pocket 日程</string>
+    <string name="shortcut_new_alarm_short">定闹钟</string>
+    <string name="shortcut_new_alarm_long">快速定一个本机闹钟</string>
 </resources>

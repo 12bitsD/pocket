@@ -146,6 +146,18 @@ function handleEndStepClick(ui, btn) {
   refreshInlineStepDom(ui);
 }
 
+function handleDurationClick(ui, btn) {
+  const draft = ui.inlineEdit?.draft;
+  if (!draft?.end_hhmm) {
+    return;
+  }
+  const start = normalizedStartMins(draft.time_hhmm);
+  const dur = Number(btn.dataset.inlineDuration);
+  const end = Math.min(MAX_END_MINS, start + dur);
+  applyInlineTimePick(ui, minutesToHhmm(end));
+  refreshInlineStepDom(ui);
+}
+
 function handleInlineTargetClick(ui, btn) {
   if (!ui.inlineEdit) {
     return;
@@ -175,6 +187,7 @@ export function handleInlineWheelPick(ui, event) {
 }
 
 export const INLINE_TIME_CLICK_HANDLERS = Object.freeze([
+  Object.freeze(['[data-inline-duration]', handleDurationClick]),
   Object.freeze(['[data-inline-target]', handleInlineTargetClick]),
   Object.freeze(['[data-inline-wheel]', handleInlineWheelToggle]),
   Object.freeze([`[${INLINE_END_STEP_ATTR}]`, handleEndStepClick]),

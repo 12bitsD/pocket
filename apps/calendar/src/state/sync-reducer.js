@@ -8,7 +8,9 @@ import { normalizeBaseUrl } from '../api/cloud-client.js';
 const LINK_KEY = 'pocket.calendar.link.v1';
 const NS_KEY_PREFIX = 'pocket.calendar.ns.v2.';
 const LOCAL_KEY = 'pocket.calendar.local.v1';
-const VALID_PAGES = Object.freeze(['agenda', 'month', 'todo', 'settings']);
+const VALID_PAGES = Object.freeze([
+  'agenda', 'month', 'todo', 'settings', 'search', 'components'
+]);
 
 function readJson(storage, key) {
   try {
@@ -150,7 +152,8 @@ export function savePersistedState(storage, state) {
     mode: state.mode,
     baseUrl: state.baseUrl || '',
     namespace: state.namespace || '',
-    theme: state.theme
+    theme: state.theme,
+    motionOff: Boolean(state.motionOff)
   };
   const data = {
     identity: state.identity,
@@ -171,10 +174,11 @@ export function savePersistedState(storage, state) {
 export function parseUrlBootstrap(searchStr) {
   const params = new URLSearchParams(searchStr || '');
   const rawPage = params.get('page') || '';
+  const rawTheme = params.get('theme') || '';
   const page = VALID_PAGES.includes(rawPage) ? rawPage : 'agenda';
   return {
     page,
-    theme: params.get('theme') === 'black' ? 'black' : null,
+    theme: ['black', 'white', 'auto'].includes(rawTheme) ? rawTheme : null,
     motionOff: params.get('motion') === 'off',
     createKind: params.get('create') || '',
     cloudUrl: (params.get('cloud') || '').trim(),

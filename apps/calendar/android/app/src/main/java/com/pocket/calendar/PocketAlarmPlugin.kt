@@ -9,7 +9,11 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.concurrent.Executors
+import javax.net.ssl.SSLException
 import org.json.JSONObject
 
 @CapacitorPlugin(name = "PocketAlarm")
@@ -44,7 +48,15 @@ class PocketAlarmPlugin : Plugin() {
             ExactAlarmScheduler.cancelAlarm(context, obsoleteKey)
         }
         store.deleteAlarmsByKeys(obsoleteKeys)
+        PocketWidgetProvider.refresh(context)
         call.resolve(JSObject().apply { put("results", results) })
+    }
+
+    @PluginMethod
+    fun consumeLaunchAction(call: PluginCall) {
+        val host = activity as? MainActivity
+        val action = host?.consumePendingCreateAction().orEmpty()
+        call.resolve(JSObject().apply { put("action", action) })
     }
 
     @PluginMethod
@@ -81,6 +93,18 @@ class PocketAlarmPlugin : Plugin() {
     @PluginMethod
     fun openPermissionSettings(call: PluginCall) {
         val target = call.getString("target") ?: ""
+        val host = activity as? MainActivity
+        if (target == "notifications" &&
+            host?.requestNotificationPermissionIfNeeded() == true
+        ) {
+            call.resolve(
+                JSObject().apply {
+                    put("opened", true)
+                    put("target", target)
+                }
+            )
+            return
+        }
         val opened = PermissionInspector.openSettings(context, target)
         call.resolve(
             JSObject().apply {
@@ -139,8 +163,18 @@ class PocketAlarmPlugin : Plugin() {
                     }
                 )
             } catch (err: Exception) {
-                call.reject(err.message ?: "App update failed", err)
+                call.reject(describeUpdateError(err), err)
             }
+        }
+    }
+
+    private fun describeUpdateError(err: Exception): String {
+        return when (err) {
+            is UnknownHostException -> "无法连接服务器，请检查网络或域名"
+            is SocketTimeoutException -> "下载超时，请检查网络后重试"
+            is SocketException -> "网络连接中断，请切换网络或稍后重试"
+            is SSLException -> "安全连接失败，请检查证书或系统时间"
+            else -> err.message ?: "应用更新失败，请稍后重试"
         }
     }
 

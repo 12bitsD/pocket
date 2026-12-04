@@ -189,9 +189,9 @@ test('formats honest @me and @agent status subtitles', () => {
     skip_next: false,
     alarm_status: 'QUEUED'
   }, '2026-11-24');
-  assert.equal(queuedMe.subtitle.includes('QUEUED'), true);
+  assert.equal(queuedMe.subtitle.includes('等待手机确认'), true);
   assert.equal(queuedMe.subtitle.includes('EXECUTED'), false);
-  assert.equal(queuedMe.subtitle.includes('LOCKED 本机锁'), true);
+  assert.equal(queuedMe.subtitle.includes('本机已锁定'), true);
 
   const execMe = describeTodoStatus({
     assignee: '@me',
@@ -201,7 +201,7 @@ test('formats honest @me and @agent status subtitles', () => {
     enabled: true,
     alarm_status: 'EXECUTED'
   }, '2026-11-24');
-  assert.equal(execMe.subtitle.includes('EXECUTED'), true);
+  assert.equal(execMe.subtitle.includes('手机已设好'), true);
   assert.equal(execMe.dotClass, 'ok');
 });
 

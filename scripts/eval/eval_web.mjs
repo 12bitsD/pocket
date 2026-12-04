@@ -216,7 +216,8 @@ async function runHostWebEval(baseUrl, bootstrapToken) {
     await webStore.connectCloud({ baseUrl, namespace, source: 'web' });
     assert.equal(webStore.getState().connectionStatus, 'online');
     const topbar = buildTopbarMeta(webStore.getState());
-    assert.ok(topbar.statusText.includes('ONLINE'));
+    assert.equal(topbar.statusDot, 'ok');
+    assert.equal(topbar.statusText, '');
 
     await verifyEventsAndViews(webStore);
     await verifyNamespaceLockAndReceipt(

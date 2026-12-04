@@ -59,39 +59,54 @@ export function formatRepeatLabel(rule) {
   return REPEAT_LABELS[rule] || REPEAT_LABELS.none;
 }
 
+const ALARM_STATUS_LABELS = Object.freeze({
+  QUEUED: '等待手机确认',
+  EXECUTED: '手机已设好',
+  FAILED: '设置失败',
+  NONE: '仅本机',
+  LOCAL: '仅本机'
+});
+
 export function describeAlarmStatus(rawStatus) {
   const status = rawStatus || ALARM_QUEUED;
-  if (status === ALARM_EXECUTED) {
-    return { dotClass: 'ok', code: ALARM_EXECUTED };
-  }
-  if (status === ALARM_QUEUED || status === 'FAILED') {
-    return { dotClass: 'mark', code: status };
-  }
   const code = status === 'NONE' ? 'LOCAL' : status;
-  return { dotClass: 'off', code };
+  const label = ALARM_STATUS_LABELS[code] || '状态未知';
+  let dotClass = 'off';
+  if (status === ALARM_EXECUTED) {
+    dotClass = 'ok';
+  } else if (status === ALARM_QUEUED || status === 'FAILED') {
+    dotClass = 'mark';
+  }
+  return { dotClass, code, label };
 }
+
+const CONNECTION_LABELS = Object.freeze({
+  revoked: '凭证失效',
+  reconnecting: '重连中',
+  connecting: '连接中',
+  suspended: '省电挂起',
+  online: '',
+  offline: '离线'
+});
+
+const CONNECTION_DOTS = Object.freeze({
+  revoked: 'mark',
+  reconnecting: 'mark',
+  connecting: 'off',
+  suspended: 'off',
+  online: 'ok',
+  offline: 'off'
+});
 
 export function describeConnection(state) {
   if (state.mode !== 'cloud') {
-    return { dotClass: 'off', label: 'DEMO · LOCAL' };
+    return { dotClass: 'off', label: '本地模式' };
   }
-  if (state.connectionStatus === 'revoked') {
-    return { dotClass: 'mark', label: 'AUTH REVOKED' };
-  }
-  if (state.connectionStatus === 'reconnecting') {
-    return { dotClass: 'mark', label: 'RECONNECTING' };
-  }
-  if (state.connectionStatus === 'connecting') {
-    return { dotClass: 'off', label: 'CONNECTING' };
-  }
-  if (state.connectionStatus === 'suspended') {
-    return { dotClass: 'off', label: 'IDLE · SAVING' };
-  }
-  if (state.connectionStatus === 'online') {
-    const kind = (state.identity?.kind || 'web').toUpperCase();
-    return { dotClass: 'ok', label: `ONLINE · ${kind}` };
-  }
-  return { dotClass: 'off', label: 'OFFLINE' };
+  const status = state.connectionStatus || 'offline';
+  return {
+    dotClass: CONNECTION_DOTS[status] || 'off',
+    label: CONNECTION_LABELS[status] ?? '离线'
+  };
 }
 
 export function matchesRepeatRule(rule, anchorIso, candidateIso) {

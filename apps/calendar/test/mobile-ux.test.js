@@ -85,7 +85,7 @@ test('uses single-row topbar with page context and no tty bar', () => {
   assert.equal(todoMeta.title, '待办');
   assert.equal(todoMeta.showCreate, false);
   assert.equal(todoMeta.showMore, true);
-  assert.match(todoMeta.sub, /项进行中$/);
+  assert.match(todoMeta.sub, /待办 · \d+ 唤醒$/);
 
   store.setViewState({ page: 'settings' });
   const settingsMeta = buildTopbarMeta(store.getState());
@@ -98,7 +98,7 @@ test('uses single-row topbar with page context and no tty bar', () => {
     connectionStatus: 'suspended',
     offlineQueue: { mutations: [{}], receipts: [{}] }
   });
-  assert.ok(queued.statusText.includes('queue 2'));
+  assert.ok(queued.statusText.includes('待同步 2'));
   store.destroy();
 });
 
@@ -192,7 +192,7 @@ test('renders minimal hero progress and retreats past events quietly', () => {
   const liveAgenda = renderAgendaView(
     base, Date.parse('2026-11-24T14:45:00')
   );
-  assert.ok(liveAgenda.includes('正在进行'));
+  assert.ok(liveAgenda.includes('进行中'));
   assert.ok(liveAgenda.includes('progress-track'));
   assert.equal(liveAgenda.includes('通知 -10m'), false);
   assert.ok(liveAgenda.includes('row ultra past'));
@@ -206,7 +206,7 @@ test('labels tomorrow preview rows and drops dangling underlay ruler', () => {
   });
   const base = store.getState();
   const html = renderAgendaView(base, Date.parse('2026-11-24T09:00:00'));
-  assert.ok(html.includes('明天 · 2026-11-25'));
+  assert.ok(html.includes('明天 · 11月25日 周三'));
   assert.match(html, /row-time[^>]*>明天<small>10:30<\/small>/);
 
   const underlayHtml = buildAsciiUnderlayHtml(base);
@@ -282,7 +282,7 @@ test('renders empty states, past-event retreat, and offline queue badges',
     const lateAgenda = renderAgendaView(
       base, Date.parse('2026-11-24T23:30:00')
     );
-    assert.ok(lateAgenda.includes('今日已结束 · 末场回顾'));
+    assert.ok(lateAgenda.includes('今日日程已全部结束'));
     assert.ok(lateAgenda.includes('row ultra past'));
 
     const monthHtml = renderMonthView(base);
@@ -302,11 +302,11 @@ test('renders empty states, past-event retreat, and offline queue badges',
       offlineQueue: { mutations: [{}], receipts: [{}] }
     };
     const tty = buildTopbarMeta(queuedState);
-    assert.ok(tty.statusText.includes('IDLE · SAVING · queue 2'));
+    assert.ok(tty.statusText.includes('省电挂起 · 待同步 2'));
     const settingsHtml = renderSettingsView(queuedState);
-    assert.ok(settingsHtml.includes('待同步队列 2 项'));
-    assert.ok(settingsHtml.includes('ns/default'));
-    assert.ok(settingsHtml.includes('断开切回本地'));
+    assert.ok(settingsHtml.includes('待同步 2 项'));
+    assert.ok(settingsHtml.includes('命名空间 default'));
+    assert.ok(settingsHtml.includes('断开并切回本地'));
     assert.ok(settingsHtml.includes('尚未绑定外部 Agent'));
     store.destroy();
   });
@@ -434,7 +434,7 @@ test('counts unique active todos and labels retreated count', async () => {
   const active = st.todos.filter((t) => isTodoActive(t)).length;
   const retreated = st.todos.filter((t) => isTodoRetreated(t)).length;
   const meta = buildTopbarMeta({ ...st, page: 'todo' });
-  assert.equal(meta.sub, `${active} 项进行中`);
+  assert.match(meta.sub, /待办 · \d+ 唤醒$/);
 
   const menuHtml = buildMoreMenuHtml({ ...st, page: 'todo' }, {});
   assert.ok(menuHtml.includes(`已完成或暂停 (${retreated})`));
@@ -504,9 +504,13 @@ test('keeps dark muted text readable and mutes retreated state dots', () => {
     new URL('../../../packages/design-system/terminal.css', import.meta.url),
     'utf8'
   );
-  const darkBlock = css.match(/body\[data-theme="black"\]\s*\{([^}]*)\}/)[1];
+  const tokens = readFileSync(
+    new URL('../../../packages/design-system/tokens.css', import.meta.url),
+    'utf8'
+  );
+  const darkBlock = tokens.match(/body\[data-theme="black"\]\s*\{([^}]*)\}/)[1];
   const ink3 = darkBlock.match(/--ink-3:\s*(#[0-9a-f]{6})/i)[1];
-  assert.ok(contrastRatio(ink3, '#171614') >= 4.5, 'paper contrast >= 4.5');
+  assert.ok(contrastRatio(ink3, '#191816') >= 4.5, 'paper contrast >= 4.5');
   assert.ok(contrastRatio(ink3, '#211f1c') >= 4.5, 'card contrast >= 4.5');
 
   assert.match(css, /\.row\.ultra\.past \.state-dot/);

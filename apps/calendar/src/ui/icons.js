@@ -16,3 +16,6 @@ export const PLUS_ICON =
   `${SVG_OPEN}<path d="M12 5v14M5 12h14"/></svg>`;
 export const ARROW_RIGHT_ICON =
   `${SVG_OPEN}<path d="M4.5 12h15M13.5 6l6 6-6 6"/></svg>`;
+export const LOCK_ICON =
+  `${SVG_OPEN}<rect x="5" y="10.5" width="14" height="9.5" rx="2"/>` +
+  '<path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg>';

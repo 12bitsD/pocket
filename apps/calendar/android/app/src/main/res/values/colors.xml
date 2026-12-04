@@ -13,4 +13,6 @@
     <color name="vermilionDark">#E05A3F</color>
     <color name="vermilionTextDark">#F07158</color>
     <color name="pine">#2D6A4F</color>
+    <color name="widget_paper">#F6F2E9</color>
+    <color name="widget_line">#D8D0C1</color>
 </resources>

@@ -239,7 +239,8 @@ test('disables local lock off-device and blocks locked edits', async () => {
   const submit = () => handleQuickCardSubmit(webUi, { preventDefault() {} });
   openQuickCard(webUi, 'todo', null);
   webUi.quickCard.moreOpen = true;
-  assert.match(buildQuickCardHtml(webUi), /id="qc-locked"[^>]*disabled/);
+  const cardHtml = buildQuickCardHtml(webUi);
+  assert.match(cardHtml, /class="switch-thin[^"]*"[^>]*disabled/);
   webUi.quickCard.draft.title = '网页端待办';
   webUi.quickCard.draft.locked = true;
   assert.equal((await submit()).locked, false);

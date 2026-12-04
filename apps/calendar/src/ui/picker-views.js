@@ -12,6 +12,7 @@ const MINUTE_STEPS = Object.freeze(
 );
 const TIME_PRESETS = Object.freeze(['07:30', '09:00', '14:00', '21:00']);
 const WEEK_HEADERS = Object.freeze(['一', '二', '三', '四', '五', '六', '日']);
+const ARIA_SELECTED = 'aria-selected';
 
 export function parseHhmmParts(raw) {
   const match = /^(\d{1,2}):(\d{2})$/.exec(String(raw || '').trim());
@@ -77,11 +78,12 @@ export function buildDateFieldHtml(spec) {
 }
 
 function buildWheelColumnHtml(items, attr, tid, activeVal) {
-  return items.map((val) => (
-    `<button class="picker-wheel-item" type="button" ${attr}="${val}" ` +
-    `data-picker-target="${tid}" aria-selected="${val === activeVal}">` +
-    `${val}</button>`
-  )).join('');
+  return items.map((val) => {
+    const on = val === activeVal;
+    return `<button class="picker-wheel-item" type="button" ${attr}="${val}" ` +
+      `data-picker-target="${tid}" role="option" ` +
+      `tabindex="${on ? '0' : '-1'}" ${ARIA_SELECTED}="${on}">${val}</button>`;
+  }).join('');
 }
 
 function ensureMinuteOption(col, mm) {
@@ -117,6 +119,9 @@ function markWheelOptions(root, targetId, spec) {
     }
     const on = String(btn.getAttribute(spec.attr) === spec.value);
     btn.setAttribute(spec.aria, on);
+    if (spec.aria === ARIA_SELECTED && btn.hasAttribute('tabindex')) {
+      btn.setAttribute('tabindex', on ? '0' : '-1');
+    }
   }
 }
 
@@ -130,8 +135,8 @@ export function syncTimeWheelVisuals(root, targetId, nextVal) {
   ensureMinuteOption(minCol, mm);
   const specs = [
     { attr: 'data-pick-preset', value: nextVal, aria: 'aria-pressed' },
-    { attr: 'data-pick-hour', value: hh, aria: 'aria-selected' },
-    { attr: 'data-pick-min', value: mm, aria: 'aria-selected' }
+    { attr: 'data-pick-hour', value: hh, aria: ARIA_SELECTED },
+    { attr: 'data-pick-min', value: mm, aria: ARIA_SELECTED }
   ];
   for (const spec of specs) {
     markWheelOptions(root, targetId, spec);

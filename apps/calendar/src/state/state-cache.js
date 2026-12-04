@@ -95,6 +95,7 @@ const DURABLE_KEYS = Object.freeze([
   'identity',
   'lastSeq',
   'theme',
+  'motionOff',
   'masterEvents',
   'todos',
   'agents',

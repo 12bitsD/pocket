@@ -13,6 +13,7 @@ import android.os.Looper
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -35,6 +36,20 @@ class RingingActivity : Activity() {
             clockView.text = now.format(HH_MM_FMT)
             clockHandler.postDelayed(this, millisUntilNextMinute(now))
         }
+    }
+
+    private val autoDismiss = Runnable {
+        dispatchServiceAction(AlarmRingingService.ACTION_DISMISS_RINGING)
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        ) {
+            dispatchServiceAction(AlarmRingingService.ACTION_SNOOZE_RINGING)
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,11 +79,14 @@ class RingingActivity : Activity() {
         if (active) {
             clockHandler.removeCallbacks(clockTicker)
             clockTicker.run()
+            clockHandler.removeCallbacks(autoDismiss)
+            clockHandler.postDelayed(autoDismiss, AUTO_DISMISS_MS)
         }
     }
 
     override fun onStop() {
         clockHandler.removeCallbacks(clockTicker)
+        clockHandler.removeCallbacks(autoDismiss)
         super.onStop()
     }
 
@@ -114,7 +132,7 @@ class RingingActivity : Activity() {
         titleView.text = rawTitle?.takeIf { it.isNotBlank() }
             ?: "Pocket 准点闹钟"
         subtitleView.text = rawSub?.takeIf { it.isNotBlank() }
-            ?: "SYSTEM ALARMCLOCK · DIRECT BOOT"
+            ?: "本机准点唤醒 · 按音量键可贪睡 10 分钟"
     }
 
     private fun buildPaperTeletypeRoot(): View {
@@ -133,12 +151,13 @@ class RingingActivity : Activity() {
     private fun monoText(
         sizeSp: Float,
         colorRes: Int,
-        initial: String = ""
+        initial: String = "",
+        unit: Int = TypedValue.COMPLEX_UNIT_SP
     ): TextView {
         return TextView(this).apply {
             text = initial
             typeface = Typeface.MONOSPACE
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
+            setTextSize(unit, sizeSp)
             setTextColor(getColor(colorRes))
             fontFeatureSettings = "tnum"
         }
@@ -148,12 +167,12 @@ class RingingActivity : Activity() {
         val ttyHeader = monoText(
             12f,
             R.color.paperMuted,
-            "\$ pocket/clock --ring"
+            "POCKET CLOCK"
         )
         val stampBadge = monoText(
             11.5f,
             R.color.vermilionTextDark,
-            "ALARM RINGING"
+            "正在响铃"
         ).apply {
             background = buildVermilionStampBackground()
             setPadding(dp(10), dp(4), dp(10), dp(4))
@@ -161,7 +180,8 @@ class RingingActivity : Activity() {
         clockView = monoText(
             68f,
             R.color.paperInk,
-            LocalTime.now().format(HH_MM_FMT)
+            LocalTime.now().format(HH_MM_FMT),
+            TypedValue.COMPLEX_UNIT_DIP
         ).apply {
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
             letterSpacing = -0.04f
@@ -306,6 +326,7 @@ class RingingActivity : Activity() {
         private val HH_MM_FMT: DateTimeFormatter =
             DateTimeFormatter.ofPattern("HH:mm")
         private const val COLOR_VERMILION_WASH = 0x2AE05A3F
+        private const val AUTO_DISMISS_MS = 10 * 60 * 1_000L
 
         internal fun millisUntilNextMinute(now: LocalTime): Long {
             val elapsedMs = now.second * 1_000L + now.nano / 1_000_000L

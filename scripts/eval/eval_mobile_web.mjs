@@ -133,7 +133,7 @@ export async function verifyNativeMobileOfflineFlush(
     assert.equal(countHero(preLinkSettings), 1);
     assert.ok(preLinkSettings.includes('id="cloud-link-form"'));
     assert.ok(preLinkSettings.includes('id="cloud-ns-input"'));
-    assert.ok(preLinkSettings.includes('DEVICE ALARM PERMISSIONS (4)'));
+    assert.ok(preLinkSettings.includes('设备闹钟权限 (4)'));
 
     await mobileStore.connectCloud({ baseUrl, namespace, source: 'local' });
     assert.equal(mobileStore.getState().identity.kind, 'namespace');

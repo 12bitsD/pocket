@@ -225,6 +225,7 @@ async function flushNextMutation(ctx, item, stats, session) {
       return 'pause';
     }
     stats.hadConflictOrMissing = true;
+    ctx.state = { ...ctx.state, lastSyncConflict: Date.now() };
     dropQueueEntry(ctx, 'mutation', item);
     return 'continue';
   }

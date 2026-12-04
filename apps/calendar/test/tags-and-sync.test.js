@@ -57,7 +57,7 @@ test('renders cloud link form and Feishu sync entry', () => {
   assert.ok(html.includes('data-fold-id="cloud"'));
   assert.ok(html.includes('data-fold-id="sync"'));
   assert.ok(html.includes('id="cloud-link-form"'));
-  assert.ok(html.includes('Namespace 即访问凭据'));
+  assert.ok(html.includes('命名空间即访问凭据'));
   assert.ok(!html.includes('data-scan-pair-qr'));
   assert.ok(!html.includes('data-mint-web-token'));
   assert.ok(html.includes('data-feishu-connect'));

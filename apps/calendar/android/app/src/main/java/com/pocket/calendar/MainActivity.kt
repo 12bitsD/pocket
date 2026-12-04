@@ -1,6 +1,7 @@
 package com.pocket.calendar
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +15,7 @@ import com.getcapacitor.BridgeActivity
 
 class MainActivity : BridgeActivity() {
     private val uiHandler = Handler(Looper.getMainLooper())
+    private var pendingCreateAction: String? = null
 
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
@@ -45,9 +47,29 @@ class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(PocketAlarmPlugin::class.java)
         super.onCreate(savedInstanceState)
+        captureCreateAction(intent)
         applySystemBars(dark = false)
         onBackPressedDispatcher.addCallback(this, backCallback)
-        requestNotificationPermissionIfNeeded()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureCreateAction(intent)
+    }
+
+    private fun captureCreateAction(source: Intent?) {
+        val uri = source?.data ?: return
+        if (uri.scheme == "pocket" && uri.host == "create") {
+            val seg = uri.pathSegments.firstOrNull().orEmpty()
+            pendingCreateAction = if (seg == "alarm") "alarm" else "event"
+        }
+    }
+
+    fun consumePendingCreateAction(): String? {
+        val action = pendingCreateAction
+        pendingCreateAction = null
+        return action
     }
 
     fun applySystemBars(dark: Boolean) {
@@ -68,9 +90,9 @@ class MainActivity : BridgeActivity() {
         super.onDestroy()
     }
 
-    private fun requestNotificationPermissionIfNeeded() {
+    fun requestNotificationPermissionIfNeeded(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            return
+            return true
         }
         val granted = ContextCompat.checkSelfPermission(
             this,
@@ -83,6 +105,7 @@ class MainActivity : BridgeActivity() {
                 REQ_NOTIF_PERMISSION
             )
         }
+        return true
     }
 
     private fun dispatchSystemBack() {

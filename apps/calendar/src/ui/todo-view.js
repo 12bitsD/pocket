@@ -15,15 +15,19 @@ import {
   CARET_UP_ICON,
   CHECK_ICON,
   CHEVRON_RIGHT_ICON,
+  LOCK_ICON,
   PLUS_ICON
 } from './icons.js';
 import { buildItemDetailHtml } from './item-detail.js';
 import { buildDateFieldHtml, buildTimeFieldHtml } from './pickers.js';
 
+const MONDAY_FIRST_DOWS = Object.freeze([1, 2, 3, 4, 5, 6, 0]);
+
 function buildQuickDowChips(weeklyDow) {
-  const btns = DOW_LABELS.map((name, idx) => (
-    `<button class="tray-btn" type="button" data-quick-dow="${idx}" ` +
-    `aria-pressed="${idx === Number(weeklyDow)}">${name.slice(-1)}</button>`
+  const btns = MONDAY_FIRST_DOWS.map((dow) => (
+    `<button class="tray-btn" type="button" data-quick-dow="${dow}" ` +
+    `aria-pressed="${dow === Number(weeklyDow)}">` +
+    `${DOW_LABELS[dow].slice(-1)}</button>`
   )).join('');
   return `<div class="tray-grid cols-7">${btns}</div>`;
 }
@@ -183,7 +187,9 @@ function buildTodoTimeHtml(item) {
 
 function buildTodoRightMeta(item) {
   let dotCls = '';
-  if (item.assignee === '@me') {
+  const failed = item.last_delivery_status === 'FAILED' ||
+    item.last_delivery_status === 'EXPIRED';
+  if (item.assignee === '@me' || failed) {
     dotCls = 'alarm';
   } else if (item.last_delivery_status === 'COMPLETED') {
     dotCls = 'ok';
@@ -192,20 +198,32 @@ function buildTodoRightMeta(item) {
     `<i class="state-dot ${dotCls}" aria-hidden="true"></i></span>`;
 }
 
+function buildTodoTitleBadges(item) {
+  const lock = item.locked
+    ? `<i class="todo-lock-icon" aria-label="本机锁">${LOCK_ICON}</i>`
+    : '';
+  const skip = item.skip_next
+    ? '<span class="todo-mini-badge">跳1次</span>'
+    : '';
+  return `${lock}${skip}`;
+}
+
 function buildTodoRowHtml(item, ctx) {
   const lockedBlocked = Boolean(item.locked) && !isLocalSessionState(ctx.state);
   const id = escapeHtml(item.todo_id);
   const oneShotDone = !isRecurringTodo(item) && item.done;
   const retreated = isTodoRetreated(item) || oneShotDone;
-  const detail = ctx.expandedKey === `todo:${item.todo_id}`
+  const expanded = ctx.expandedKey === `todo:${item.todo_id}`;
+  const detail = expanded
     ? `<div class="todo-detail-cell">` +
       `${buildItemDetailHtml('todo', item, ctx.state, ctx.ui)}</div>`
     : '';
   return `<article class="todo-row ${retreated ? 'past' : ''}">
     ${buildTodoLeftControl(item, lockedBlocked)}
-    <button class="todo-body-btn" type="button"
+    <button class="todo-body-btn" type="button" aria-expanded="${expanded}"
       data-toggle-item="todo" data-item-id="${id}">
-      <span class="todo-title">${escapeHtml(item.text)}</span>
+      <span class="todo-title">${escapeHtml(item.text)}` +
+      `${buildTodoTitleBadges(item)}</span>
     </button>
     ${buildTodoRightMeta(item)}
     ${detail}
@@ -255,10 +273,14 @@ function buildRetreatedSectionHtml(retreated, showDone, ctx) {
       .join('')}</div>`
     : '';
   const foldIcon = showDone ? CARET_UP_ICON : CHEVRON_RIGHT_ICON;
+  const clearBtn = showDone
+    ? '<button class="text-btn danger-link" type="button" ' +
+      'data-clear-done>清空已完成与暂停</button>'
+    : '';
   return `<button class="done-link" type="button" data-toggle-done ` +
     `aria-expanded="${Boolean(showDone)}">` +
     `<span>已完成或暂停 · ${retreated.length}</span>` +
-    `<span class="with-icon">${foldIcon}</span></button>${rows}`;
+    `<span class="with-icon">${foldIcon}</span></button>${rows}${clearBtn}`;
 }
 
 function buildGroupedTodoRows(todos, ctx) {

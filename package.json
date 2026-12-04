@@ -1,6 +1,6 @@
 {
   "name": "pocket",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "private": true,
   "description": "Self-hosted, Agent-native personal schedule and notes",
   "workspaces": [
