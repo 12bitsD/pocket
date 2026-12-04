@@ -51,7 +51,7 @@ jobs:
       PUBLIC_ORIGIN: ${{ inputs.public_origin }}
       WATCH_REF: ${{ inputs.watch_ref }}
       WATCH_PORT: ${{ inputs.port }}
-      GHCR_IMAGE: ghcr.io/12bitsD/pocket-watch-together:latest
+      GHCR_IMAGE: ghcr.io/12bitsd/pocket-watch-together:latest
     steps:
       - name: Validate inputs
         run: |
