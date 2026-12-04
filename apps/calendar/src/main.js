@@ -49,6 +49,7 @@ import {
 } from './ui/quick-card.js';
 import { renderSettingsView } from './ui/settings-view.js';
 import { buildComponentGalleryHtml } from './ui/component-gallery.js';
+import { bindTimeWheel } from './ui/pickers.js';
 import { handleGlobalSearchInput } from './ui/power-actions.js';
 import { renderSearchView } from './ui/search-view.js';
 import { syncShellChrome } from './ui/shell-chrome.js';
@@ -92,6 +93,9 @@ function renderContentPane(ui, animateClass, changedKeys) {
   const content = ui.doc.querySelector('#content');
   reconcileHtml(content, renderActivePageHtml(state, ui));
   syncInlineTimeWheel(ui);
+  if (state.page === 'components') {
+    bindTimeWheel(content, 'gallery-time', { getValue: () => '08:00' });
+  }
   replayEnterAnimation(content, anim);
 }
 

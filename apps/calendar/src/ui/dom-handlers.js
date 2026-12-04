@@ -27,7 +27,7 @@ export { runSafely, showToast, showUndoToast, toggleSecretInput };
 
 function handleCopyDiagnostics(ui, btn) {
   const st = ui.store.getState();
-  const ver = st.installedApp?.versionName || '0.2.7';
+  const ver = st.installedApp?.versionName || '0.2.8';
   const text = buildDiagnosticsText(st, ver);
   const nav = ui.doc?.defaultView?.navigator;
   const clip = nav?.clipboard;

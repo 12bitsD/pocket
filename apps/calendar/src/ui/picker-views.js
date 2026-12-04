@@ -14,6 +14,30 @@ const TIME_PRESETS = Object.freeze(['07:30', '09:00', '14:00', '21:00']);
 const WEEK_HEADERS = Object.freeze(['一', '二', '三', '四', '五', '六', '日']);
 const ARIA_SELECTED = 'aria-selected';
 
+export function computeWheelTargetScrollTop(item, col) {
+  if (!item || !col?.clientHeight) {
+    return 0;
+  }
+  return item.offsetTop - (col.clientHeight - item.offsetHeight) / 2;
+}
+
+export function findClosestWheelIndex(items, scrollTop, col) {
+  if (!items.length || !col?.clientHeight) {
+    return 0;
+  }
+  const center = scrollTop + col.clientHeight / 2;
+  let bestIdx = 0;
+  let bestDist = Infinity;
+  items.forEach((el, idx) => {
+    const dist = Math.abs(el.offsetTop + el.offsetHeight / 2 - center);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestIdx = idx;
+    }
+  });
+  return bestIdx;
+}
+
 export function parseHhmmParts(raw) {
   const match = /^(\d{1,2}):(\d{2})$/.exec(String(raw || '').trim());
   const hour = match ? Math.min(23, Math.max(0, Number(match[1]))) : 9;

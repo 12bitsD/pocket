@@ -159,9 +159,7 @@ export function buildMoreMenuHtml(state, prefs) {
     `${themeLabel}</button>` +
     buildMorePageItems(state, prefs) +
     '<button class="more-menu-item" type="button" ' +
-    'data-open-settings>设置</button>' +
-    '<button class="more-menu-item" type="button" ' +
-    'data-open-gallery>组件画板</button>';
+    'data-open-settings>设置</button>';
 }
 
 function buildUnderlayEquations(state, focusDate, dayEvents) {
