@@ -67,6 +67,8 @@ jobs:
           repository: 12bitsD/watch-together
           ref: ${{ inputs.watch_ref }}
           path: watch-together
+          ssh-key: ${{ secrets.WATCH_TOGETHER_READ_SSH_KEY }}
+          ssh-known-hosts: ${{ vars.WT_GITHUB_KNOWN_HOSTS }}
       - name: Build source archive on runner (avoids GitHub fetch from server)
         run: |
           tar --exclude='.git' --exclude='.tools' --exclude='.data' --exclude='.ryugi' \
