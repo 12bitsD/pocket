@@ -7,10 +7,6 @@ import {
 } from '../domain/date-time.js';
 import { normalizeTodoTags } from '../domain/todo-model.js';
 import { todoScheduleUiValue } from '../domain/todo-presenters.js';
-import {
-  applyQuickCardDuration,
-  syncTodoRepeatFromDate
-} from './quick-card-time.js';
 
 export { parseInlineTitleHints } from './quick-card-natural.js';
 
@@ -150,33 +146,58 @@ function buildTodoDraft(state, existing, route) {
   };
 }
 
-function applyStartHint(draft, nextStart) {
-  const dur = draft.end
-    ? Math.max(15, toMinutes(draft.end) - toMinutes(draft.start))
-    : 0;
-  draft.start = nextStart;
-  if (draft.end) {
-    applyQuickCardDuration(draft, dur);
+const ONCE_LABELS = Object.freeze(['今天', '明天', '指定日期']);
+
+function computeStartEndPatch(draft, nextStart) {
+  if (!nextStart) {
+    return {};
   }
+  if (!draft.end) {
+    return { start: nextStart };
+  }
+  const dur = Math.max(15, toMinutes(draft.end) - toMinutes(draft.start));
+  const start = Math.max(
+    0, Math.min(MAX_END_MINS - dur, toMinutes(nextStart))
+  );
+  return {
+    start: minutesToHhmm(start),
+    end: minutesToHhmm(start + dur)
+  };
 }
 
-export function mergeTitleHintsIntoDraft(draft, hints) {
-  const isTodo = draft.route !== 'event';
-  if (hints.start) {
-    applyStartHint(draft, hints.start);
+function computeTodoHintPatch(draft, hints) {
+  if (draft.route === 'event') {
+    return {};
   }
-  if (hints.date) {
-    draft.date = hints.date;
-    syncTodoRepeatFromDate(draft, draft.todayIso);
+  return {
+    route: hints.route || draft.route,
+    timeless: hints.route ? false : draft.timeless,
+    tags: hints.tags.length
+      ? normalizeTodoTags([...draft.tags, ...hints.tags])
+      : draft.tags
+  };
+}
+
+function resolveHintRepeat(draft, hasDateHint) {
+  if (!hasDateHint || draft.route === 'event' ||
+      !ONCE_LABELS.includes(draft.repeat)) {
+    return draft.repeat;
   }
-  if (hints.route && isTodo) {
-    draft.route = hints.route;
-    draft.timeless = false;
+  if (draft.date === draft.todayIso) {
+    return '今天';
   }
-  if (hints.tags.length && isTodo) {
-    draft.tags = normalizeTodoTags([...draft.tags, ...hints.tags]);
-  }
-  draft.title = hints.title;
+  return draft.date === addDaysIso(draft.todayIso, 1) ? '明天' : '指定日期';
+}
+
+export function applyTitleHintsToDraft(draft, hints) {
+  const merged = {
+    ...draft,
+    ...computeStartEndPatch(draft, hints.start),
+    ...computeTodoHintPatch(draft, hints),
+    date: hints.date || draft.date,
+    title: hints.title
+  };
+  return { ...merged, repeat: resolveHintRepeat(merged, Boolean(hints.date)) };
 }
 
 export function findExistingItem(state, kind, editId) {

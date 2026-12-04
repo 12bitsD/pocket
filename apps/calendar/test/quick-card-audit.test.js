@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  applyTitleHintsToDraft,
   buildQuickCardModel,
   clearQuickCardDraft,
   parseInlineTitleHints,
@@ -120,6 +121,14 @@ test('inline title hints extract time, day, route and tags', () => {
   assert.equal(parsed.date, '2026-12-05');
   assert.equal(parsed.route, '@me');
   assert.deepEqual(parsed.tags, ['工作']);
+  const base = buildQuickCardModel(makeState(), 'event', null).draft;
+  base.start = '09:00';
+  base.end = '11:00';
+  const next = applyTitleHintsToDraft(base, parsed);
+  assert.equal(base.start, '09:00', 'original draft not mutated');
+  assert.equal(next.title, '晨会');
+  assert.equal(next.start, '08:30');
+  assert.equal(next.end, '10:30', 'preserves 2h duration');
 });
 
 test('quick card draft persists and clears in session storage', () => {

@@ -1,7 +1,7 @@
 import { normalizeTodoTags } from '../domain/todo-model.js';
 import {
+  applyTitleHintsToDraft,
   getSessionStorage,
-  mergeTitleHintsIntoDraft,
   parseInlineTitleHints,
   saveQuickCardDraft
 } from './quick-card-draft.js';
@@ -24,7 +24,7 @@ function applyTitleHints(ui, el) {
   if (!matched || !hints.title) {
     return false;
   }
-  mergeTitleHintsIntoDraft(card.draft, hints);
+  card.draft = applyTitleHintsToDraft(card.draft, hints);
   el.value = hints.title;
   return true;
 }
