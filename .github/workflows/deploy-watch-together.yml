@@ -95,12 +95,13 @@ jobs:
         env:
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WT_ACCESS_KEY: ${{ secrets.WATCH_TOGETHER_ACCESS_KEY }}
         run: |
           timeout 300 ssh -o BatchMode=yes -o ConnectTimeout=10 \
             -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=yes \
             "$DEPLOY_USER@$DEPLOY_HOST" \
             "PUBLIC_ORIGIN='$PUBLIC_ORIGIN' WATCH_PORT='$WATCH_PORT' CADDY_FILE='$CADDY_FILE' \
-             CADDY_CONTAINER='$CADDY_CONTAINER' DEPLOY_USER='$DEPLOY_USER' \
+             CADDY_CONTAINER='$CADDY_CONTAINER' DEPLOY_USER='$DEPLOY_USER' WT_ACCESS_KEY='$WT_ACCESS_KEY' \
              GHCR_IMAGE='$GHCR_IMAGE' GHCR_USER='$GHCR_USER' GHCR_TOKEN='$GHCR_TOKEN' bash -s" <<'REMOTE'
           set -euo pipefail
           echo '[1/6] Reaping stale docker pulls'
@@ -146,7 +147,11 @@ jobs:
             watch_together_data:
           YAML
           ENV_FILE=/opt/watch-together/deploy/.env
-          if [ ! -f "$ENV_FILE" ]; then
+          if [ -n "${WT_ACCESS_KEY:-}" ]; then
+            printf 'PUBLIC_ORIGIN=%s\nWATCH_TOGETHER_ACCESS_KEY=%s\nWATCH_TOGETHER_PORT=%s\n' \
+              "$PUBLIC_ORIGIN" "$WT_ACCESS_KEY" "$WATCH_PORT" > "$ENV_FILE"
+            chmod 600 "$ENV_FILE"
+          elif [ ! -f "$ENV_FILE" ]; then
             printf 'PUBLIC_ORIGIN=%s\nWATCH_TOGETHER_ACCESS_KEY=%s\nWATCH_TOGETHER_PORT=%s\n' \
               "$PUBLIC_ORIGIN" "$(openssl rand -hex 24)" "$WATCH_PORT" > "$ENV_FILE"
             chmod 600 "$ENV_FILE"
@@ -158,20 +163,29 @@ jobs:
           sleep 2
           curl -fsS --max-time 5 "http://127.0.0.1:$WATCH_PORT/health"
           echo
+          BACKUP="$CADDY_FILE.bak.$(date +%Y%m%d%H%M%S)"
+          sudo -n cp "$CADDY_FILE" "$BACKUP"
+          sudo -n python3 - "$CADDY_FILE" <<'PY'
+          import re, sys
+          path = sys.argv[1]
+          text = open(path, encoding='utf-8').read()
+          cleaned = re.sub(r'\n?https://[^\s]+\.sslip\.io\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}\n?', '\n', text)
+          if cleaned != text:
+              open(path, 'w', encoding='utf-8').write(cleaned)
+              print('Removed stale sslip.io Caddy block')
+          PY
           if ! sudo -n grep -qF "$PUBLIC_ORIGIN" "$CADDY_FILE"; then
-            BACKUP="$CADDY_FILE.bak.$(date +%Y%m%d%H%M%S)"
-            sudo -n cp "$CADDY_FILE" "$BACKUP"
             printf '\n%s {\n\tencode zstd gzip\n\treverse_proxy 127.0.0.1:%s {\n\t\tflush_interval -1\n\t\theader_up X-Accel-Buffering no\n\t}\n}\n' \
               "$PUBLIC_ORIGIN" "$WATCH_PORT" | sudo -n tee -a "$CADDY_FILE" >/dev/null
-            if ! sudo -n docker exec "$CADDY_CONTAINER" caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 || \
-               ! sudo -n docker exec "$CADDY_CONTAINER" caddy reload --config /etc/caddy/Caddyfile >/dev/null; then
-              sudo -n cp "$BACKUP" "$CADDY_FILE"
-              sudo -n docker exec "$CADDY_CONTAINER" caddy reload --config /etc/caddy/Caddyfile >/dev/null || true
-              echo 'Caddy reload failed; rolled back' >&2
-              exit 1
-            fi
-            echo 'Caddy reloaded with Watch Together site'
           fi
+          if ! sudo -n docker exec "$CADDY_CONTAINER" caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 || \
+             ! sudo -n docker exec "$CADDY_CONTAINER" caddy reload --config /etc/caddy/Caddyfile >/dev/null; then
+            sudo -n cp "$BACKUP" "$CADDY_FILE"
+            sudo -n docker exec "$CADDY_CONTAINER" caddy reload --config /etc/caddy/Caddyfile >/dev/null || true
+            echo 'Caddy reload failed; rolled back' >&2
+            exit 1
+          fi
+          echo 'Caddy validated and reloaded'
           echo '[6/6] Verifying Pocket and public endpoint'
           curl -fsS --max-time 5 http://127.0.0.1:8787/healthz >/dev/null
           echo 'Pocket healthy after deploy'
