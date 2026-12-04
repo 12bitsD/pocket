@@ -87,30 +87,35 @@ jobs:
           chmod 600 ~/.ssh/id_rsa
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
-      - name: Verify Pocket is healthy before deploying
+      - name: Deploy Watch Together alongside Pocket (single keepalive SSH session)
         run: |
-          ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
-            "$DEPLOY_USER@$DEPLOY_HOST" \
-            "curl -fsS --max-time 5 http://127.0.0.1:8787/healthz >/dev/null && echo 'Pocket healthy before deploy'"
-      - name: Stream source into /opt/watch-together (preserving deploy/.env)
-        run: |
-          ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
-            "$DEPLOY_USER@$DEPLOY_HOST" \
-            "set -euo pipefail; \
-             sudo install -d -o '$DEPLOY_USER' -g '$DEPLOY_USER' /opt/watch-together; \
-             if [ -f /opt/watch-together/deploy/.env ]; then cp /opt/watch-together/deploy/.env /tmp/wt-deploy.env; fi; \
-             find /opt/watch-together -mindepth 1 -maxdepth 1 -exec rm -rf {} +; \
-             tar -xzf - -C /opt/watch-together; \
-             if [ -f /tmp/wt-deploy.env ]; then cp /tmp/wt-deploy.env /opt/watch-together/deploy/.env && rm -f /tmp/wt-deploy.env; fi" < watch-together.tar.gz
-      - name: Deploy Watch Together alongside Pocket
-        run: |
-          ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
-            "$DEPLOY_USER@$DEPLOY_HOST" \
-            "PUBLIC_ORIGIN='$PUBLIC_ORIGIN' WATCH_TOGETHER_PORT='$WATCH_PORT' bash -s" <<'REMOTE'
-          set -euo pipefail
-          cd /opt/watch-together
-          sudo PUBLIC_ORIGIN="$PUBLIC_ORIGIN" WATCH_TOGETHER_PORT="$WATCH_PORT" \
-            bash deploy/install-on-server.sh
-          curl -fsS --max-time 5 http://127.0.0.1:8787/healthz >/dev/null
-          echo "Pocket still healthy after Watch Together deploy"
-          REMOTE
+          run_remote() {
+            tar -czf - -C watch-together . | timeout 900 ssh \
+              -o BatchMode=yes -o ConnectTimeout=10 \
+              -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+              -o StrictHostKeyChecking=yes \
+              "$DEPLOY_USER@$DEPLOY_HOST" \
+              "set -euo pipefail; \
+               curl -fsS --max-time 5 http://127.0.0.1:8787/healthz >/dev/null; \
+               echo 'Pocket healthy before deploy'; \
+               cat > /tmp/watch-together-src.tar.gz; \
+               sudo -n install -d -o '$DEPLOY_USER' -g '$DEPLOY_USER' /opt/watch-together; \
+               if [ -f /opt/watch-together/deploy/.env ]; then cp /opt/watch-together/deploy/.env /tmp/wt-deploy.env; fi; \
+               find /opt/watch-together -mindepth 1 -maxdepth 1 -exec rm -rf {} +; \
+               tar -xzf /tmp/watch-together-src.tar.gz -C /opt/watch-together; \
+               rm -f /tmp/watch-together-src.tar.gz; \
+               if [ -f /tmp/wt-deploy.env ]; then cp /tmp/wt-deploy.env /opt/watch-together/deploy/.env && rm -f /tmp/wt-deploy.env; fi; \
+               cd /opt/watch-together; \
+               sudo -n PUBLIC_ORIGIN='$PUBLIC_ORIGIN' WATCH_TOGETHER_PORT='$WATCH_PORT' \
+                 bash deploy/install-on-server.sh; \
+               curl -fsS --max-time 5 http://127.0.0.1:8787/healthz >/dev/null; \
+               echo 'Pocket healthy after Watch Together deploy'"
+          }
+          for attempt in 1 2; do
+            echo "Deploy attempt $attempt"
+            if run_remote; then
+              exit 0
+            fi
+            [ "$attempt" -lt 2 ] && sleep 5
+          done
+          exit 1
