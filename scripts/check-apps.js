@@ -57,11 +57,44 @@ function checkApp(rootDir, appName) {
   );
 }
 
+const FORBIDDEN_EN_LABELS = Object.freeze([
+  'POCKET CLOUD LINK',
+  'DEVICE ALARM PERMISSIONS',
+  'BOUND AGENTS',
+  'CLOUD URL',
+  'SYSTEM ALARMCLOCK'
+]);
+
+function checkDesignStandard(rootDir) {
+  const dsDir = path.join(rootDir, 'packages', 'design-system');
+  const css = fs.readFileSync(path.join(dsDir, 'terminal.css'), 'utf8');
+  if (!css.includes('@import "./tokens.css";')) {
+    throw new Error('terminal.css must import ./tokens.css');
+  }
+  if (css.includes('transition: all')) {
+    throw new Error('terminal.css must not use transition: all');
+  }
+  if (!/\.toast\s*\{[^}]*max-inline-size:\s*320px/.test(css)) {
+    throw new Error('.toast must be capped at 320px centered pill');
+  }
+  const uiDir = path.join(rootDir, 'apps', 'calendar', 'src', 'ui');
+  for (const file of collectJsFiles(uiDir)) {
+    const text = fs.readFileSync(file, 'utf8');
+    for (const label of FORBIDDEN_EN_LABELS) {
+      if (text.includes(label)) {
+        throw new Error(`${path.basename(file)} leaks English label: ${label}`);
+      }
+    }
+  }
+  console.log('design-standard OK (tokens, motion, toast, Chinese labels)');
+}
+
 function main() {
   const rootDir = path.resolve(__dirname, '..');
   for (const appName of APPS) {
     checkApp(rootDir, appName);
   }
+  checkDesignStandard(rootDir);
 }
 
 main();

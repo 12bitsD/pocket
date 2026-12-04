@@ -224,25 +224,35 @@ function selectCachedConnection(bundle) {
   };
 }
 
+function resolveBootSeed(conn, query, demo) {
+  if (conn.mode === 'cloud') {
+    return { masterEvents: [], todos: [], agents: [] };
+  }
+  if (query.cloudUrl && query.namespace) {
+    return { masterEvents: [], todos: [], agents: [] };
+  }
+  return demo;
+}
+
 export function buildInitialState(options, clock) {
   const todayIso = localDateIso(0, clock());
   const bundle = loadPersistedBundle(options?.storage);
   const query = parseUrlBootstrap(options?.initialQuery);
-  const demo = createDemoSeed(todayIso);
   const conn = selectCachedConnection(bundle);
   const cached = bundle?.data;
+  const fallback = resolveBootSeed(conn, query, createDemoSeed(todayIso));
   return {
     query,
     state: {
       ...conn,
       theme: query.theme || bundle?.link?.theme || 'white',
-      motionOff: query.motionOff,
+      motionOff: query.motionOff || Boolean(bundle?.link?.motionOff),
       page: query.page,
       lastMainPage: query.page === 'settings' ? 'agenda' : query.page,
       ...dateViewPatch(todayIso),
-      masterEvents: cached?.masterEvents || demo.masterEvents,
-      todos: cached?.todos || demo.todos,
-      agents: cached?.agents || demo.agents,
+      masterEvents: cached?.masterEvents || fallback.masterEvents,
+      todos: cached?.todos || fallback.todos,
+      agents: cached?.agents || fallback.agents,
       integrations: [],
       offlineQueue: normalizeOfflineQueue(cached?.offlineQueue),
       nativePermissions: null

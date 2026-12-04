@@ -9,14 +9,55 @@ function nextDefaultAlarmHhmm() {
   return `${pad2(Math.floor(next / 60))}:${pad2(next % 60)}`;
 }
 
+const UI_PREFS_KEY = 'pocket.calendar.ui.v1';
+
+export function loadUiPrefs(storage) {
+  let raw = null;
+  try {
+    raw = JSON.parse(storage?.getItem(UI_PREFS_KEY) || 'null');
+  } catch {
+    raw = null;
+  }
+  return {
+    monthExpanded: Boolean(raw?.monthExpanded),
+    showDone: Boolean(raw?.showDone),
+    agentMenuOpen: false,
+    todoTagFilter: '',
+    openFolds: new Set(
+      Array.isArray(raw?.openFolds) ? raw.openFolds : ['cloud']
+    ),
+    closedFolds: new Set()
+  };
+}
+
+export function saveUiPrefs(storage, prefs) {
+  if (!storage || !prefs) {
+    return;
+  }
+  const payload = {
+    monthExpanded: Boolean(prefs.monthExpanded),
+    showDone: Boolean(prefs.showDone),
+    openFolds: [...(prefs.openFolds || [])]
+  };
+  try {
+    storage.setItem(UI_PREFS_KEY, JSON.stringify(payload));
+  } catch {
+    return;
+  }
+}
+
 export function buildInitialUiState(doc, store) {
   const initState = store.getState();
+  const storage = doc?.defaultView?.localStorage ||
+    (typeof localStorage !== 'undefined' ? localStorage : null);
   return {
     doc,
     store,
+    storage,
     editingId: null,
     menuOpen: false,
     expandedItemKey: '',
+    pendingConfirm: null,
     inlineEdit: null,
     quickCard: null,
     toastTimer: null,
@@ -28,14 +69,7 @@ export function buildInitialUiState(doc, store) {
       navPage: '',
       underlay: null
     },
-    prefs: {
-      monthExpanded: false,
-      showDone: false,
-      agentMenuOpen: false,
-      todoTagFilter: '',
-      openFolds: new Set(),
-      closedFolds: new Set()
-    },
+    prefs: loadUiPrefs(storage),
     composer: {
       target: '@me',
       time: nextDefaultAlarmHhmm(),
@@ -98,6 +132,7 @@ export function handleFoldToggle(ui, event) {
     ui.prefs.openFolds.delete(foldId);
     ui.prefs.closedFolds.add(foldId);
   }
+  saveUiPrefs(ui.storage, ui.prefs);
 }
 
 export function handleFeishuDialogSubmit(ui, fd, trigger, closeFn) {

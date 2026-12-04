@@ -1,10 +1,11 @@
-import {
-  addDaysIso,
-  localDateTimeMs,
-  minutesToHhmm
-} from '../domain/date-time.js';
 import { isRecurringTodo } from '../domain/todo-model.js';
 import { closeMoreMenu } from './extra-handlers.js';
+import {
+  applyAlarmDateClick,
+  confirmInlineAlarm,
+  defaultAlarmDraft,
+  isPastLocalTime
+} from './inline-alarm-editor.js';
 import {
   handleInlineWheelPick,
   INLINE_TIME_CLICK_HANDLERS
@@ -12,32 +13,16 @@ import {
 import { buildItemDetailHtml } from './item-detail-view.js';
 import { runSafely, showToast, showUndoToast } from './mobile-ux.js';
 
-export { buildItemDetailHtml };
+export { buildItemDetailHtml, confirmInlineAlarm, defaultAlarmDraft };
 
 const POLICY_OFFSETS = Object.freeze({ none: 0, notify: 10, alarm: 15 });
 
-function isPastLocalTime(ui, iso, hhmm) {
-  const nowMs = ui.store.now ? ui.store.now() : Date.now();
-  const fireMs = localDateTimeMs(iso, hhmm);
-  return !Number.isFinite(fireMs) || fireMs <= nowMs;
-}
-
-export function defaultAlarmDraft(nowMs, todayIso) {
-  const now = new Date(nowMs);
-  const mins = now.getHours() * 60 + now.getMinutes();
-  const slot = Math.ceil((mins + 15) / 10) * 10;
-  if (slot >= 1440) {
-    return {
-      schedule: '明天',
-      once_date: addDaysIso(todayIso, 1),
-      time_hhmm: '07:30'
-    };
+function scrollExpandedIntoView(ui, id) {
+  const baseId = String(id).split('@')[0];
+  const detail = ui.doc?.querySelector?.(`[data-detail-id="${baseId}"]`);
+  if (typeof detail?.scrollIntoView === 'function') {
+    detail.scrollIntoView({ block: 'nearest' });
   }
-  return {
-    schedule: '指定日期',
-    once_date: todayIso,
-    time_hhmm: minutesToHhmm(slot)
-  };
 }
 
 export function toggleItemExpansion(ui, kind, id) {
@@ -45,32 +30,11 @@ export function toggleItemExpansion(ui, kind, id) {
   const key = `${kind}:${id}`;
   ui.expandedItemKey = ui.expandedItemKey === key ? '' : key;
   ui.inlineEdit = null;
+  ui.pendingConfirm = null;
   ui.render();
-}
-
-export async function confirmInlineAlarm(ui, item, draft, trigger) {
-  if (isPastLocalTime(ui, draft.once_date, draft.time_hhmm)) {
-    showToast(ui, '该时间已过，请选择稍晚时间或明天');
-    return false;
+  if (ui.expandedItemKey) {
+    scrollExpandedIntoView(ui, id);
   }
-  const call = ui.store.saveTodo({
-    todo_id: item.todo_id,
-    assignee: '@me',
-    schedule: draft.schedule,
-    time_hhmm: draft.time_hhmm,
-    once_date: draft.once_date,
-    done: false,
-    enabled: true,
-    skip_next: false
-  });
-  const res = await runSafely(
-    ui, call, `已设闹钟 · ${draft.time_hhmm}`, { trigger }
-  );
-  if (res) {
-    ui.expandedItemKey = '';
-    ui.inlineEdit = null;
-  }
-  return Boolean(res);
 }
 
 function findExpandedItem(ui) {
@@ -153,11 +117,13 @@ function saveInlineTime(ui, kind, item, btn) {
   runSafely(ui, call, '时间已更新', { trigger: btn });
 }
 
-function applyDetailAction(ui, action, btn) {
-  const { kind, item } = findExpandedItem(ui);
-  if (!item) {
-    return;
-  }
+function isRecurringItem(kind, item) {
+  return kind === 'event'
+    ? Boolean(item.repeat_rule && item.repeat_rule !== 'none')
+    : isRecurringTodo(item);
+}
+
+function runDetailAction(ui, { kind, item, action }, btn) {
   if (action === 'edit') {
     const id = kind === 'event' ? item.event_id : item.todo_id;
     ui.openModal(kind, id);
@@ -172,21 +138,40 @@ function applyDetailAction(ui, action, btn) {
   }
 }
 
-function applyAlarmDateClick(ui, btn) {
-  const draft = ui.inlineEdit?.draft;
-  if (!draft) {
+function applyDetailAction(ui, action, btn) {
+  const { kind, item } = findExpandedItem(ui);
+  if (!item) {
     return;
   }
-  const val = btn.dataset.alarmDate;
-  const todayIso = ui.store.getState().todayIso;
-  if (val === 'pick') {
-    draft.showCalendar = !draft.showCalendar;
-    draft.schedule = '指定日期';
-  } else {
-    draft.once_date = val;
-    draft.showCalendar = false;
-    draft.schedule = val === addDaysIso(todayIso, 1) ? '明天' : '今天';
+  const needsScope = (action === 'delete' || action === 'edit') &&
+    isRecurringItem(kind, item);
+  if (needsScope) {
+    const id = kind === 'event' ? item.event_id : item.todo_id;
+    ui.inlineEdit = null;
+    ui.pendingConfirm = {
+      kind: `recurring-${action}`,
+      key: `${kind}:${id}`,
+      action
+    };
+    ui.render();
+    return;
   }
+  runDetailAction(ui, { kind, item, action }, btn);
+}
+
+function handleConfirmOk(ui, btn) {
+  const pending = ui.pendingConfirm;
+  const { kind, item } = findExpandedItem(ui);
+  ui.pendingConfirm = null;
+  if (!pending || !item) {
+    ui.render();
+    return;
+  }
+  runDetailAction(ui, { kind, item, action: pending.action }, btn);
+}
+
+function handleConfirmCancel(ui) {
+  ui.pendingConfirm = null;
   ui.render();
 }
 
@@ -201,15 +186,20 @@ function handleReminderClick(ui, btn) {
     return;
   }
   const policy = btn.dataset.inlineReminder;
+  const offset = btn.dataset.reminderOffset !== undefined
+    ? Number(btn.dataset.reminderOffset)
+    : POLICY_OFFSETS[policy] ?? 10;
   ui.inlineEdit = null;
   runSafely(ui, ui.store.saveEvent({
     event_id: item.event_id,
     reminder_policy: policy,
-    reminder_offset_minutes: POLICY_OFFSETS[policy] ?? 10
+    reminder_offset_minutes: offset
   }), '提醒已更新', { trigger: btn });
 }
 
 const DETAIL_CLICK_HANDLERS = Object.freeze([
+  Object.freeze(['[data-confirm-ok]', handleConfirmOk]),
+  Object.freeze(['[data-confirm-cancel]', handleConfirmCancel]),
   Object.freeze(['[data-skip-next]', handleSkipNextClick]),
   ...INLINE_TIME_CLICK_HANDLERS,
   Object.freeze(['[data-inline-reminder]', handleReminderClick]),

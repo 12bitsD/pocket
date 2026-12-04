@@ -1,14 +1,65 @@
 import { formatRepeatLabel } from '../domain/calendar-model.js';
 import {
   addDaysIso,
-  minutesToHhmm
+  isoWeekday,
+  minutesToHhmm,
+  toMinutes
 } from '../domain/date-time.js';
-import {
-  normalizeTodoTags
-} from '../domain/todo-model.js';
+import { normalizeTodoTags } from '../domain/todo-model.js';
 import { todoScheduleUiValue } from '../domain/todo-presenters.js';
 
+export { parseInlineTitleHints } from './quick-card-natural.js';
+
 const MAX_END_MINS = 23 * 60 + 45;
+const DRAFT_PREFIX = 'pocket.calendar.qc-draft.v1.';
+
+function draftKey(kind) {
+  return `${DRAFT_PREFIX}${kind === 'event' ? 'event' : 'todo'}`;
+}
+
+export function saveQuickCardDraft(storage, kind, draft) {
+  if (!storage || !draft) {
+    return;
+  }
+  try {
+    if (!String(draft.title || '').trim()) {
+      storage.removeItem(draftKey(kind));
+      return;
+    }
+    storage.setItem(draftKey(kind), JSON.stringify(draft));
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+export function restoreQuickCardDraft(storage, kind) {
+  try {
+    const raw = storage?.getItem(draftKey(kind));
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed.title === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearQuickCardDraft(storage, kind) {
+  try {
+    storage?.removeItem(draftKey(kind));
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+export function getSessionStorage(doc) {
+  try {
+    return doc?.defaultView?.sessionStorage ||
+      (typeof sessionStorage !== 'undefined' ? sessionStorage : null);
+  } catch {
+    return null;
+  }
+}
 
 function defaultStartEnd(now) {
   const mins = now.getHours() * 60 + now.getMinutes();
@@ -33,7 +84,7 @@ function buildEventDraft(state, existing) {
       reminder: existing.reminder_policy || 'notify',
       reminderOffset: existing.reminder_offset_minutes ?? 10,
       repeat: formatRepeatLabel(existing.repeat_rule),
-      weeklyDow: 5,
+      weeklyDow: isoWeekday(existing.event_date),
       location: existing.location || '',
       tags: [],
       locked: false
@@ -49,7 +100,7 @@ function buildEventDraft(state, existing) {
     reminder: 'notify',
     reminderOffset: 10,
     repeat: '不重复',
-    weeklyDow: 5,
+    weeklyDow: isoWeekday(fallbackDate),
     location: '',
     tags: [],
     locked: false
@@ -93,6 +144,60 @@ function buildTodoDraft(state, existing, route) {
     tags: [],
     locked: false
   };
+}
+
+const ONCE_LABELS = Object.freeze(['今天', '明天', '指定日期']);
+
+function computeStartEndPatch(draft, nextStart) {
+  if (!nextStart) {
+    return {};
+  }
+  if (!draft.end) {
+    return { start: nextStart };
+  }
+  const dur = Math.max(15, toMinutes(draft.end) - toMinutes(draft.start));
+  const start = Math.max(
+    0, Math.min(MAX_END_MINS - dur, toMinutes(nextStart))
+  );
+  return {
+    start: minutesToHhmm(start),
+    end: minutesToHhmm(start + dur)
+  };
+}
+
+function computeTodoHintPatch(draft, hints) {
+  if (draft.route === 'event') {
+    return {};
+  }
+  return {
+    route: hints.route || draft.route,
+    timeless: hints.route ? false : draft.timeless,
+    tags: hints.tags.length
+      ? normalizeTodoTags([...draft.tags, ...hints.tags])
+      : draft.tags
+  };
+}
+
+function resolveHintRepeat(draft, hasDateHint) {
+  if (!hasDateHint || draft.route === 'event' ||
+      !ONCE_LABELS.includes(draft.repeat)) {
+    return draft.repeat;
+  }
+  if (draft.date === draft.todayIso) {
+    return '今天';
+  }
+  return draft.date === addDaysIso(draft.todayIso, 1) ? '明天' : '指定日期';
+}
+
+export function applyTitleHintsToDraft(draft, hints) {
+  const merged = {
+    ...draft,
+    ...computeStartEndPatch(draft, hints.start),
+    ...computeTodoHintPatch(draft, hints),
+    date: hints.date || draft.date,
+    title: hints.title
+  };
+  return { ...merged, repeat: resolveHintRepeat(merged, Boolean(hints.date)) };
 }
 
 export function findExistingItem(state, kind, editId) {

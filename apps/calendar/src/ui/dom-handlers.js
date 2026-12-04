@@ -1,10 +1,11 @@
 import { addDaysIso, dateViewPatch } from '../domain/date-time.js';
+import { isTodoActive } from '../domain/todo-model.js';
 import {
   handleComposerInput,
   handleContentSubmit,
   syncComposerWhenSummaryText
 } from './composer-handlers.js';
-import { handleExtraContentClick } from './extra-handlers.js';
+import { handleExtraContentClick, saveUiPrefs } from './extra-handlers.js';
 import { INLINE_TIME_ID } from './inline-editors.js';
 import { applyInlineWheelValue } from './inline-time-editor.js';
 import {
@@ -18,9 +19,23 @@ import {
   toggleSecretInput
 } from './mobile-ux.js';
 import { handlePickerClick } from './pickers.js';
+import { handlePowerClick } from './power-actions.js';
+import { buildDiagnosticsText } from './settings-device.js';
 
 export { handleComposerInput, handleContentSubmit };
 export { runSafely, showToast, showUndoToast, toggleSecretInput };
+
+function handleCopyDiagnostics(ui, btn) {
+  const st = ui.store.getState();
+  const ver = st.installedApp?.versionName || '0.2.7';
+  const text = buildDiagnosticsText(st, ver);
+  const nav = ui.doc?.defaultView?.navigator;
+  const clip = nav?.clipboard;
+  const call = clip?.writeText
+    ? clip.writeText(text)
+    : Promise.reject(new Error('当前环境不支持剪贴板'));
+  runSafely(ui, call, '诊断信息已复制（已脱敏）', { trigger: btn });
+}
 
 export function stepMonthView(ui, delta) {
   const st = ui.store.getState();
@@ -79,13 +94,49 @@ const CLICK_HANDLERS = [
   ['[data-dismiss-app-update]', (ui) => ui.store.dismissAppUpdate()],
   ['[data-open-settings]', (ui) => ui.navigate?.('settings')],
   ['[data-set-theme]', (ui, btn) => ui.store.setTheme(btn.dataset.setTheme)],
+  ['[data-toggle-motion]', (ui) => {
+    ui.store.setViewState({ motionOff: !ui.store.getState().motionOff });
+  }],
+  ['[data-copy-diagnostics]', (ui, btn) => {
+    handleCopyDiagnostics(ui, btn);
+  }],
   ['[data-toggle-month-mode]', (ui) => {
     ui.prefs.monthExpanded = !ui.prefs.monthExpanded;
+    saveUiPrefs(ui.storage, ui.prefs);
     ui.render();
   }],
   ['[data-toggle-done]', (ui) => {
     ui.prefs.showDone = !ui.prefs.showDone;
+    saveUiPrefs(ui.storage, ui.prefs);
     ui.render();
+  }],
+  ['[data-goto-date]', (ui, btn) => {
+    const iso = btn.dataset.gotoDate;
+    ui.navigate?.('month');
+    selectCalendarDate(ui, iso);
+  }],
+  ['[data-clear-done]', (ui) => {
+    const done = ui.store.getState().todos.filter((t) => !isTodoActive(t));
+    if (done.length === 0) {
+      return;
+    }
+    runSafely(
+      ui,
+      Promise.all(done.map((t) => ui.store.removeTodo(t.todo_id))),
+      '',
+      {
+        onOk: () => showUndoToast(
+          ui,
+          `已清空 ${done.length} 项`,
+          () => Promise.all(done.map((t) => {
+            const snap = { ...t };
+            delete snap.todo_id;
+            delete snap.base_revision;
+            return ui.store.saveTodo(snap);
+          }))
+        )
+      }
+    );
   }],
   ['[data-toggle-composer-when]', (ui) => {
     ui.composer.whenOpen = !ui.composer.whenOpen;
@@ -163,7 +214,26 @@ const CLICK_HANDLERS = [
   ['[data-edit-todo]', (ui, btn) => ui.openModal('todo', btn.dataset.editTodo)]
 ];
 
+function runPowerAction(ui, task) {
+  runSafely(ui, task, '', {
+    onOk: (msg) => {
+      if (msg) {
+        showToast(ui, msg);
+      }
+      ui.render();
+    }
+  });
+}
+
 export function handleContentClick(ui, event) {
+  const powerRes = handlePowerClick(ui, event);
+  if (powerRes && typeof powerRes.then === 'function') {
+    runPowerAction(ui, powerRes);
+    return;
+  }
+  if (powerRes === true) {
+    return;
+  }
   const content = ui.doc.querySelector('#content');
   const todayIso = ui.store.getState().todayIso;
   const picked = handlePickerClick(content, event, todayIso, {

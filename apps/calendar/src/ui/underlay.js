@@ -1,9 +1,7 @@
 import { describeConnection } from '../domain/calendar-model.js';
 import {
-  DOW_LABELS,
   escapeHtml,
-  isoWeekday,
-  parseIsoParts
+  formatChineseDate
 } from '../domain/date-time.js';
 import {
   isTodoActive,
@@ -17,7 +15,9 @@ export const PAGE_META = Object.freeze({
   agenda: Object.freeze(['今日', '/today', '新建']),
   month: Object.freeze(['月历', '/month', '新建']),
   todo: Object.freeze(['待办', '/todo', '']),
-  settings: Object.freeze(['设置', '/config', ''])
+  settings: Object.freeze(['设置', '/config', '']),
+  search: Object.freeze(['搜索', '/search', '']),
+  components: Object.freeze(['组件画板', '/components', ''])
 });
 
 export const NAV_ITEMS = Object.freeze([
@@ -67,9 +67,7 @@ export const MORE_ICON_SVG =
   '<circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
 
 function formatTopbarDateSub(todayIso) {
-  const [, mIdx, d] = parseIsoParts(todayIso);
-  const dow = DOW_LABELS[isoWeekday(todayIso)] || '';
-  return `${mIdx + 1}月${d}日 ${dow}`;
+  return formatChineseDate(todayIso);
 }
 
 function buildConnectionStatus(state) {
@@ -79,9 +77,12 @@ function buildConnectionStatus(state) {
     return { statusText: '', statusDot: '' };
   }
   const conn = describeConnection(state);
-  const qTag = qLen > 0 ? ` · queue ${qLen}` : '';
+  const qTag = qLen > 0 ? `待同步 ${qLen}` : '';
+  const statusText = conn.label && qTag
+    ? `${conn.label} · ${qTag}`
+    : (qTag || conn.label);
   return {
-    statusText: `${conn.label}${qTag}`,
+    statusText,
     statusDot: conn.dotClass
   };
 }
@@ -89,19 +90,24 @@ function buildConnectionStatus(state) {
 export function buildTopbarMeta(state) {
   const page = state.page || 'agenda';
   const summary = state.todoSummary || summarizeTodos(state.todos);
-  const activeCount = summary.openCount + summary.cycleCount;
+  const monthSub = state.monthExpanded
+    ? formatChineseDate(state.selectedDate)
+    : `${state.viewYear}年${state.viewMonth + 1}月`;
   const subMap = {
     agenda: formatTopbarDateSub(state.todayIso),
-    month: `${state.viewYear}年${state.viewMonth + 1}月`,
-    todo: `${activeCount} 项进行中`,
-    settings: ''
+    month: monthSub,
+    todo: `${summary.openCount} 待办 · ${summary.cycleCount} 唤醒`,
+    settings: '',
+    search: '标题 / 地点 / #标签',
+    components: '纸墨设计系统走查'
   };
   const [title] = PAGE_META[page] || PAGE_META.agenda;
+  const subPages = ['settings', 'search', 'components'];
   return {
     title,
     sub: subMap[page] || '',
     showCreate: page === 'agenda' || page === 'month',
-    showMore: page !== 'settings',
+    showMore: !subPages.includes(page),
     ...buildConnectionStatus(state)
   };
 }
@@ -148,10 +154,14 @@ export function buildMoreMenuHtml(state, prefs) {
   const nextTheme = state.theme === 'black' ? 'white' : 'black';
   const themeLabel = state.theme === 'black' ? '切换为暖白纸' : '切换为夜间炭纸';
   return '<button class="more-menu-item" type="button" ' +
-    'data-open-settings>设置</button>' +
+    'data-open-search>搜索日程与待办</button>' +
     `<button class="more-menu-item" type="button" data-set-theme="${nextTheme}">` +
     `${themeLabel}</button>` +
-    buildMorePageItems(state, prefs);
+    buildMorePageItems(state, prefs) +
+    '<button class="more-menu-item" type="button" ' +
+    'data-open-settings>设置</button>' +
+    '<button class="more-menu-item" type="button" ' +
+    'data-open-gallery>组件画板</button>';
 }
 
 function buildUnderlayEquations(state, focusDate, dayEvents) {
@@ -236,11 +246,24 @@ export function syncUnderlayDom(doc, cache, state) {
 }
 
 export function syncBottomNavDom(doc, cache, page) {
-  if (cache.navPage === page) {
+  const nav = doc.querySelector('#bottom-nav');
+  const existing = nav?.querySelectorAll?.('[data-page]') || [];
+  if (existing.length > 0) {
+    if (cache.navPage === page) {
+      return;
+    }
+    cache.navPage = page;
+    for (const btn of existing) {
+      if (btn.dataset.page === page) {
+        btn.setAttribute('aria-current', 'page');
+      } else {
+        btn.removeAttribute('aria-current');
+      }
+    }
     return;
   }
   cache.navPage = page;
-  doc.querySelector('#bottom-nav').innerHTML = NAV_ITEMS.map(
+  nav.innerHTML = NAV_ITEMS.map(
     ([id, label, key]) => (
       `<button class="nav-item" type="button" data-page="${id}" ` +
       `${page === id ? 'aria-current="page"' : ''}>` +

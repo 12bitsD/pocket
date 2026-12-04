@@ -113,8 +113,29 @@ export function localDateTimeMs(dateIso, hhmm) {
 }
 
 export function formatDelta(ms) {
-  const mins = Math.max(1, Math.round(ms / 60000));
-  return `${Math.floor(mins / 60)}h ${pad2(mins % 60)}m`;
+  const mins = Math.max(1, Math.ceil(ms / 60000));
+  if (mins < 60) {
+    return `${mins}m`;
+  }
+  const hours = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem === 0 ? `${hours}h` : `${hours}h ${pad2(rem)}m`;
+}
+
+export function formatCountdownText(ms) {
+  const mins = Math.max(1, Math.ceil(ms / 60000));
+  if (mins < 60) {
+    return `${mins} 分钟`;
+  }
+  const hours = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem === 0 ? `${hours} 小时` : `${hours} 小时 ${rem} 分`;
+}
+
+export function formatChineseDate(dateIso) {
+  const [, monthIdx, day] = parseIsoParts(dateIso);
+  const dow = DOW_LABELS[isoWeekday(dateIso)] || '';
+  return `${monthIdx + 1}月${day}日 ${dow}`;
 }
 
 export function formatDurationLabel(start, end) {

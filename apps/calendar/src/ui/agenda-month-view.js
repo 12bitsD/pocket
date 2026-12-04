@@ -1,12 +1,12 @@
 import {
-  DOW_LABELS,
   addDaysIso,
   buildMonthCells,
   escapeHtml,
-  isoWeekday,
+  formatChineseDate,
   mondayIndexFromIso,
   parseIsoParts
 } from '../domain/date-time.js';
+import { formatLunarShort } from '../domain/schedule-tools.js';
 import { todoAppliesOnDate, todoTimeSortKey } from '../domain/todo-model.js';
 import { buildDayItemRowsHtml, renderAgendaView } from './agenda-view.js';
 import { CARET_DOWN_ICON, CARET_UP_ICON } from './icons.js';
@@ -57,7 +57,7 @@ function groupMonthItemsByDate(state, startIso, endIso) {
   return byDay;
 }
 
-function buildMonthCellHtml(cell, state, dayEvents) {
+function buildMonthCellHtml(cell, state, dayEvents, expanded) {
   const dots = dayEvents.slice(0, 3).map((item) => {
     const strong = item.todo_id
       ? item.assignee === '@me'
@@ -72,12 +72,17 @@ function buildMonthCellHtml(cell, state, dayEvents) {
     classes.push('today');
   }
   const selected = cell.iso === state.selectedDate;
+  const lunar = expanded && !cell.outside ? formatLunarShort(cell.iso) : '';
+  const lunarHtml = lunar
+    ? `<span class="cal-lunar" aria-hidden="true">${lunar}</span>`
+    : '';
   const countLabel = dayEvents.length > 0 ? ` · ${dayEvents.length} 项` : '';
-  const aria = escapeHtml(`${cell.iso}${countLabel}`);
+  const aria = escapeHtml(`${cell.iso} ${lunar}${countLabel}`);
   return `<button class="${classes.join(' ')}" type="button" ` +
     `aria-label="${aria}" ` +
     `data-pick-date="${escapeHtml(cell.iso)}" aria-selected="${selected}">
     <span class="cal-num">${cell.day}</span>
+    ${lunarHtml}
     <span class="cal-dots">${dots}</span>
   </button>`;
 }
@@ -120,12 +125,12 @@ function buildCalToolbarHtml(state, monthExpanded, weekCells) {
 }
 
 function buildSelectedDayHeadHtml(state, count) {
-  const dow = DOW_LABELS[isoWeekday(state.selectedDate)] || '';
+  const dateLabel = formatChineseDate(state.selectedDate);
   const todayBtn = state.selectedDate === state.todayIso
     ? ''
     : '<button class="text-btn" type="button" data-month-today>回到今天</button>';
   return `<div class="col-head">
-    <span>${escapeHtml(state.selectedDate)} ${dow} · ${count} 项</span>
+    <span>${escapeHtml(dateLabel)} · ${count} 项</span>
     ${todayBtn}
   </div>`;
 }
@@ -136,7 +141,7 @@ function buildCalSurfaceHtml(state, surface) {
   const weekCells = surface.weekCells;
   const cells = surface.cells;
   const gridHtml = cells
-    .map((c) => buildMonthCellHtml(c, state, byDay.get(c.iso) || []))
+    .map((c) => buildMonthCellHtml(c, state, byDay.get(c.iso) || [], expanded))
     .join('');
   const weekHtml = WEEK_SHORT.map((w) => `<span>${w}</span>`).join('');
   const gridCls = expanded ? 'cal-grid' : 'week-strip';

@@ -83,6 +83,9 @@ function bindWheelColumnScroll(col, ctx) {
   col.addEventListener('scroll', () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
+      if (!col.isConnected) {
+        return;
+      }
       const items = col.querySelectorAll('.picker-wheel-item');
       if (items.length === 0) {
         return;
@@ -110,16 +113,20 @@ export function bindTimeWheel(root, targetId, { getValue, onChange }) {
     return;
   }
   const ctx = { root, targetId, getValue, onChange };
+  let needsInitialScroll = false;
   for (const col of root.querySelectorAll('.picker-wheel-col')) {
     if (col.dataset.wheelBound === 'true') {
       continue;
     }
+    needsInitialScroll = true;
     col.dataset.wheelBound = 'true';
     if (typeof col.addEventListener === 'function') {
       bindWheelColumnScroll(col, ctx);
     }
   }
-  scrollWheelToValue(root, targetId, getValue(), false);
+  if (needsInitialScroll) {
+    scrollWheelToValue(root, targetId, getValue(), false);
+  }
 }
 
 export function stepTimeMinutes(rawVal, delta) {

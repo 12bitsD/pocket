@@ -53,7 +53,7 @@ test('renders event and @me inline actions with hidden metadata', () => {
   const meTd = st.todos.find((t) => t.todo_id === 'demo_td_1');
   const meHtml = buildItemDetailHtml('todo', meTd, st, {});
   assert.ok(meHtml.includes('data-skip-next'));
-  assert.ok(meHtml.includes('本机锁'));
+  assert.ok(meHtml.includes('本机已锁定'));
 
   const onceTd = { ...meTd, once_date: '2026-11-25', schedule_kind: null };
   const onceHtml = buildItemDetailHtml('todo', onceTd, st, {});

@@ -9,7 +9,8 @@ import {
 } from './ui/agenda-month-view.js';
 import {
   buildAgentDialogHtml,
-  buildFeishuDialogHtml
+  buildFeishuDialogHtml,
+  openFormDialog
 } from './ui/dialogs.js';
 import {
   buildInitialUiState,
@@ -37,7 +38,7 @@ import {
   reconcileHtml,
   replayEnterAnimation
 } from './ui/dom-reconcile.js';
-import { attachMobileUx, closeTopOverlays } from './ui/mobile-ux.js';
+import { attachMobileUx, notifySyncConflict } from './ui/mobile-ux.js';
 import {
   closeQuickCard,
   handleQuickCardClick,
@@ -47,15 +48,12 @@ import {
   syncQuickCardDom
 } from './ui/quick-card.js';
 import { renderSettingsView } from './ui/settings-view.js';
+import { buildComponentGalleryHtml } from './ui/component-gallery.js';
+import { handleGlobalSearchInput } from './ui/power-actions.js';
+import { renderSearchView } from './ui/search-view.js';
 import { syncShellChrome } from './ui/shell-chrome.js';
+import { bindGlobalShortcuts } from './ui/shortcuts.js';
 import { renderTodoView } from './ui/todo-view.js';
-
-const KEY_PAGE_MAP = Object.freeze({
-  d: 'agenda',
-  m: 'month',
-  t: 'todo',
-  c: 'settings'
-});
 
 const DIALOG_FOCUS_SELECTOR = Object.freeze({
   agent: '#ag-id',
@@ -73,6 +71,12 @@ function renderActivePageHtml(state, ui) {
   }
   if (state.page === 'settings') {
     return renderSettingsView(state, ui.prefs);
+  }
+  if (state.page === 'search') {
+    return renderSearchView(state, ui.searchQuery || '');
+  }
+  if (state.page === 'components') {
+    return buildComponentGalleryHtml();
   }
   return renderAgendaView(state, undefined, ui.expandedItemKey, ui);
 }
@@ -97,6 +101,11 @@ function navigateToPage(ui, page, navOpts) {
   }
   if (page === ui.store.getState().page) {
     closeMoreMenu(ui);
+    ui.expandedItemKey = '';
+    ui.inlineEdit = null;
+    const content = ui.doc.querySelector('#content');
+    content?.scrollTo?.({ top: 0, behavior: 'smooth' });
+    renderContentPane(ui, '');
     return;
   }
   ui.menuOpen = false;
@@ -121,22 +130,13 @@ function openDialogWith(ui, kind, title, html) {
     closeQuickCard(ui);
   }
   closeMoreMenu(ui);
-  const dialog = ui.doc.querySelector('#form-dialog');
-  const form = ui.doc.querySelector('#active-form');
-  form.dataset.kind = kind;
-  ui.doc.querySelector('#dialog-title').textContent = title;
-  form.innerHTML = html;
-  updateFormDialogDom(form);
-  if (typeof dialog.showModal === 'function') {
-    dialog.showModal();
-  } else {
-    dialog.setAttribute('open', '');
-  }
-  const focusSel = DIALOG_FOCUS_SELECTOR[kind];
-  const target = focusSel ? form.querySelector(focusSel) : null;
-  if (target && !target.disabled && !target.readOnly) {
-    target.focus?.();
-  }
+  openFormDialog(ui, {
+    kind,
+    title,
+    html,
+    focusSel: DIALOG_FOCUS_SELECTOR[kind]
+  });
+  updateFormDialogDom(ui.doc.querySelector('#active-form'));
 }
 
 const MODAL_SPECS = Object.freeze({
@@ -190,61 +190,17 @@ function bindTopChromeListeners(ui) {
   });
 }
 
-function hasShortcutModifier(event) {
-  return Boolean(
-    event.metaKey || event.ctrlKey || event.altKey || event.isComposing
-  );
-}
-
-function handleEscapeKey(ui, event) {
-  if (event.key !== 'Escape' || !closeTopOverlays(ui)) {
-    return false;
-  }
-  event.preventDefault();
-  return true;
-}
-
-function shouldSkipShortcut(ui, event, dialog) {
-  const fieldSel = 'input, select, textarea, [contenteditable]';
-  return hasShortcutModifier(event) ||
-    Boolean(event.target.closest?.(fieldSel)) ||
-    Boolean(dialog.open || ui.quickCard);
-}
-
-function bindGlobalShortcuts(ui) {
-  const dialog = ui.doc.querySelector('#form-dialog');
-  const createBtn = ui.doc.querySelector('#create-button');
-  ui.doc.addEventListener('keydown', (event) => {
-    if (handleEscapeKey(ui, event)) {
-      return;
-    }
-    if (shouldSkipShortcut(ui, event, dialog)) {
-      return;
-    }
-    const key = event.key.toLowerCase();
-    if (KEY_PAGE_MAP[key]) {
-      event.preventDefault();
-      navigateToPage(ui, KEY_PAGE_MAP[key]);
-      return;
-    }
-    if (key === 'n' && !createBtn.hidden) {
-      event.preventDefault();
-      createBtn.click();
-      return;
-    }
-    if (key === 'b') {
-      event.preventDefault();
-      const next = ui.store.getState().theme === 'black' ? 'white' : 'black';
-      ui.store.setTheme(next);
-    }
-  });
-}
-
 function bindPaneAndFormEvents(ui) {
   const doc = ui.doc;
   const store = ui.store;
   const content = doc.querySelector('#content');
-  content.addEventListener('input', (ev) => handleComposerInput(ui, ev));
+  content.addEventListener('input', (ev) => {
+    if (ev.target.name === 'globalSearch') {
+      handleGlobalSearchInput(ui, ev.target);
+      return;
+    }
+    handleComposerInput(ui, ev);
+  });
   content.addEventListener('change', (ev) => handleComposerInput(ui, ev));
   content.addEventListener('focusin', (ev) => {
     if (ev.target.id === 'quick-todo-input') {
@@ -288,6 +244,7 @@ export function createCalendarApp(doc, store) {
   ui.navigate = (page) => navigateToPage(ui, page);
   let lastQcSyncKey = '';
   const unsubStore = store.subscribe((snapshot, changedKeys) => {
+    notifySyncConflict(ui, snapshot);
     renderContentPane(ui, '', changedKeys);
     const qcKey = ui.quickCard
       ? `${ui.quickCard.editId}:${snapshot.todayIso}:${snapshot.mode}`
@@ -299,7 +256,7 @@ export function createCalendarApp(doc, store) {
   });
   bindTopChromeListeners(ui);
   bindPaneAndFormEvents(ui);
-  bindGlobalShortcuts(ui);
+  bindGlobalShortcuts(ui, (page) => navigateToPage(ui, page));
   const detachMobile = attachMobileUx(ui, {
     onNavigate: (page) => navigateToPage(ui, page, { replaceHistory: true }),
     onMonthDelta: (delta) => stepCalendarRange(
@@ -339,6 +296,14 @@ function bootBrowserApp() {
     const kind = boot.createKind === 'todo' ? 'todo' : 'event';
     openModalByKind(app, kind, null);
   }
+  const plugin = globalThis.Capacitor?.Plugins?.PocketAlarm;
+  plugin?.consumeLaunchAction?.().then((res) => {
+    if (res?.action === 'alarm') {
+      openQuickCard(app, 'todo', null, '@me');
+    } else if (res?.action === 'event') {
+      openQuickCard(app, 'event', null);
+    }
+  }).catch(() => null);
 }
 
 bootBrowserApp();

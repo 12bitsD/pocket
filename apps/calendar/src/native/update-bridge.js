@@ -12,16 +12,21 @@ export function buildAppUpdateBannerHtml(state) {
     return '';
   }
   const ver = escapeHtml(upd.version_name || '');
-  const note = upd.notes ? ` · ${escapeHtml(upd.notes)}` : '';
-  return `<div class="perm-alert-bar" role="status">
-    <span>发现新版 v${ver}${note}</span>
-    <div class="inline-actions">
-      <button class="cmd-primary mini" type="button"
-        data-install-app-update>立即更新</button>
-      <button class="ghost-chip with-icon" type="button"
-        aria-label="忽略本次更新提示"
-        data-dismiss-app-update>${CLOSE_ICON}</button>
+  const note = upd.notes
+    ? `<details class="update-notes"><summary>更新说明</summary>` +
+      `<p>${escapeHtml(upd.notes)}</p></details>`
+    : '';
+  return `<div class="perm-alert-bar compact" role="status">
+    <div class="update-bar-main">
+      <span class="update-bar-title">发现新版 v${ver}</span>
+      <div class="inline-actions">
+        <button class="cmd-primary mini" type="button"
+          data-install-app-update>立即更新</button>
+        <button class="icon-btn" type="button" aria-label="忽略本次更新提示"
+          data-dismiss-app-update>${CLOSE_ICON}</button>
+      </div>
     </div>
+    ${note}
   </div>`;
 }
 
@@ -29,7 +34,7 @@ export function buildAppUpdateRowHtml(state) {
   if (!state.isNativeAndroid) {
     return '';
   }
-  const cur = escapeHtml(state.installedApp?.versionName || '0.2.6');
+  const cur = escapeHtml(state.installedApp?.versionName || '0.2.7');
   const upd = state.appUpdate;
   const sub = upd
     ? `有新版 v${escapeHtml(upd.version_name)}`

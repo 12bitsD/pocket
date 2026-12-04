@@ -36,6 +36,14 @@ object AppUpdateInstaller {
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 60_000
     private const val MAX_APK_BYTES = 80L * 1024L * 1024L
+    private const val MAX_REDIRECTS = 5
+    private val REDIRECT_CODES = setOf(
+        HttpURLConnection.HTTP_MOVED_PERM,
+        HttpURLConnection.HTTP_MOVED_TEMP,
+        HttpURLConnection.HTTP_SEE_OTHER,
+        307,
+        308
+    )
 
     fun getInstalledInfo(context: Context): InstalledAppInfo {
         val pm = context.packageManager
@@ -84,14 +92,14 @@ object AppUpdateInstaller {
         val expected = spec.expectedSha256.trim().lowercase()
         if (expected.isNotEmpty() && actualSha != expected) {
             tmpFile.delete()
-            throw SecurityException("APK SHA-256 verification failed")
+            throw SecurityException("安装包完整性校验失败，请重新下载")
         }
         if (apkFile.exists()) {
             apkFile.delete()
         }
         if (!tmpFile.renameTo(apkFile)) {
             tmpFile.delete()
-            throw IllegalStateException("Failed to stage downloaded APK")
+            throw IllegalStateException("安装包写入失败，请检查存储空间")
         }
         launchSystemInstaller(context, apkFile)
         return UpdateInstallOutcome("INSTALLER_LAUNCHED", actualSha)
@@ -110,12 +118,18 @@ object AppUpdateInstaller {
         }
     }
 
-    private fun streamDownloadAndHash(
-        spec: UpdateInstallSpec,
-        dest: File
-    ): String {
-        val conn = (URL(spec.downloadUrl).openConnection() as HttpURLConnection)
-            .apply {
+    private fun resolveRedirect(base: URL, location: String): URL {
+        return URL(base, location)
+    }
+
+    private fun openFollowingRedirects(
+        spec: UpdateInstallSpec
+    ): HttpURLConnection {
+        var current = URL(spec.downloadUrl)
+        var redirects = 0
+        while (true) {
+            val conn = (current.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
@@ -123,10 +137,29 @@ object AppUpdateInstaller {
                     setRequestProperty("X-Pocket-Namespace", spec.namespace)
                 }
             }
+            val code = conn.responseCode
+            if (code !in REDIRECT_CODES) {
+                return conn
+            }
+            val location = conn.getHeaderField("Location")
+            conn.disconnect()
+            if (location.isNullOrBlank() || redirects >= MAX_REDIRECTS) {
+                throw IllegalStateException("下载地址重定向异常，请稍后重试")
+            }
+            current = resolveRedirect(current, location)
+            redirects += 1
+        }
+    }
+
+    private fun streamDownloadAndHash(
+        spec: UpdateInstallSpec,
+        dest: File
+    ): String {
+        val conn = openFollowingRedirects(spec)
         try {
             val code = conn.responseCode
             if (code !in 200..299) {
-                throw IllegalStateException("APK download failed: HTTP $code")
+                throw IllegalStateException("安装包下载失败（HTTP $code）")
             }
             val digest = MessageDigest.getInstance("SHA-256")
             var total = 0L

@@ -3,6 +3,37 @@ import { buildFeishuDialogHtml } from './settings-sections.js';
 
 export { buildFeishuDialogHtml };
 
+export function shouldAutoFocusDialog(doc) {
+  const win = doc?.defaultView;
+  if (typeof win?.matchMedia === 'function') {
+    return !win.matchMedia('(pointer: coarse)').matches;
+  }
+  return (win?.innerWidth ?? 1024) >= 600;
+}
+
+export function openFormDialog(ui, { kind, title, html, focusSel }) {
+  const dialog = ui.doc.querySelector('#form-dialog');
+  const form = ui.doc.querySelector('#active-form');
+  const status = dialog?.querySelector?.('.dialog-status');
+  if (status) {
+    status.hidden = true;
+    status.textContent = '';
+  }
+  form.dataset.kind = kind;
+  ui.doc.querySelector('#dialog-title').textContent = title;
+  form.innerHTML = html;
+  if (typeof dialog.showModal === 'function') {
+    dialog.showModal();
+  } else {
+    dialog.setAttribute('open', '');
+  }
+  const target = focusSel ? form.querySelector(focusSel) : null;
+  if (target && !target.disabled && !target.readOnly &&
+      shouldAutoFocusDialog(ui.doc)) {
+    target.focus?.();
+  }
+}
+
 export function buildAgentDialogHtml(state, editAgentId) {
   const existing = editAgentId
     ? state.agents.find((ag) => ag.agent_id === editAgentId)

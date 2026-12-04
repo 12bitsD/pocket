@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_event"
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_pocket"
+        android:shortcutShortLabel="@string/shortcut_new_event_short"
+        android:shortcutLongLabel="@string/shortcut_new_event_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="pocket://create/event"
+            android:targetPackage="com.pocket.calendar"
+            android:targetClass="com.pocket.calendar.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_alarm"
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_pocket"
+        android:shortcutShortLabel="@string/shortcut_new_alarm_short"
+        android:shortcutLongLabel="@string/shortcut_new_alarm_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="pocket://create/alarm"
+            android:targetPackage="com.pocket.calendar"
+            android:targetClass="com.pocket.calendar.MainActivity" />
+    </shortcut>
+</shortcuts>

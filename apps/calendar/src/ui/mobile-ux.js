@@ -1,8 +1,20 @@
 import { escapeHtml } from '../domain/date-time.js';
 import { bindDialogBackdropAndSwipe } from './dialog-gestures.js';
+import { formatUiError } from './error-messages.js';
 import { SWIPE_MIN_PX, SWIPE_RATIO } from './gesture-constants.js';
 
 const ARIA_BUSY = 'aria-busy';
+
+function syncDialogStatus(doc, message, visible) {
+  const dialog = doc.querySelector('#form-dialog');
+  const isOpen = Boolean(dialog?.open || dialog?.hasAttribute?.('open'));
+  const box = dialog?.querySelector?.('.dialog-status');
+  if (!box || (!isOpen && visible)) {
+    return;
+  }
+  box.textContent = visible ? message : '';
+  box.hidden = !visible;
+}
 
 export function showToast(ui, message) {
   const el = ui.doc.querySelector('#toast');
@@ -13,11 +25,15 @@ export function showToast(ui, message) {
   el.classList.remove('interactive');
   el.textContent = message;
   el.classList.add('show');
+  syncDialogStatus(ui.doc, message, true);
   clearTimeout(ui.toastTimer);
   ui.toastTimer = setTimeout(() => {
     el.classList.remove('show');
+    syncDialogStatus(ui.doc, '', false);
   }, 2200);
 }
+
+export { formatUiError } from './error-messages.js';
 
 export function showUndoToast(ui, message, onUndo) {
   const el = ui.doc.querySelector('#toast');
@@ -33,6 +49,15 @@ export function showUndoToast(ui, message, onUndo) {
     ui.undoAction = null;
     el.classList.remove('show', 'interactive');
   }, 4500);
+}
+
+export function notifySyncConflict(ui, snapshot) {
+  const stamp = snapshot?.lastSyncConflict || 0;
+  if (!stamp || ui.seenSyncConflict === stamp) {
+    return;
+  }
+  ui.seenSyncConflict = stamp;
+  showToast(ui, '部分离线修改与云端冲突，已恢复为最新数据');
 }
 
 export function toggleSecretInput(container, btn) {
@@ -76,7 +101,7 @@ export function runSafely(ui, promise, okMessage, opts) {
     })
     .catch((err) => {
       if (err?.name !== 'AbortError') {
-        showToast(ui, err?.message || '操作失败');
+        showToast(ui, formatUiError(err));
       }
       return null;
     })
@@ -169,7 +194,8 @@ export function handleAppBack(ui, onNavigate) {
     return true;
   }
   const st = ui.store.getState();
-  if (st.page === 'settings') {
+  const subPages = ['settings', 'search', 'components'];
+  if (subPages.includes(st.page)) {
     onNavigate(st.lastMainPage || 'agenda');
     return true;
   }

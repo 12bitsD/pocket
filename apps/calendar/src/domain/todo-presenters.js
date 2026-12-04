@@ -52,12 +52,20 @@ export function formatTodoWhenLabel(todo, todayIso) {
   return todo.once_date ? todo.once_date.slice(5) : '单次';
 }
 
+const DELIVERY_LABELS = Object.freeze({
+  COMPLETED: '已完成',
+  PENDING: '排队中',
+  DISPATCHING: '下发中',
+  FAILED: '执行失败',
+  EXPIRED: '已过期'
+});
+
 function appendTodoFlags(parts, todo) {
   if (todo.skip_next) {
     parts.push('已跳过下次');
   }
   if (todo.locked) {
-    parts.push('LOCKED 本机锁');
+    parts.push('本机已锁定');
   }
   return parts.join(' · ');
 }
@@ -65,24 +73,27 @@ function appendTodoFlags(parts, todo) {
 function describeMeTodo(todo, whenLabel) {
   const alarm = describeAlarmStatus(todo.alarm_status);
   const subtitle = appendTodoFlags(
-    [whenLabel, `本机闹钟 ${alarm.code}`], todo
+    [whenLabel, `本机闹钟 · ${alarm.label}`], todo
   );
   return { dotClass: alarm.dotClass, code: alarm.code, subtitle };
 }
 
 function describeAgentTodo(todo, whenLabel) {
   const spec = isRecurringTodo(todo)
-    ? `cron ${cronExpressionForTodo(todo)}`
+    ? `周期 ${cronExpressionForTodo(todo)}`
     : `${whenLabel} ${todo.time_hhmm}`;
-  const status = todo.last_delivery_status || '等待触发';
+  const rawStatus = todo.last_delivery_status || '';
+  const label = DELIVERY_LABELS[rawStatus] || '等待触发';
   let dotClass = 'off';
-  if (status === 'COMPLETED') {
+  if (rawStatus === 'COMPLETED') {
     dotClass = 'ok';
-  } else if (status === 'PENDING' || status === 'DISPATCHING') {
+  } else if (rawStatus === 'FAILED' || rawStatus === 'EXPIRED') {
+    dotClass = 'alarm';
+  } else if (rawStatus === 'PENDING' || rawStatus === 'DISPATCHING') {
     dotClass = 'mark';
   }
-  const subtitle = appendTodoFlags([spec, status], todo);
-  return { dotClass, code: status, subtitle };
+  const subtitle = appendTodoFlags([spec, label], todo);
+  return { dotClass, code: rawStatus || 'WAITING', subtitle };
 }
 
 export function describeTodoStatus(todo, todayIso) {

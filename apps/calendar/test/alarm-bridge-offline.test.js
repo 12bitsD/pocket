@@ -168,13 +168,13 @@ test('renders cloud link form and 4-permission card', async () => {
   assert.ok(!settingsHtml.includes('<article class="job-card">'));
   assert.ok(settingsHtml.includes('id="cloud-link-form"'));
   assert.ok(settingsHtml.includes('id="cloud-ns-input"'));
-  assert.ok(settingsHtml.includes('Namespace 即访问凭据'));
+  assert.ok(settingsHtml.includes('命名空间即访问凭据'));
   assert.ok(!settingsHtml.includes('pair-claim-form'));
   assert.ok(!settingsHtml.includes('data-scan-pair-qr'));
-  assert.ok(settingsHtml.includes('DEVICE ALARM PERMISSIONS (4)'));
-  assert.ok(settingsHtml.includes('aria-label="去开启：后台省电白名单'));
-  assert.ok(settingsHtml.includes('READY'));
-  assert.ok(settingsHtml.includes('REQUIRED'));
+  assert.ok(settingsHtml.includes('设备闹钟权限 (4)'));
+  assert.ok(settingsHtml.includes('aria-label="去开启：忽略电池优化'));
+  assert.ok(settingsHtml.includes('已就绪'));
+  assert.ok(settingsHtml.includes('待开启'));
 
   await store.openNativePermission('batteryOptimization');
   assert.deepEqual(nativeHarness.openedTargets, ['batteryOptimization']);

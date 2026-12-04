@@ -2,7 +2,7 @@ import {
   describeAlarmStatus,
   formatRepeatLabel
 } from '../domain/calendar-model.js';
-import { escapeHtml } from '../domain/date-time.js';
+import { DOW_LABELS, escapeHtml, isoWeekday } from '../domain/date-time.js';
 import {
   isLocalSessionState,
   isRecurringTodo,
@@ -10,23 +10,46 @@ import {
 } from '../domain/todo-model.js';
 import { describeTodoStatus } from '../domain/todo-presenters.js';
 import { buildInlineEditorHtml } from './inline-editors.js';
+import { findAdjacentEvents } from './power-actions.js';
 
 function formatEventReminder(ev) {
+  const offset = ev.reminder_offset_minutes ?? 10;
   if (ev.reminder_policy === 'alarm') {
-    return '本机响铃';
+    return offset > 0 ? `本机响铃 · 提前 ${offset} 分钟` : '本机响铃';
   }
   if (ev.reminder_policy === 'notify') {
-    return `通知 · 提前 ${ev.reminder_offset_minutes ?? 10} 分钟`;
+    return offset > 0 ? `通知 · 提前 ${offset} 分钟` : '通知 · 准点';
   }
   return '不提醒';
 }
 
-function buildEventMetaLines(ev) {
+function describeEventRepeat(ev) {
+  if (ev.repeat_rule === 'weekly' && ev.event_date) {
+    return `每${DOW_LABELS[isoWeekday(ev.event_date)] || '周'}`;
+  }
+  return formatRepeatLabel(ev.repeat_rule);
+}
+
+function buildAdjacentLine(state, ev) {
+  const adj = findAdjacentEvents(state, ev);
+  if (!adj.prev && !adj.next) {
+    return '';
+  }
+  const prevTxt = adj.prev ? `上一场 ${adj.prev.start_hhmm}` : '前面空闲';
+  const nextTxt = adj.next ? `下一场 ${adj.next.start_hhmm}` : '后面空闲';
+  return `${prevTxt} · ${nextTxt}`;
+}
+
+function buildEventMetaLines(ev, state) {
   const span = `${ev.start_hhmm} – ${ev.end_hhmm}`;
   const lines = [`${span} · ${formatEventReminder(ev)}`];
-  const repeat = formatRepeatLabel(ev.repeat_rule);
+  const repeat = describeEventRepeat(ev);
   if (repeat && repeat !== '不重复') {
     lines.push(repeat);
+  }
+  const adjLine = buildAdjacentLine(state, ev);
+  if (adjLine) {
+    lines.push(adjLine);
   }
   if (ev.location) {
     lines.push(`地点：${ev.location}`);
@@ -49,7 +72,7 @@ function buildTodoMetaLines(td, state) {
     lines.push(tags);
   }
   if (td.locked) {
-    lines.push('LOCKED · 本机锁');
+    lines.push('本机已锁定');
   }
   if (td.result_summary) {
     lines.push(`↳ ${td.result_summary}`);
@@ -99,22 +122,47 @@ function buildTodoActionsHtml(item, state) {
     actionBtn('删除', `data-detail-action="delete" ${dis}`, 'danger');
 }
 
+function buildPendingConfirmHtml(pending, itemKey) {
+  if (!pending || pending.key !== itemKey) {
+    return '';
+  }
+  const text = pending.kind === 'recurring-delete'
+    ? '这是重复日程，删除将移除整个系列。'
+    : '这是重复日程，修改将应用到整个系列。';
+  return `<div class="inline-confirm" role="alert">
+    <span class="detail-line">${text}</span>
+    <div class="inline-actions">
+      <button class="cmd-quiet outlined mini" type="button"
+        data-confirm-cancel>取消</button>
+      <button class="cmd-primary mini" type="button"
+        data-confirm-ok>继续</button>
+    </div>
+  </div>`;
+}
+
 export function buildItemDetailHtml(kind, item, state, ui) {
   const idKey = kind === 'event' ? 'event_id' : 'todo_id';
   const id = escapeHtml(item[idKey]);
+  const itemKey = `${kind}:${item[idKey]}`;
   const lines = kind === 'event'
-    ? buildEventMetaLines(item)
+    ? buildEventMetaLines(item, state)
     : buildTodoMetaLines(item, state);
   const metaHtml = lines.map((line) => (
     `<div class="detail-line">${escapeHtml(line)}</div>`
   )).join('');
+  const editing = ui?.inlineEdit?.key === itemKey;
+  const confirming = ui?.pendingConfirm?.key === itemKey;
   const actions = kind === 'event'
     ? buildEventActionsHtml()
     : buildTodoActionsHtml(item, state);
+  const actionRow = editing || confirming
+    ? ''
+    : `<div class="inline-actions">${actions}</div>`;
   return `<div class="inline-detail" data-detail-kind="${kind}" ` +
     `data-detail-id="${id}">
     <div class="detail-meta">${metaHtml}</div>
     ${buildInlineEditorHtml(kind, item, state, ui)}
-    <div class="inline-actions">${actions}</div>
+    ${buildPendingConfirmHtml(ui?.pendingConfirm, itemKey)}
+    ${actionRow}
   </div>`;
 }

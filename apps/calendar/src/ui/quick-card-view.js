@@ -1,42 +1,13 @@
 import {
-  DOW_LABELS,
   addDaysIso,
   escapeHtml,
   formatDurationLabel
 } from '../domain/date-time.js';
-import {
-  TODO_SCHEDULES,
-  isLocalSessionState,
-  normalizeTodoTags
-} from '../domain/todo-model.js';
-import {
-  CARET_DOWN_ICON,
-  CARET_UP_ICON,
-  CHEVRON_RIGHT_ICON
-} from './icons.js';
+import { CARET_DOWN_ICON } from './icons.js';
 import { buildDatePanelHtml, buildTimeWheelHtml } from './picker-views.js';
+import { buildOptionsFooterHtml } from './quick-card-more.js';
 
 export { formatDurationLabel };
-
-const REMINDER_LABELS = Object.freeze({
-  none: '不提醒',
-  notify: '通知 -10m',
-  alarm: '本机响铃'
-});
-
-function formatReminderSummary(draft) {
-  if (draft.reminder === 'notify') {
-    return `通知 -${draft.reminderOffset ?? 10}m`;
-  }
-  return REMINDER_LABELS[draft.reminder] || '不提醒';
-}
-
-function reminderOptionLabel(key, draft) {
-  const custom = key === 'notify' &&
-    draft.reminder === 'notify' &&
-    (draft.reminderOffset ?? 10) !== 10;
-  return custom ? '重置 -10m' : REMINDER_LABELS[key];
-}
 
 function formatDateChipLabel(iso, todayIso) {
   if (!iso) {
@@ -77,7 +48,7 @@ function resolveCardTitle(card) {
 }
 
 function buildRouteMenuHtml(state, card) {
-  if (!card.routeMenuOpen) {
+  if (!card.routeMenuOpen || card.kind === 'event') {
     return '';
   }
   const pairs = [];
@@ -97,10 +68,10 @@ function buildRouteMenuHtml(state, card) {
 
 const TIME_CHIP_PRESETS = Object.freeze(['09:00', '14:00', '18:00']);
 const DURATION_CHIPS = Object.freeze([
-  [30, '+30m'],
-  [60, '+1h'],
-  [120, '+2h'],
-  [180, '+3h']
+  [30, '30分钟'],
+  [60, '1小时'],
+  [120, '2小时'],
+  [180, '3小时']
 ]);
 
 function buildFineStepHtml() {
@@ -223,87 +194,6 @@ function buildWhenSectionHtml(state, card) {
     ${cal}`;
 }
 
-function buildEventMoreHtml(draft) {
-  const rem = Object.keys(REMINDER_LABELS).map((val) => (
-    `<button type="button" class="${draft.reminder === val ? 'on' : ''}" ` +
-    `data-qc-reminder="${val}">${reminderOptionLabel(val, draft)}</button>`
-  )).join('');
-  const reps = ['不重复', '每天', '工作日'].map((label) => (
-    `<button type="button" class="${draft.repeat === label ? 'on' : ''}" ` +
-    `data-qc-repeat="${label}">${label}</button>`
-  )).join('');
-  return `<div class="qc-more">
-    <div class="seg-tray">${rem}</div>
-    <div class="seg-tray">${reps}</div>
-    <input class="composer-input" name="location" placeholder="地点（选填）"
-      value="${escapeHtml(draft.location)}" autocomplete="off">
-  </div>`;
-}
-
-function buildTodoMoreHtml(draft, state) {
-  if (draft.route === 'none') {
-    const tagVal = escapeHtml(normalizeTodoTags(draft.tags).join(' '));
-    return `<div class="qc-more">
-      <input class="composer-input" id="qc-tags" name="tags"
-        placeholder="#标签（空格分隔，选填）" value="${tagVal}" autocomplete="off">
-    </div>`;
-  }
-  const reps = TODO_SCHEDULES.map((label) => (
-    `<button type="button" class="${draft.repeat === label ? 'on' : ''}" ` +
-    `data-qc-repeat="${label}">${label}</button>`
-  )).join('');
-  const dows = draft.repeat === '每周'
-    ? `<div class="tray-grid cols-7">${DOW_LABELS.map((name, idx) => (
-      `<button class="tray-btn" type="button" data-qc-dow="${idx}" ` +
-      `aria-pressed="${idx === Number(draft.weeklyDow)}">${name.slice(-1)}</button>`
-    )).join('')}</div>`
-    : '';
-  const lockAttrs = [draft.locked ? 'checked' : '',
-    isLocalSessionState(state) ? '' : 'disabled'].filter(Boolean).join(' ');
-  const lock = draft.route === '@me'
-    ? `<label class="lock-toggle-row"><span>本机锁 <em>仅手机本机可改</em></span>` +
-      `<input type="checkbox" id="qc-locked" name="locked" ${lockAttrs}></label>`
-    : '';
-  const tagVal = escapeHtml(normalizeTodoTags(draft.tags).join(' '));
-  return `<div class="qc-more">
-    <div class="seg-tray">${reps}</div>
-    ${dows}
-    <input class="composer-input" id="qc-tags" name="tags"
-      placeholder="#标签（空格分隔，选填）" value="${tagVal}" autocomplete="off">
-    ${lock}
-  </div>`;
-}
-
-function buildRouteSummary(draft) {
-  if (draft.route === 'event') {
-    return `${formatReminderSummary(draft)} · ${draft.repeat}`;
-  }
-  if (draft.route === 'none') {
-    return '仅待办 · 不设唤醒';
-  }
-  return `${draft.repeat}${draft.locked ? ' · 本机锁' : ''}`;
-}
-
-function buildOptionsFooterHtml(card, state) {
-  const draft = card.draft;
-  const summary = buildRouteSummary(draft);
-  let more = '';
-  if (card.moreOpen) {
-    more = draft.route === 'event'
-      ? buildEventMoreHtml(draft)
-      : buildTodoMoreHtml(draft, state);
-  }
-  const moreLabel = card.moreOpen
-    ? `收起 ${CARET_UP_ICON}`
-    : `更多 ${CHEVRON_RIGHT_ICON}`;
-  return `<div class="mini-foot">
-      <button type="button" data-qc-action="more">` +
-      `${escapeHtml(summary)} ${CHEVRON_RIGHT_ICON}</button>
-      <button type="button" data-qc-action="more" class="mini-more">` +
-      `${moreLabel}</button>
-    </div>${more}`;
-}
-
 export function buildQuickCardHtml(ui) {
   const card = ui.quickCard;
   if (!card) {
@@ -311,19 +201,29 @@ export function buildQuickCardHtml(ui) {
   }
   const state = ui.store.getState();
   const label = resolveRouteLabel(card.draft.route, state);
+  const dis = card.draft.title.trim() ? '' : 'disabled';
+  const lockRoute = card.kind === 'event' && Boolean(card.editId);
+  const routeDis = lockRoute ? 'disabled' : '';
+  const routeIcon = lockRoute ? '' : CARET_DOWN_ICON;
   return `<span class="origin-hint" aria-hidden="true"></span>
     <div class="mini-head">
       <span class="sheet-title">${resolveCardTitle(card)}</span>
-      <button class="cmd-primary mini qc-save" type="submit">保存</button>
+      <button class="cmd-primary mini qc-save" type="submit" ${dis}>保存</button>
     </div>
     <div class="mini-title-row">
       <input id="qc-title" name="title" placeholder="要做什么？" required
-        value="${escapeHtml(card.draft.title)}" autocomplete="off">
+        aria-label="标题" value="${escapeHtml(card.draft.title)}"
+        autocomplete="off">
       <button class="route-tag-btn ${card.draft.route === '@me' ? 'me' : ''}"
-        type="button" data-qc-action="route">` +
-      `${escapeHtml(label)} ${CARET_DOWN_ICON}</button>
+        type="button" data-qc-action="route" ${routeDis}
+        aria-label="条目类型">${escapeHtml(label)} ${routeIcon}</button>
     </div>
     ${buildRouteMenuHtml(state, card)}
     ${buildWhenSectionHtml(state, card)}
-    ${buildOptionsFooterHtml(card, state)}`;
+    ${buildOptionsFooterHtml(card, state)}
+    <div class="qc-bottom-bar">
+      <button class="cmd-quiet outlined qc-cancel" type="button"
+        data-qc-action="close">取消</button>
+      <button class="cmd-primary mini qc-save" type="submit" ${dis}>保存</button>
+    </div>`;
 }

@@ -8,6 +8,20 @@ export const INLINE_STEP_ATTR = 'data-inline-step';
 export const INLINE_END_STEP_ATTR = 'data-inline-end-step';
 
 const INLINE_TIME_PRESETS = Object.freeze(['09:00', '14:00', '18:00']);
+const DURATION_CHOICES = Object.freeze([
+  Object.freeze([30, '30分钟']),
+  Object.freeze([60, '1小时']),
+  Object.freeze([120, '2小时'])
+]);
+const REMINDER_CHOICES = Object.freeze([
+  Object.freeze({ policy: 'none', offset: 0, label: '不提醒' }),
+  Object.freeze({ policy: 'notify', offset: 0, label: '准点' }),
+  Object.freeze({ policy: 'notify', offset: 5, label: '提前5分' }),
+  Object.freeze({ policy: 'notify', offset: 10, label: '提前10分' }),
+  Object.freeze({ policy: 'notify', offset: 30, label: '提前30分' }),
+  Object.freeze({ policy: 'notify', offset: 60, label: '提前1小时' }),
+  Object.freeze({ policy: 'alarm', offset: 0, label: '准点响铃' })
+]);
 
 function buildAlarmDatePickerHtml(draft) {
   if (draft.schedule !== '指定日期' || !draft.showCalendar) {
@@ -21,16 +35,36 @@ function buildAlarmDatePickerHtml(draft) {
   });
 }
 
+function buildDurationChipsHtml(isEnd) {
+  if (!isEnd) {
+    return '';
+  }
+  return DURATION_CHOICES.map(([mins, label]) => (
+    `<button class="picker-preset-btn" type="button" ` +
+    `data-inline-duration="${mins}">${label}</button>`
+  )).join('');
+}
+
 function buildInlineWheelSlotHtml(edit, activeVal, isEnd) {
   if (!edit.wheelOpen) {
     return '';
   }
   const wheel = buildTimeWheelHtml(INLINE_TIME_ID, activeVal, {
     stepAttr: isEnd ? INLINE_END_STEP_ATTR : INLINE_STEP_ATTR,
-    presets: isEnd ? [] : INLINE_TIME_PRESETS
+    presets: isEnd ? [] : INLINE_TIME_PRESETS,
+    extraChipsHtml: buildDurationChipsHtml(isEnd)
   });
   return `<div class="inline-wheel-slot" data-wheel-slot="${INLINE_TIME_ID}">` +
     `${wheel}</div>`;
+}
+
+function buildStepBtnHtml(stepAttr, delta, hidden) {
+  if (hidden) {
+    return '';
+  }
+  const label = delta < 0 ? '−15m' : '+15m';
+  return `<button class="step-chip" type="button" ` +
+    `${stepAttr}="${delta}">${label}</button>`;
 }
 
 export function buildAlarmEditorHtml(draft, todayIso, edit = draft) {
@@ -49,12 +83,12 @@ export function buildAlarmEditorHtml(draft, todayIso, edit = draft) {
     </div>
     ${buildAlarmDatePickerHtml(draft)}
     <div class="stepper-line">
-      <button class="step-chip" type="button" ${INLINE_STEP_ATTR}="-15">−15m</button>
+      ${buildStepBtnHtml(INLINE_STEP_ATTR, -15, Boolean(edit.wheelOpen))}
       <button class="stepper-val inline-time-toggle" type="button"
         data-inline-wheel aria-expanded="${Boolean(edit.wheelOpen)}">` +
         `<span data-inline-single-label>${escapeHtml(draft.time_hhmm)}</span>` +
         `${CARET_DOWN_ICON}</button>
-      <button class="step-chip" type="button" ${INLINE_STEP_ATTR}="15">+15m</button>
+      ${buildStepBtnHtml(INLINE_STEP_ATTR, 15, Boolean(edit.wheelOpen))}
       <button class="cmd-primary mini" type="button"
         data-detail-action="alarm-confirm">确定</button>
     </div>
@@ -62,28 +96,33 @@ export function buildAlarmEditorHtml(draft, todayIso, edit = draft) {
   </div>`;
 }
 
+function buildRangeButtonsHtml(draft, isEnd) {
+  return `<button class="step-chip inline-range-btn ${isEnd ? '' : 'on'}"
+      type="button" data-inline-target="start">开始 ` +
+      `<span data-inline-start-label>${escapeHtml(draft.time_hhmm)}</span></button>
+    <button class="step-chip inline-range-btn ${isEnd ? 'on' : ''}"
+      type="button" data-inline-target="end">结束 ` +
+      `<span data-inline-end-label>${escapeHtml(draft.end_hhmm)}</span></button>`;
+}
+
 export function buildTimeEditorHtml(draft, edit = draft) {
   const isEvent = Boolean(draft.end_hhmm);
-  const target = edit.timeTarget === 'end' && isEvent ? 'end' : 'start';
-  const isEnd = target === 'end';
+  const isEnd = edit.timeTarget === 'end' && isEvent;
   const stepAttr = isEnd ? INLINE_END_STEP_ATTR : INLINE_STEP_ATTR;
   const activeVal = isEnd ? draft.end_hhmm : draft.time_hhmm;
   const timeLabel = isEvent
-    ? `<button class="step-chip ${isEnd ? '' : 'on'}" type="button"
-        data-inline-target="start">始 ` +
-        `<span data-inline-start-label>${escapeHtml(draft.time_hhmm)}</span></button>
-      <button class="step-chip ${isEnd ? 'on' : ''}" type="button"
-        data-inline-target="end">终 ` +
-        `<span data-inline-end-label>${escapeHtml(draft.end_hhmm)}</span></button>`
+    ? buildRangeButtonsHtml(draft, isEnd)
     : `<button class="stepper-val inline-time-toggle" type="button"
         data-inline-wheel aria-expanded="${Boolean(edit.wheelOpen)}">` +
         `<span data-inline-single-label>${escapeHtml(draft.time_hhmm)}</span>` +
         `${CARET_DOWN_ICON}</button>`;
+  const hideSteps = Boolean(edit.wheelOpen);
+  const lineCls = hideSteps ? 'stepper-line compact' : 'stepper-line';
   return `<div class="inline-editor">
-    <div class="stepper-line">
-      <button class="step-chip" type="button" ${stepAttr}="-15">−15m</button>
+    <div class="${lineCls}">
+      ${buildStepBtnHtml(stepAttr, -15, hideSteps)}
       ${timeLabel}
-      <button class="step-chip" type="button" ${stepAttr}="15">+15m</button>
+      ${buildStepBtnHtml(stepAttr, 15, hideSteps)}
       <button class="cmd-primary mini" type="button"
         data-detail-action="time-confirm">保存</button>
     </div>
@@ -92,15 +131,16 @@ export function buildTimeEditorHtml(draft, edit = draft) {
 }
 
 export function buildReminderEditorHtml(current, offset) {
-  const notifyLabel = current === 'notify' && (offset ?? 10) !== 10
-    ? '重置 -10m'
-    : '通知 -10m';
-  const opts = [['none', '不提醒'], ['notify', notifyLabel], ['alarm', '响铃']];
-  const btns = opts.map(([val, label]) => (
-    `<button class="tray-btn" type="button" data-inline-reminder="${val}" ` +
-    `aria-pressed="${current === val}">${label}</button>`
-  )).join('');
-  return `<div class="inline-editor"><div class="seg-choices cols-3">` +
+  const curOffset = offset ?? 10;
+  const btns = REMINDER_CHOICES.map((opt) => {
+    const on = current === opt.policy &&
+      (opt.policy !== 'notify' || curOffset === opt.offset);
+    return `<button class="tray-btn" type="button" ` +
+      `data-inline-reminder="${opt.policy}" ` +
+      `data-reminder-offset="${opt.offset}" ` +
+      `aria-pressed="${on}">${opt.label}</button>`;
+  }).join('');
+  return `<div class="inline-editor"><div class="seg-choices reminder-grid">` +
     `${btns}</div></div>`;
 }
 
