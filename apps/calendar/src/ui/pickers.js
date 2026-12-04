@@ -4,6 +4,8 @@ import {
   buildDatePanelHtml,
   buildTimeFieldHtml,
   buildTimePanelHtml,
+  computeWheelTargetScrollTop,
+  findClosestWheelIndex,
   formatDateButtonLabel,
   parseHhmmParts,
   syncTimeWheelVisuals
@@ -12,8 +14,6 @@ import {
 export { buildDateFieldHtml, buildTimeFieldHtml, formatDateButtonLabel };
 
 export const DEFAULT_TIME = '09:00';
-
-const WHEEL_ITEM_H = 34;
 
 export function syncPickerDisplay(root, targetId, nextVal, kind) {
   const input = root?.querySelector(`#${targetId}`);
@@ -55,15 +55,15 @@ function scrollWheelToValue(root, targetId, nextVal, smooth) {
     if (!col || !col.clientHeight) {
       continue;
     }
-    const items = col.querySelectorAll('.picker-wheel-item');
-    const idx = [...items].findIndex(
-      (el) => (el.dataset.pickHour || el.dataset.pickMin) === val
-    );
-    if (idx < 0) {
+    const attr = wheel === 'hour' ? 'pickHour' : 'pickMin';
+    const item = [...col.querySelectorAll('.picker-wheel-item')]
+      .find((el) => el.dataset[attr] === val);
+    if (!item) {
       continue;
     }
-    const top = idx * WHEEL_ITEM_H;
+    const top = computeWheelTargetScrollTop(item, col);
     if (smooth && typeof col.scrollTo === 'function') {
+      col._smoothUntil = Date.now() + 280;
       col.scrollTo({ top, behavior: 'smooth' });
     } else {
       col.scrollTop = top;
@@ -83,15 +83,14 @@ function bindWheelColumnScroll(col, ctx) {
   col.addEventListener('scroll', () => {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      if (!col.isConnected) {
+      if (!col.isConnected || Date.now() < (col._smoothUntil || 0)) {
         return;
       }
       const items = col.querySelectorAll('.picker-wheel-item');
       if (items.length === 0) {
         return;
       }
-      const rawIdx = Math.round(col.scrollTop / WHEEL_ITEM_H);
-      const idx = Math.max(0, Math.min(items.length - 1, rawIdx));
+      const idx = findClosestWheelIndex(items, col.scrollTop, col);
       const picked = items[idx];
       const cur = parseHhmmParts(ctx.getValue());
       const prev = `${pad2(cur.hour)}:${pad2(cur.min)}`;

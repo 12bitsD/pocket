@@ -48,22 +48,25 @@ function resolveCardTitle(card) {
 }
 
 function buildRouteMenuHtml(state, card) {
-  if (!card.routeMenuOpen || card.kind === 'event') {
+  const locked = card.kind === 'event' && Boolean(card.editId);
+  if (!card.routeMenuOpen || locked) {
     return '';
   }
   const pairs = [];
   if (!card.editId) {
     pairs.push(['event', '日程']);
   }
-  pairs.push(['@me', '@me 响铃'], ['none', '仅待办']);
+  pairs.push(['none', '仅待办'], ['@me', '@me 响铃']);
   for (const ag of state.agents.filter((a) => a.active !== false)) {
     pairs.push([ag.agent_id, ag.agent_id]);
   }
-  const items = pairs.map(([val, label]) => (
-    `<button type="button" data-qc-route="${escapeHtml(val)}">` +
-    `${escapeHtml(label)}</button>`
-  )).join('');
-  return `<div class="qc-menu">${items}</div>`;
+  const items = pairs.map(([val, label]) => {
+    const on = card.draft.route === val;
+    return `<button type="button" class="${on ? 'on' : ''}" ` +
+      `aria-pressed="${on}" data-qc-route="${escapeHtml(val)}">` +
+      `${escapeHtml(label)}</button>`;
+  }).join('');
+  return `<div class="qc-menu" role="group" aria-label="选择条目类型">${items}</div>`;
 }
 
 const TIME_CHIP_PRESETS = Object.freeze(['09:00', '14:00', '18:00']);
@@ -216,7 +219,8 @@ export function buildQuickCardHtml(ui) {
         autocomplete="off">
       <button class="route-tag-btn ${card.draft.route === '@me' ? 'me' : ''}"
         type="button" data-qc-action="route" ${routeDis}
-        aria-label="条目类型">${escapeHtml(label)} ${routeIcon}</button>
+        aria-expanded="${Boolean(card.routeMenuOpen)}"
+        aria-label="切换日程或待办类型">${escapeHtml(label)} ${routeIcon}</button>
     </div>
     ${buildRouteMenuHtml(state, card)}
     ${buildWhenSectionHtml(state, card)}
