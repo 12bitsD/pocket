@@ -1,0 +1,114 @@
+name: deploy-watch-together
+
+on:
+  workflow_dispatch:
+    inputs:
+      public_origin:
+        description: 'Standalone HTTPS origin for Watch Together (e.g. https://watch.example.com)'
+        required: true
+        type: string
+      watch_ref:
+        description: 'Branch, tag or commit of 12bitsD/watch-together'
+        required: true
+        default: 'feat/master-clock'
+        type: string
+      port:
+        description: 'Loopback port for Watch Together (Pocket uses 8787)'
+        required: true
+        default: '4173'
+        type: string
+  workflow_call:
+    inputs:
+      public_origin:
+        required: true
+        type: string
+      watch_ref:
+        required: true
+        type: string
+      port:
+        required: false
+        default: '4173'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pocket-production
+  cancel-in-progress: false
+
+jobs:
+  deploy-watch-together:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ inputs.public_origin }}
+    env:
+      DEPLOY_HOST: ${{ vars.POCKET_DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.POCKET_DEPLOY_USER }}
+      PUBLIC_ORIGIN: ${{ inputs.public_origin }}
+      WATCH_REF: ${{ inputs.watch_ref }}
+      WATCH_PORT: ${{ inputs.port }}
+    steps:
+      - name: Validate inputs
+        run: |
+          if [[ ! "$PUBLIC_ORIGIN" =~ ^https://[^/]+$ ]]; then
+            echo "PUBLIC_ORIGIN must be an HTTPS origin without path: $PUBLIC_ORIGIN" >&2
+            exit 2
+          fi
+          if [[ ! "$WATCH_PORT" =~ ^[0-9]+$ ]] || [ "$WATCH_PORT" = "8787" ]; then
+            echo "Invalid or conflicting port: $WATCH_PORT" >&2
+            exit 2
+          fi
+      - name: Checkout Watch Together source
+        uses: actions/checkout@v4
+        with:
+          repository: 12bitsD/watch-together
+          ref: ${{ inputs.watch_ref }}
+          path: watch-together
+      - name: Build source archive on runner (avoids GitHub fetch from server)
+        run: |
+          tar --exclude='.git' --exclude='.tools' --exclude='.data' --exclude='.ryugi' \
+            --exclude='node_modules' --exclude='dist' --exclude='apps/android/app/build' \
+            -czf watch-together.tar.gz -C watch-together .
+          test -s watch-together.tar.gz
+      - name: Install SSH credentials
+        env:
+          SSH_KEY: ${{ secrets.POCKET_DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.POCKET_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          : "${SSH_KEY:?missing secret POCKET_DEPLOY_SSH_KEY}"
+          : "${KNOWN_HOSTS:?missing secret POCKET_DEPLOY_KNOWN_HOSTS}"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_rsa
+          chmod 600 ~/.ssh/id_rsa
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+      - name: Verify Pocket is healthy before deploying
+        run: |
+          ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "curl -fsS --max-time 5 http://127.0.0.1:8787/healthz >/dev/null && echo 'Pocket healthy before deploy'"
+      - name: Stream source into /opt/watch-together (preserving deploy/.env)
+        run: |
+          ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "set -euo pipefail; \
+             sudo install -d -o '$DEPLOY_USER' -g '$DEPLOY_USER' /opt/watch-together; \
+             if [ -f /opt/watch-together/deploy/.env ]; then cp /opt/watch-together/deploy/.env /tmp/wt-deploy.env; fi; \
+             find /opt/watch-together -mindepth 1 -maxdepth 1 -exec rm -rf {} +; \
+             tar -xzf - -C /opt/watch-together; \
+             if [ -f /tmp/wt-deploy.env ]; then cp /tmp/wt-deploy.env /opt/watch-together/deploy/.env && rm -f /tmp/wt-deploy.env; fi" < watch-together.tar.gz
+      - name: Deploy Watch Together alongside Pocket
+        run: |
+          ssh -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "PUBLIC_ORIGIN='$PUBLIC_ORIGIN' WATCH_TOGETHER_PORT='$WATCH_PORT' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd /opt/watch-together
+          sudo PUBLIC_ORIGIN="$PUBLIC_ORIGIN" WATCH_TOGETHER_PORT="$WATCH_PORT" \
+            bash deploy/install-on-server.sh
+          curl -fsS --max-time 5 http://127.0.0.1:8787/healthz >/dev/null
+          echo "Pocket still healthy after Watch Together deploy"
+          REMOTE
