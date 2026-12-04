@@ -52,6 +52,8 @@ jobs:
       WATCH_REF: ${{ inputs.watch_ref }}
       WATCH_PORT: ${{ inputs.port }}
       GHCR_IMAGE: ghcr.io/12bitsd/pocket-watch-together:latest
+      CADDY_FILE: /opt/pocket-deploy/Caddyfile
+      CADDY_CONTAINER: pocket-caddy
     steps:
       - name: Validate inputs
         run: |
@@ -107,6 +109,7 @@ jobs:
               -o StrictHostKeyChecking=yes \
               "$DEPLOY_USER@$DEPLOY_HOST" \
               "set -euo pipefail; \
+               for pid in \$(ps -eo pid,etimes,args | awk '\$2 > 180 && /[d]ocker (pull|compose)|[i]nstall-on-server/ {print \$1}'); do kill \"\$pid\" 2>/dev/null || true; done; \
                curl -fsS --max-time 5 http://127.0.0.1:8787/healthz >/dev/null; \
                echo 'Pocket healthy before deploy'; \
                rm -rf /tmp/wt-bundle && mkdir -p /tmp/wt-bundle; \
@@ -123,6 +126,7 @@ jobs:
                rm -rf /tmp/wt-bundle; \
                cd /opt/watch-together; \
                sudo -n SKIP_BUILD=1 PUBLIC_ORIGIN='$PUBLIC_ORIGIN' WATCH_TOGETHER_PORT='$WATCH_PORT' \
+                 CADDY_FILE='$CADDY_FILE' CADDY_CONTAINER='$CADDY_CONTAINER' \
                  bash deploy/install-on-server.sh; \
                curl -fsS --max-time 5 http://127.0.0.1:8787/healthz >/dev/null; \
                echo 'Pocket healthy after Watch Together deploy'"
