@@ -74,7 +74,9 @@ jobs:
           ssh-known-hosts: ${{ vars.WT_GITHUB_KNOWN_HOSTS }}
       - name: Pack Watch Together source
         run: |
-          tar --exclude='./.git' -czf /tmp/watch-together-src.tar.gz -C watch-together .
+          tar -czf /tmp/watch-together-src.tar.gz -C watch-together \
+            Dockerfile server packages scripts apps/web apps/browser-extension
+          ls -lh /tmp/watch-together-src.tar.gz
           sha256sum watch-together/apps/web/index.html | awk '{print $1}' > /tmp/wt-html.sha
       - name: Install SSH credentials
         env:
