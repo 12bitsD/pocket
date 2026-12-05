@@ -51,7 +51,6 @@ jobs:
       PUBLIC_ORIGIN: ${{ inputs.public_origin }}
       WATCH_REF: ${{ inputs.watch_ref }}
       WATCH_PORT: ${{ inputs.port }}
-      GHCR_IMAGE: ghcr.io/12bitsd/pocket-watch-together:latest
       CADDY_FILE: /opt/pocket-deploy/Caddyfile
       CADDY_CONTAINER: pocket-caddy
     steps:
@@ -73,12 +72,10 @@ jobs:
           path: watch-together
           ssh-key: ${{ secrets.WATCH_TOGETHER_READ_SSH_KEY }}
           ssh-known-hosts: ${{ vars.WT_GITHUB_KNOWN_HOSTS }}
-      - name: Build and push image to GHCR
+      - name: Pack Watch Together source
         run: |
-          printf '%s' "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker build -t "$GHCR_IMAGE" ./watch-together
-          docker push "$GHCR_IMAGE"
-          docker logout ghcr.io
+          tar --exclude='./.git' -czf /tmp/watch-together-src.tar.gz -C watch-together .
+          sha256sum watch-together/apps/web/index.html | awk '{print $1}' > /tmp/wt-html.sha
       - name: Install SSH credentials
         env:
           SSH_KEY: ${{ secrets.POCKET_DEPLOY_SSH_KEY }}
@@ -91,18 +88,19 @@ jobs:
           chmod 600 ~/.ssh/id_rsa
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
-      - name: Deploy Watch Together alongside Pocket (docker cp + pocket-caddy reload)
+      - name: Deploy Watch Together alongside Pocket (direct source build + pocket-caddy reload)
         env:
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WT_ACCESS_KEY: ${{ secrets.WATCH_TOGETHER_ACCESS_KEY }}
         run: |
+          EXPECTED_HTML_SHA="$(cat /tmp/wt-html.sha)"
+          timeout 120 scp -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
+            /tmp/watch-together-src.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:/tmp/watch-together-src.tar.gz"
           timeout 300 ssh -o BatchMode=yes -o ConnectTimeout=10 \
             -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=yes \
             "$DEPLOY_USER@$DEPLOY_HOST" \
             "PUBLIC_ORIGIN='$PUBLIC_ORIGIN' WATCH_PORT='$WATCH_PORT' CADDY_FILE='$CADDY_FILE' \
              CADDY_CONTAINER='$CADDY_CONTAINER' DEPLOY_USER='$DEPLOY_USER' WT_ACCESS_KEY='$WT_ACCESS_KEY' \
-             GHCR_IMAGE='$GHCR_IMAGE' GHCR_USER='$GHCR_USER' GHCR_TOKEN='$GHCR_TOKEN' bash -s" <<'REMOTE'
+             EXPECTED_HTML_SHA='$EXPECTED_HTML_SHA' bash -s" <<'REMOTE'
           set -euo pipefail
           echo '[1/6] Reaping stale docker pulls'
           for pid in $(ps -eo pid,ppid,etimes,args | awk '$3 > 120 && /[d]ocker (pull|compose)|[i]nstall-on-server/ {print $1}'); do
@@ -110,12 +108,11 @@ jobs:
           done
           echo '[2/6] Checking Pocket health'
           curl -fsS --max-time 5 http://127.0.0.1:8787/healthz >/dev/null
-          echo '[3/6] Pulling image from GHCR (90s cap, falls back to local cache)'
-          if printf '%s' "$GHCR_TOKEN" | sudo -n docker login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null 2>&1; then
-            timeout 90 sudo -n docker pull "$GHCR_IMAGE" || echo 'GHCR pull timed out; using existing local image'
-            sudo -n docker logout ghcr.io >/dev/null 2>&1 || true
-          fi
-          sudo -n docker tag "$GHCR_IMAGE" watch-together:local
+          echo '[3/6] Building image locally from uploaded source'
+          STAGE="$(mktemp -d /tmp/wt-src.XXXXXX)"
+          trap 'rm -rf "$STAGE" /tmp/watch-together-src.tar.gz' EXIT
+          tar -xzf /tmp/watch-together-src.tar.gz -C "$STAGE"
+          sudo -n docker build -t watch-together:local -f "$STAGE/Dockerfile" "$STAGE"
           echo '[4/6] Extracting /app via docker cp into /opt/watch-together'
           sudo -n install -d -o "$DEPLOY_USER" -g "$DEPLOY_USER" /opt/watch-together
           if [ -f /opt/watch-together/deploy/.env ]; then cp /opt/watch-together/deploy/.env /tmp/wt-deploy.env; fi
@@ -191,5 +188,10 @@ jobs:
           echo 'Pocket healthy after deploy'
           curl -fsS --max-time 15 "$PUBLIC_ORIGIN/health"
           echo
-          echo 'Watch Together public endpoint healthy'
+          ACTUAL_HTML_SHA="$(curl -fsS --max-time 15 "$PUBLIC_ORIGIN/apps/web/index.html" | sha256sum | awk '{print $1}')"
+          if [ "$ACTUAL_HTML_SHA" != "$EXPECTED_HTML_SHA" ]; then
+            echo "Deployed HTML SHA mismatch: expected $EXPECTED_HTML_SHA, got $ACTUAL_HTML_SHA" >&2
+            exit 1
+          fi
+          echo "Watch Together public endpoint healthy and HTML SHA verified ($ACTUAL_HTML_SHA)"
           REMOTE
