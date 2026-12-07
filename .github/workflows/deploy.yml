@@ -26,6 +26,10 @@ jobs:
       DEPLOY_HOST: ${{ vars.POCKET_DEPLOY_HOST }}
       DEPLOY_USER: ${{ vars.POCKET_DEPLOY_USER }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
       - name: Install SSH credentials
         env:
           SSH_KEY: ${{ secrets.POCKET_DEPLOY_SSH_KEY }}
@@ -59,6 +63,16 @@ jobs:
             echo "bits-style conclusion on $TARGET_SHA: ${conclusion:-missing}" >&2
             exit 1
           fi
+      - name: Upload tested commit bundle over SSH
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_HOST:?missing vars.POCKET_DEPLOY_HOST}"
+          : "${DEPLOY_USER:?missing vars.POCKET_DEPLOY_USER}"
+          git bundle create /tmp/pocket-deploy.bundle HEAD
+          cat /tmp/pocket-deploy.bundle | ssh \
+            -o BatchMode=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cat > /tmp/pocket-deploy.bundle"
       - name: Deploy tested main commit
         env:
           TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -69,8 +83,9 @@ jobs:
             -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
             "TARGET_SHA='$TARGET_SHA' bash -s" <<'REMOTE'
           set -euo pipefail
+          trap 'rm -f /tmp/pocket-deploy.bundle' EXIT
           cd /opt/pocket
-          git fetch origin main
+          git fetch /tmp/pocket-deploy.bundle HEAD
           git checkout main
           git reset --hard "$TARGET_SHA"
           if ! sudo docker compose -f cloud/docker-compose.yml \
