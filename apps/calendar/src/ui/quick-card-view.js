@@ -3,8 +3,10 @@ import {
   escapeHtml,
   formatDurationLabel,
   minutesToHhmm,
-  pad2
+  pad2,
+  toMinutes
 } from '../domain/date-time.js';
+import { isTodoActive } from '../domain/todo-model.js';
 import { CARET_DOWN_ICON, CLOSE_ICON } from './icons.js';
 import {
   buildDatePanelHtml,
@@ -138,10 +140,13 @@ function buildTimePanelSectionHtml(card, nowMs, todayIso) {
   const head = isEvent
     ? buildEventTimeHeadHtml(card.draft, card.timeTarget)
     : buildSingleTimeHeadHtml(card.draft);
-  const durChips = DURATION_CHIPS.map(([mins, label]) => (
-    `<button class="picker-preset-btn" type="button" ` +
-    `data-qc-dur="${mins}">${label}</button>`
-  )).join('');
+  const startMins = toMinutes(card.draft.start || '00:00');
+  const durChips = DURATION_CHIPS.map(([mins, label]) => {
+    const over = startMins + mins > 23 * 60 + 45;
+    const dis = isEnd && over ? ' disabled' : '';
+    return `<button class="picker-preset-btn" type="button"${dis} ` +
+      `data-qc-dur="${mins}">${label}</button>`;
+  }).join('');
   const presets = isEnd
     ? []
     : resolveTimeChipPresets(nowMs, card.draft.date, todayIso);
@@ -222,12 +227,39 @@ function buildAllDayToggleHtml(draft) {
     '全天</button>';
 }
 
+function collectDatePanelDots(state) {
+  const dotDates = new Set();
+  const strongDates = new Set();
+  const mark = (iso, strong) => {
+    if (!iso) {
+      return;
+    }
+    dotDates.add(iso);
+    if (strong) {
+      strongDates.add(iso);
+    }
+  };
+  for (const ev of state.monthEvents || []) {
+    mark(ev.instance_date, ev.reminder_policy === 'alarm');
+  }
+  for (const ev of state.masterEvents || []) {
+    mark(ev.event_date, ev.reminder_policy === 'alarm');
+  }
+  for (const td of state.todos || []) {
+    if (isTodoActive(td)) {
+      mark(td.once_date, td.assignee === '@me');
+    }
+  }
+  return { dotDates, strongDates };
+}
+
 function buildWhenSectionHtml(state, card, nowMs) {
   const draft = card.draft;
+  const dots = card.calendarOpen ? collectDatePanelDots(state) : {};
   if (draft.route === 'none') {
     const dateLabel = formatDateChipLabel(draft.date, state.todayIso);
     const cal = card.calendarOpen
-      ? buildDatePanelHtml('qc-date', draft.date, state.todayIso)
+      ? buildDatePanelHtml('qc-date', draft.date, state.todayIso, dots)
       : '';
     return `<button class="mini-when-row" type="button" data-qc-action="time">
       <span class="mini-when-main">${escapeHtml(dateLabel)} · 无时间</span>` +
@@ -238,7 +270,7 @@ function buildWhenSectionHtml(state, card, nowMs) {
   }
   const parts = formatWhenRowParts(draft, state.todayIso);
   const cal = card.calendarOpen
-    ? buildDatePanelHtml('qc-date', draft.date, state.todayIso)
+    ? buildDatePanelHtml('qc-date', draft.date, state.todayIso, dots)
     : '';
   const showDur = draft.route === 'event' && !draft.allDay;
   const durIcon = showDur ? CARET_DOWN_ICON : '';

@@ -64,7 +64,11 @@ function consumeUndoStack(ui) {
   ui.undoStack = [];
   ui.undoAction = null;
   ui.doc.querySelector('#toast')?.classList.remove('show', 'interactive');
-  return Promise.all(stack.map((entry) => entry.run()));
+  return Promise.all(stack.map((entry) => entry.run())).then(() => {
+    if (stack.length > 0) {
+      showToast(ui, '已恢复');
+    }
+  });
 }
 
 function replayToastTimer(timer) {
