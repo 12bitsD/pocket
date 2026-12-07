@@ -14,6 +14,8 @@ from .cli_commands import (
 )
 from .cli_http import (
     HTTP_ERRORS,
+    RpcClient,
+    format_http_error,
     format_notes_output,
     open_http_client,
     parse_rpc_data,
@@ -48,65 +50,26 @@ class CliRuntime:
     env: dict = None
 
 
-def format_http_error(response) -> str:
-    try:
-        error = response.json().get("error", dict())
-    except ValueError:
-        error = dict()
-    code = error.get("code", "")
-    message = error.get("message", response.text)
-    hint = error.get("hint")
-    prefix = f"{response.status_code} {code}".strip()
-    line = f"{prefix}: {message}"
-    return f"{line}\nHint: {hint}" if hint else line
-
-
-class RpcClient:
-    def __init__(self, client, target):
-        self.client = client
-        self.target = target
-
-    async def call(self, method, params, request_id=None, *, source=None):
-        body = dict(params=params)
-        if request_id is not None:
-            body["request_id"] = request_id
-        author = str(params.get("author") or "").strip() if isinstance(
-            params, dict
-        ) else ""
-        if source is not None:
-            body["source"] = source
-        elif author.startswith("@"):
-            body["source"] = "agent"
-        headers = {"X-Pocket-Namespace": self.target.namespace}
-        if self.target.token:
-            headers["Authorization"] = f"Bearer {self.target.token}"
-        url = f"{self.target.base_url}/v1/rpc/{method}"
-        try:
-            response = await self.client.post(url, json=body, headers=headers)
-        except HTTP_ERRORS as exc:
-            raise CliError(f"Request failed: {exc}") from exc
-        if response.status_code >= 400:
-            raise CliError(format_http_error(response))
-        return parse_rpc_data(response)
+__all__ = (
+    "CliRuntime", "RpcClient", "Target", "format_http_error", "parse_rpc_data"
+)
 
 
 def build_parser():
     json_parent = argparse.ArgumentParser(add_help=False)
     json_parent.add_argument("--json", dest="json_output", action="store_true")
-
-    parser = argparse.ArgumentParser(prog="pocket-cloud")
-    parser.add_argument("--json", dest="root_json", action="store_true")
-    parser.add_argument(
-        "--base-url",
-        dest="base_url",
-        default=None,
-        help="Backend base URL (default: POCKET_URL env)",
+    json_parent.add_argument("--base-url", dest="sub_base_url", default=None)
+    json_parent.add_argument("--namespace", dest="sub_namespace", default=None)
+    json_parent.add_argument(
+        "--timeout", dest="sub_timeout", type=float, default=None
     )
+
+    parser = argparse.ArgumentParser(prog="pocket")
+    parser.add_argument("--json", dest="root_json", action="store_true")
+    parser.add_argument("--base-url", dest="base_url", default=None)
+    parser.add_argument("--namespace", dest="namespace", default=None)
     parser.add_argument(
-        "--namespace",
-        dest="namespace",
-        default=None,
-        help="Data namespace (default: POCKET_NAMESPACE env or 'default')",
+        "--timeout", dest="timeout", type=float, default=10.0
     )
     parser.set_defaults(uses_http=True, is_watch=False, is_serve=False)
     groups = parser.add_subparsers(dest="group", required=True)
@@ -122,7 +85,9 @@ def build_parser():
     add_domain_parsers(groups, json_parent)
     add_notes_parsers(groups, json_parent)
     add_sync_parsers(groups, json_parent)
-    groups.add_parser("mcp").set_defaults(handler=handle_mcp, is_watch=True)
+    groups.add_parser("mcp", parents=[json_parent]).set_defaults(
+        handler=handle_mcp, is_watch=True
+    )
     return parser
 
 
@@ -131,6 +96,12 @@ def parse_cli_args(argv):
     args.json_output = bool(
         getattr(args, "root_json", False) or getattr(args, "json_output", False)
     )
+    if getattr(args, "sub_base_url", None):
+        args.base_url = args.sub_base_url
+    if getattr(args, "sub_namespace", None):
+        args.namespace = args.sub_namespace
+    if getattr(args, "sub_timeout", None) is not None:
+        args.timeout = args.sub_timeout
     return args
 
 
@@ -204,8 +175,19 @@ def _print_cli_result(data, args) -> None:
 async def run_with_args(args, target: Target, client, env=None):
     if args.is_serve:
         raise CliError("serve is available only from the process entry point")
-    rpc = RpcClient(client, target) if client is not None else None
-    rt = CliRuntime(target, rpc, new_request_id, env if env is not None else {})
+    safe_env = env if env is not None else {}
+    env_author = str(
+        safe_env.get("POCKET_AUTHOR")
+        or active_profile(safe_env).get("author")
+        or ""
+    ).strip()
+    default_src = "agent" if env_author.startswith("@") else None
+    rpc = (
+        RpcClient(client, target, default_source=default_src)
+        if client is not None
+        else None
+    )
+    rt = CliRuntime(target, rpc, new_request_id, safe_env)
     data = await args.handler(args, rt)
     _print_cli_result(data, args)
     return data
@@ -252,7 +234,10 @@ def build_target(env, args=None, ws_connect=None) -> Target:
 async def run_with_client(args, target: Target, client=None, env=None):
     if client is not None or not args.uses_http:
         return await run_with_args(args, target, client, env=env)
-    async with open_http_client(timeout=10.0) as owned_client:
+    timeout = float(getattr(args, "timeout", 10.0) or 10.0)
+    if timeout <= 0:
+        raise CliError("--timeout must be greater than 0")
+    async with open_http_client(timeout=timeout) as owned_client:
         return await run_with_args(args, target, owned_client, env=env)
 
 
@@ -264,7 +249,11 @@ async def run(argv, env, client=None, ws_connect=None):
 
 async def handle_mcp(args, rt: CliRuntime):
     _ = args
-    author = active_profile(rt.env).get("author") or "@mcp-agent"
+    author = (
+        rt.env.get("POCKET_AUTHOR")
+        or active_profile(rt.env).get("author")
+        or "@mcp-agent"
+    )
     if not str(author).startswith("@"):
         author = f"@{author}"
     return await run_stdio_mcp(rt.rpc, default_author=author)
@@ -337,26 +326,37 @@ def load_config(env):
     return settings
 
 
+def _run_server(env: dict) -> None:
+    try:
+        import uvicorn
+        from .app import create_app
+    except ImportError as exc:
+        raise CliError(
+            "Server dependencies unavailable in standalone CLI package"
+        ) from exc
+    settings = load_config(env)
+    raw_port = env.get("POCKET_PORT", "8787")
+    try:
+        port = int(raw_port)
+        if not 1 <= port <= 65535:
+            raise ValueError
+    except ValueError as exc:
+        raise CliError(f"Invalid POCKET_PORT: {raw_port}") from exc
+    uvicorn.run(
+        create_app(settings), host="0.0.0.0", port=port, ws_max_size=65536
+    )
+
+
 def main():
     env = dict(os.environ)
     args = parse_cli_args(sys.argv[1:])
     try:
         if args.is_serve:
-            import uvicorn
-            from .app import create_app
-
-            settings = load_config(env)
-            port = int(env.get("POCKET_PORT", "8787"))
-            uvicorn.run(
-                create_app(settings),
-                host="0.0.0.0",
-                port=port,
-                ws_max_size=65536,
-            )
+            _run_server(env)
         else:
             asyncio.run(run_with_client(args, build_target(env, args), env=env))
     except (CliError, RpcError) as error:
-        print("pocket-cloud: %s" % str(error), file=sys.stderr)
+        print("pocket: %s" % str(error), file=sys.stderr)
         raise SystemExit(1)
     except KeyboardInterrupt:
         raise SystemExit(130)

@@ -1,34 +1,32 @@
-import { escapeHtml, safeWidth, uid } from '../domain/blocks.js';
+import { escapeHtml, safeWidth } from '../domain/blocks.js';
+import {
+  addWhiteboardNode,
+  connectWhiteboardNodes,
+  deleteWhiteboardNode,
+  moveWhiteboardNode,
+  parseBoardScene,
+  renameWhiteboardNode,
+  safeNum
+} from '../domain/whiteboard-ops.js';
 import { ICONS } from './icons.js';
 
-const COLOR_RE = /^(#[0-9a-f]{3,8}|var\(--[a-z0-9-]+\))$/i;
+export {
+  addWhiteboardNode,
+  connectWhiteboardNodes,
+  deleteWhiteboardNode,
+  moveWhiteboardNode,
+  parseBoardScene,
+  renameWhiteboardNode
+};
 
-function safeNum(val, fallback = 0) {
-  const n = Number(val);
-  return Number.isFinite(n) ? n : fallback;
-}
+const COLOR_RE = /^(#[0-9a-f]{3,8}|var\(--[a-z0-9-]+\))$/i;
 
 function safeColor(val, fallback) {
   const s = String(val ?? '').trim();
   return COLOR_RE.test(s) ? s : fallback;
 }
 
-export function parseBoardScene(rawContent) {
-  const fallback = {
-    type: 'pocket-whiteboard',
-    version: 1,
-    title: '自由白板',
-    elements: []
-  };
-  try {
-    const parsed = JSON.parse(rawContent || '{}');
-    return parsed && Array.isArray(parsed.elements) ? parsed : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function renderShape(el) {
+function renderShape(el, selectedId) {
   const b = {
     x: safeNum(el.x, 24),
     y: safeNum(el.y, 24),
@@ -52,10 +50,11 @@ function renderShape(el) {
       `<polygon points="${pts}" fill="${fill}" ` +
       `stroke="${stroke}" stroke-width="1.5"/>`;
   }
+  const sel = selectedId === el.id ? ' is-selected' : '';
   return (
-    `<g class="wb-node" data-wb-el="${escapeHtml(el.id || '')}">${geom}` +
-    `<text x="${cx}" y="${cy + 4}" text-anchor="middle" font-size="12.5" ` +
-    `font-family="var(--sans)" fill="var(--ink)">` +
+    `<g class="wb-node${sel}" data-wb-el="${escapeHtml(el.id || '')}">` +
+    `${geom}<text x="${cx}" y="${cy + 4}" text-anchor="middle" ` +
+    `font-size="12.5" font-family="var(--sans)" fill="var(--ink)">` +
     `${escapeHtml(el.label || '')}</text></g>`
   );
 }
@@ -64,161 +63,121 @@ function renderArrow(el, markerId) {
   const x1 = safeNum(el.x, 0);
   const y1 = safeNum(el.y, 0);
   const pts =
-    Array.isArray(el.points) && el.points.length
+    Array.isArray(el.points) && el.points.length >= 2
       ? el.points
       : [[0, 0], [80, 0]];
-  const last = pts[pts.length - 1];
-  const end = Array.isArray(last) ? last : [80, 0];
-  const x2 = x1 + safeNum(end[0], 0);
-  const y2 = y1 + safeNum(end[1], 0);
+  const poly = pts
+    .map((p) => `${x1 + safeNum(p?.[0])},${y1 + safeNum(p?.[1])}`)
+    .join(' ');
+  const end = pts[pts.length - 1] || [80, 0];
+  const mx = (x1 + x1 + safeNum(end[0])) / 2;
+  const my = (y1 + y1 + safeNum(end[1])) / 2 - 6;
   const stroke = safeColor(el.strokeColor, 'var(--ink-2)');
+  const lblW = el.label ? Math.max(36, el.label.length * 9 + 14) : 0;
   const lbl = el.label
-    ? `<text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 6}" ` +
-      `text-anchor="middle" font-size="10.5" ` +
-      `font-family="var(--mono)" fill="var(--ink-3)">` +
+    ? `<rect x="${mx - lblW / 2}" y="${my - 11}" width="${lblW}" height="16" ` +
+      `rx="4" fill="var(--paper)" fill-opacity="0.92"/>` +
+      `<text x="${mx}" y="${my}" text-anchor="middle" font-size="10.5" ` +
+      `font-family="var(--mono)" fill="var(--ink-2)">` +
       `${escapeHtml(el.label)}</text>`
     : '';
   return (
-    `<g class="wb-edge">` +
-    `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ` +
+    `<g class="wb-edge"><polyline points="${poly}" fill="none" ` +
     `stroke="${stroke}" stroke-width="1.5" ` +
     `marker-end="url(#${markerId})"/>${lbl}</g>`
   );
 }
 
-export function renderWhiteboardBlock(blk, { isFull }) {
+function renderRenameOverlay(blk, renameTarget) {
+  if (!renameTarget || renameTarget.blockId !== blk.id) {
+    return '';
+  }
+  const bid = escapeHtml(blk.id);
+  const nid = escapeHtml(renameTarget.nodeId);
+  return (
+    `<form class="wb-rename-overlay" data-wb-rename-form="${bid}" ` +
+    `data-wb-node-id="${nid}"><input type="text" name="label" ` +
+    `value="${escapeHtml(renameTarget.label || '')}" placeholder="输入节点名称...">` +
+    `<button type="submit" class="primary-btn">保存</button>` +
+    `<button type="button" class="mini-btn" data-wb-cancel-rename>取消</button></form>`
+  );
+}
+
+function computeBoardBounds(shapes) {
+  return {
+    maxX: Math.max(
+      760,
+      ...shapes.map((s) => safeNum(s.x) + safeNum(s.width, 160) + 60)
+    ),
+    maxY: Math.max(
+      260,
+      ...shapes.map((s) => safeNum(s.y) + safeNum(s.height, 56) + 60)
+    )
+  };
+}
+
+function renderBoardBar({ bid, title, count, selId }) {
+  const delBtn = selId
+    ? `<button type="button" class="mini-btn accent" data-wb-del="${bid}" data-node="${escapeHtml(selId)}">删节点</button>`
+    : '';
+  return `<div class="canvas-bar no-print">
+    <span class="canvas-title">${ICONS.board} ${escapeHtml(title)}</span>
+    <span class="canvas-meta">WHITEBOARD · ${count} 节点</span>
+    <div class="canvas-actions">
+      <button type="button" class="mini-btn" data-wb-add="${bid}" data-shape="rectangle">+ 节点</button>
+      <button type="button" class="mini-btn" data-wb-add="${bid}" data-shape="diamond">+ 决策</button>
+      <button type="button" class="mini-btn" data-wb-add="${bid}" data-shape="ellipse">+ 椭圆</button>
+      ${delBtn}
+      <button type="button" class="mini-btn" data-cycle-width="${bid}">画幅</button>
+      <button type="button" class="mini-btn" data-wb-export="${bid}">JSON</button>
+      <button type="button" class="mini-btn" data-toggle-full="${bid}" aria-label="全屏">${ICONS.expand}</button>
+    </div>
+  </div>`;
+}
+
+export function renderWhiteboardBlock(
+  blk,
+  { isFull, selectedNode = null, renameTarget = null }
+) {
   const scene = parseBoardScene(blk.content);
   const title = blk.props?.title || scene.title || '自由白板';
-  const width = safeWidth(blk.width, 'wide');
   const bid = escapeHtml(blk.id);
   const markerId = `wb-arr-${String(blk.id || 'x').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
   const shapes = scene.elements.filter((e) => e.type !== 'arrow');
   const arrows = scene.elements.filter((e) => e.type === 'arrow');
-  const maxX = Math.max(
-    760,
-    ...shapes.map((s) => safeNum(s.x) + safeNum(s.width, 160) + 60)
-  );
-  const maxY = Math.max(
-    260,
-    ...shapes.map((s) => safeNum(s.y) + safeNum(s.height, 56) + 60)
-  );
+  const selId = selectedNode?.blockId === blk.id ? selectedNode.nodeId : null;
+  const bounds = computeBoardBounds(shapes);
   const cap = blk.caption
     ? `<figcaption class="blk-caption">${escapeHtml(blk.caption)}</figcaption>`
     : '';
   return `
-<figure class="blk-board-card width-${width}${isFull ? ' is-fullscreen' : ''}" data-block-id="${bid}">
-  <div class="canvas-bar no-print">
-    <span class="canvas-title">${ICONS.board} ${escapeHtml(title)}</span>
-    <span class="canvas-meta">WHITEBOARD · ${shapes.length} 节点</span>
-    <div class="canvas-actions">
-      <button type="button" class="mini-btn" data-wb-add="${bid}" data-shape="rectangle">+ 节点</button>
-      <button type="button" class="mini-btn" data-wb-add="${bid}" data-shape="diamond">+ 决策</button>
-      <button type="button" class="mini-btn" data-wb-export="${bid}">JSON</button>
-      <button type="button" class="mini-btn" data-toggle-full="${bid}">${ICONS.expand}</button>
-    </div>
-  </div>
+<figure class="blk-board-card width-${safeWidth(blk.width, 'wide')}${isFull ? ' is-fullscreen' : ''}" data-block-id="${bid}">
+  ${renderBoardBar({ bid, title, count: shapes.length, selId })}
   <div class="wb-stage" data-wb-stage="${bid}">
-    <svg class="wb-svg" viewBox="0 0 ${maxX} ${maxY}">
+    ${renderRenameOverlay(blk, renameTarget)}
+    <svg class="wb-svg" viewBox="0 0 ${bounds.maxX} ${bounds.maxY}" role="img" aria-label="${escapeHtml(title)}">
       <defs>
         <marker id="${markerId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
           <path d="M 1 2 L 8 5 L 1 8 z" fill="var(--ink-2)"/>
         </marker>
       </defs>
       ${arrows.map((a) => renderArrow(a, markerId)).join('')}
-      ${shapes.map(renderShape).join('')}
+      ${shapes.map((s) => renderShape(s, selId)).join('')}
     </svg>
   </div>
   ${cap}
 </figure>`;
 }
 
-export function addWhiteboardNode(rawContent, shape = 'rectangle') {
-  const scene = parseBoardScene(rawContent);
-  const shapes = scene.elements.filter((e) => e.type !== 'arrow');
-  const idx = shapes.length;
-  const node = {
-    id: uid('node'),
-    type: shape,
-    x: 48 + (idx % 3) * 230,
-    y: 44 + Math.floor(idx / 3) * 110,
-    width: 176,
-    height: 58,
-    label: shape === 'diamond' ? '条件判断' : `节点 ${idx + 1}`,
-    backgroundColor:
-      shape === 'diamond' ? 'var(--vermilion-wash)' : 'var(--card)',
-    strokeColor: shape === 'diamond' ? 'var(--vermilion)' : 'var(--ink)'
-  };
-  scene.elements.push(node);
-  return JSON.stringify(scene);
-}
-
-export function renameWhiteboardNode(rawContent, nodeId, newLabel) {
-  const scene = parseBoardScene(rawContent);
-  const target = scene.elements.find((e) => e.id === nodeId);
-  if (!target || !String(newLabel || '').trim()) {
-    return rawContent;
-  }
-  target.label = String(newLabel).trim();
-  return JSON.stringify(scene);
-}
-
-function routedEdge(edge, src, dst) {
-  const dx = dst.x + dst.width / 2 - (src.x + src.width / 2);
-  const dy = dst.y + dst.height / 2 - (src.y + src.height / 2);
-  if (Math.abs(dy) > Math.abs(dx)) {
-    const down = dy >= 0;
-    const x = src.x + src.width / 2;
-    const y = down ? src.y + src.height : src.y;
-    const tx = dst.x + dst.width / 2;
-    const ty = down ? dst.y : dst.y + dst.height;
-    return { ...edge, x, y, points: [[0, 0], [tx - x, ty - y]] };
-  }
-  const right = dx >= 0;
-  const x = right ? src.x + src.width : src.x;
-  const y = src.y + src.height / 2;
-  const tx = right ? dst.x : dst.x + dst.width;
-  const ty = dst.y + dst.height / 2;
-  return { ...edge, x, y, points: [[0, 0], [tx - x, ty - y]] };
-}
-
-export function moveWhiteboardNode(rawContent, nodeId, dx, dy) {
-  const scene = parseBoardScene(rawContent);
-  const target = scene.elements.find((e) => e.id === nodeId);
-  if (!target) {
-    return rawContent;
-  }
-  target.x = Math.max(12, Math.round(safeNum(target.x) + dx));
-  target.y = Math.max(12, Math.round(safeNum(target.y) + dy));
-  scene.elements = scene.elements.map((el) => {
-    if (el.type !== 'arrow') {
-      return el;
-    }
-    const src = scene.elements.find((e) => e.id === el.fromId);
-    const dst = scene.elements.find((e) => e.id === el.toId);
-    return src && dst ? routedEdge(el, src, dst) : el;
-  });
-  return JSON.stringify(scene);
-}
-
-function handleWhiteboardRename(ev, store) {
-  const nodeEl = ev.target.closest('.wb-node');
-  const stage = ev.target.closest('[data-wb-stage]');
-  if (!nodeEl || !stage) {
-    return;
-  }
-  const label = globalThis.prompt?.('修改白板节点名称：');
-  const blk = (store.activeNote()?.blocks || []).find(
-    (b) => b.id === stage.dataset.wbStage
-  );
-  if (blk && label) {
-    const next = renameWhiteboardNode(blk.content, nodeEl.dataset.wbEl, label);
-    store.updateBlock(blk.id, { content: next }, '编辑白板节点');
-  }
-}
-
 function scaleDeltaToSvg(svg, dx, dy) {
   if (!svg) {
     return { dx, dy };
+  }
+  if (typeof svg.getScreenCTM === 'function') {
+    const ctm = svg.getScreenCTM();
+    if (ctm && ctm.a && ctm.d) {
+      return { dx: dx / ctm.a, dy: dy / ctm.d };
+    }
   }
   const rect = svg.getBoundingClientRect();
   const vb = svg.viewBox?.baseVal;
@@ -231,10 +190,38 @@ function scaleDeltaToSvg(svg, dx, dy) {
   return { dx, dy };
 }
 
+function openInlineRename(ev, store) {
+  const nodeEl = ev.target.closest('.wb-node');
+  const stage = ev.target.closest('[data-wb-stage]');
+  if (!nodeEl || !stage) {
+    return;
+  }
+  const blk = (store.activeNote()?.blocks || []).find(
+    (b) => b.id === stage.dataset.wbStage
+  );
+  if (!blk) {
+    return;
+  }
+  const scene = parseBoardScene(blk.content);
+  const node = scene.elements.find((e) => e.id === nodeEl.dataset.wbEl);
+  store.ui.wbRenameTarget = {
+    blockId: blk.id,
+    nodeId: nodeEl.dataset.wbEl,
+    label: node?.label || ''
+  };
+  store.emitUi();
+}
+
 function finishWhiteboardDrag(active, ev, store) {
+  active.nodeEl.removeAttribute('transform');
   const rawDx = ev.clientX - active.x;
   const rawDy = ev.clientY - active.y;
   if (Math.hypot(rawDx, rawDy) < 4) {
+    store.ui.selectedWbNode = {
+      blockId: active.blockId,
+      nodeId: active.nodeId
+    };
+    store.emitUi();
     return;
   }
   const { dx, dy } = scaleDeltaToSvg(active.svg, rawDx, rawDy);
@@ -249,26 +236,43 @@ function finishWhiteboardDrag(active, ev, store) {
 
 export function bindWhiteboardDrag(root, store) {
   let dragState = null;
-  root.addEventListener('dblclick', (ev) => handleWhiteboardRename(ev, store));
+  root.addEventListener('dblclick', (ev) => openInlineRename(ev, store));
   root.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) {
+      return;
+    }
     const nodeEl = ev.target.closest('.wb-node');
     const stage = ev.target.closest('[data-wb-stage]');
     if (!nodeEl || !stage) {
       return;
     }
     dragState = {
+      pointerId: ev.pointerId,
       blockId: stage.dataset.wbStage,
       nodeId: nodeEl.dataset.wbEl,
+      nodeEl,
       svg: stage.querySelector('svg'),
       x: ev.clientX,
       y: ev.clientY
     };
   });
+  window.addEventListener('pointermove', (ev) => {
+    if (!dragState || ev.pointerId !== dragState.pointerId) {
+      return;
+    }
+    const { dx, dy } = scaleDeltaToSvg(
+      dragState.svg,
+      ev.clientX - dragState.x,
+      ev.clientY - dragState.y
+    );
+    dragState.nodeEl.setAttribute('transform', `translate(${dx}, ${dy})`);
+  });
   window.addEventListener('pointercancel', () => {
+    dragState?.nodeEl?.removeAttribute('transform');
     dragState = null;
   });
   window.addEventListener('pointerup', (ev) => {
-    if (!dragState) {
+    if (!dragState || ev.pointerId !== dragState.pointerId) {
       return;
     }
     const active = dragState;

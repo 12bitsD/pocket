@@ -1,27 +1,17 @@
 from hashlib import sha256
+import json
 import re
 from types import MappingProxyType
 from uuid import uuid4
 
 from .errors import RpcError
+from .notes_dsl import validate_html_canvas
 
 BLOCK_KINDS = frozenset(
     {
-        "heading",
-        "paragraph",
-        "quote",
-        "callout",
-        "list",
-        "code",
-        "math",
-        "table",
-        "divider",
-        "entry_stamp",
-        "media",
-        "pocket_ref",
-        "html_canvas",
-        "diagram",
-        "whiteboard",
+        "heading", "paragraph", "quote", "callout", "list", "code", "math",
+        "table", "divider", "entry_stamp", "media", "pocket_ref",
+        "html_canvas", "diagram", "whiteboard",
     }
 )
 BLOCK_WIDTHS = frozenset({"body", "outset", "wide"})
@@ -30,20 +20,35 @@ WRITE_POLICIES = frozenset({"direct", "review", "locked"})
 NOTE_KINDS = frozenset({"record", "doc"})
 ACL_SCOPES = frozenset({"all", "collection", "tag", "note"})
 ACL_PERMS = frozenset({"read", "append", "propose", "write"})
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,79}$")
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*$")
 BLOCK_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 MAX_HTML_CANVAS_BYTES = 512 * 1024
+MAX_BLOB_CONTENT_BYTES = 512 * 1024
+MAX_TEXT_BYTES = 128 * 1024
+MAX_PROPS_BYTES = 256 * 1024
+MAX_BLOCKS_PER_NOTE = 2000
 INVALID_BLOCK = "INVALID_BLOCK"
+BLOCK_TOO_LARGE = "BLOCK_TOO_LARGE"
 ANCHOR_RE = re.compile(r"^<!--\s*blk:([a-zA-Z0-9_-]{1,64})\s*-->$")
-HEADING_RE = re.compile(r"^(#{1,3})\s+(.*)$")
-FENCE_RE = re.compile(r"^```([a-zA-Z0-9_:.-]*)\s*$")
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+FENCE_RE = re.compile(r"^(`{3,}|~{3,})([a-zA-Z0-9_:.-]*)(?:\s.*)?$")
 LIST_RE = re.compile(r"^(\s*[-*+]|\s*\d+\.)\s+")
+CALLOUT_RE = re.compile(r"^\[!([a-zA-Z]+)\]\s*(.*)$")
 
 BLOB_KIND_MAP = MappingProxyType(
+    {"html_canvas": "html", "whiteboard": "whiteboard", "diagram": "diagram"}
+)
+_HTML_SPEC = (
+    "html_canvas", "wide", "HTML canvas block",
+    {"title": "HTML 画板", "isolated_theme": False},
+)
+_DIAGRAM_SPEC = ("diagram", "outset", "Mermaid diagram", {"format": "mermaid"})
+_BOARD_SPEC = ("whiteboard", "wide", "Whiteboard", {"title": "自由白板"})
+FENCE_SPECS = MappingProxyType(
     {
-        "html_canvas": "html",
-        "whiteboard": "whiteboard",
-        "diagram": "diagram",
+        "html:canvas": _HTML_SPEC, "canvas:html": _HTML_SPEC,
+        "mermaid": _DIAGRAM_SPEC, "diagram": _DIAGRAM_SPEC,
+        "whiteboard": _BOARD_SPEC,
     }
 )
 
@@ -67,12 +72,23 @@ def _parse_block_id(raw_id) -> str:
 
 def _parse_block_content(kind: str, raw_content) -> str:
     content = str(raw_content)
-    if (
-        kind == "html_canvas"
-        and len(content.encode("utf-8")) > MAX_HTML_CANVAS_BYTES
-    ):
-        raise RpcError(422, "HTML_TOO_LARGE", "HTML canvas exceeds 512KB limit")
+    if kind == "html_canvas":
+        if content.strip():
+            validate_html_canvas(content)
+        return content
+    if len(content.encode("utf-8")) > MAX_BLOB_CONTENT_BYTES:
+        raise RpcError(
+            422, BLOCK_TOO_LARGE, f"{kind} content exceeds 512KB limit"
+        )
     return content
+
+
+def _check_block_sizes(text: str, props: dict) -> None:
+    if len(text.encode("utf-8")) > MAX_TEXT_BYTES:
+        raise RpcError(422, BLOCK_TOO_LARGE, "block.text exceeds 128KB limit")
+    props_size = len(json.dumps(props, ensure_ascii=False).encode("utf-8"))
+    if props_size > MAX_PROPS_BYTES:
+        raise RpcError(422, BLOCK_TOO_LARGE, "block.props exceeds 256KB limit")
 
 
 def normalize_block(raw: dict) -> dict:
@@ -84,16 +100,16 @@ def normalize_block(raw: dict) -> dict:
     width = raw.get("width", "body")
     if width not in BLOCK_WIDTHS:
         raise RpcError(422, INVALID_BLOCK, f"Invalid block width: {width}")
-    props = raw.get("props")
-    if props is None:
-        props = dict()
+    props = dict() if raw.get("props") is None else raw.get("props")
     if not isinstance(props, dict):
         raise RpcError(422, INVALID_BLOCK, "block.props must be an object")
+    text = "" if raw.get("text") is None else str(raw.get("text"))
+    _check_block_sizes(text, props)
     block = dict(
         id=_parse_block_id(raw.get("id")),
         kind=kind,
         width=width,
-        text="" if raw.get("text") is None else str(raw.get("text")),
+        text=text,
         caption="" if raw.get("caption") is None else str(raw.get("caption")),
         summary="" if raw.get("summary") is None else str(raw.get("summary")),
         props=dict(props),
@@ -106,11 +122,17 @@ def normalize_block(raw: dict) -> dict:
 def normalize_blocks(raw_blocks: list) -> list[dict]:
     if not isinstance(raw_blocks, list):
         raise RpcError(422, "INVALID_BLOCKS", "blocks must be a list")
+    if len(raw_blocks) > MAX_BLOCKS_PER_NOTE:
+        raise RpcError(
+            422,
+            "TOO_MANY_BLOCKS",
+            f"Document exceeds {MAX_BLOCKS_PER_NOTE} blocks limit",
+        )
     seen: set[str] = set()
     result: list[dict] = []
     for item in raw_blocks:
         blk = normalize_block(item)
-        if blk["id"] in seen:
+        while blk["id"] in seen:
             blk["id"] = new_block_id()
         seen.add(blk["id"])
         result.append(blk)
@@ -125,43 +147,46 @@ def _make_text_block(
     )
 
 
-def _consume_fenced(
-    lines: list[str], start: int, lang: str, bid: str | None
-) -> tuple[dict, int]:
-    body: list[str] = []
-    idx = start + 1
-    while idx < len(lines) and lines[idx].strip() != "```":
-        body.append(lines[idx])
-        idx += 1
-    next_idx = idx + 1 if idx < len(lines) else idx
-    joined = "\n".join(body)
-    if lang in ("html:canvas", "canvas:html"):
-        blk = normalize_block(
+def _build_fenced_block(*, lang: str, joined: str, bid: str | None) -> dict:
+    spec = FENCE_SPECS.get(lang.lower())
+    if spec is not None:
+        return normalize_block(
             dict(
                 id=bid,
-                kind="html_canvas",
-                width="wide",
+                kind=spec[0],
+                width=spec[1],
                 content=joined,
-                summary="HTML canvas block",
-                props=dict(title="HTML 画板", isolated_theme=False),
+                summary=spec[2],
+                props=dict(spec[3]),
             )
         )
-        return blk, next_idx
-    if lang == "mermaid":
-        blk = normalize_block(
-            dict(
-                id=bid,
-                kind="diagram",
-                width="outset",
-                content=joined,
-                summary="Mermaid diagram",
-                props=dict(format="mermaid"),
-            )
-        )
-        return blk, next_idx
     return _make_text_block(
         kind="code", text=joined, bid=bid, props=dict(lang=lang)
-    ), next_idx
+    )
+
+
+def _consume_fenced(
+    lines: list[str], start: int, fence_match, bid: str | None
+) -> tuple[dict, int]:
+    marker_ch = fence_match.group(1)[0]
+    min_len = len(fence_match.group(1))
+    body: list[str] = []
+    idx = start + 1
+    closed = False
+    while idx < len(lines):
+        s = lines[idx].strip()
+        if len(s) >= min_len and set(s) == {marker_ch}:
+            closed = True
+            idx += 1
+            break
+        body.append(lines[idx])
+        idx += 1
+    if not closed:
+        return _consume_paragraph(lines, start, bid)
+    blk = _build_fenced_block(
+        lang=fence_match.group(2), joined="\n".join(body), bid=bid
+    )
+    return blk, idx
 
 
 def _consume_math(
@@ -169,14 +194,17 @@ def _consume_math(
 ) -> tuple[dict, int]:
     body: list[str] = []
     idx = start + 1
-    while idx < len(lines) and lines[idx].strip() != "$$":
+    closed = False
+    while idx < len(lines):
+        if lines[idx].strip() == "$$":
+            closed = True
+            idx += 1
+            break
         body.append(lines[idx])
         idx += 1
-    next_idx = idx + 1 if idx < len(lines) else idx
-    return (
-        _make_text_block(kind="math", text="\n".join(body), bid=bid),
-        next_idx,
-    )
+    if not closed:
+        return _consume_paragraph(lines, start, bid)
+    return _make_text_block(kind="math", text="\n".join(body), bid=bid), idx
 
 
 def _consume_paragraph(
@@ -198,12 +226,19 @@ def _consume_paragraph(
             break
         buf.append(lines[idx])
         idx += 1
-    return (
-        _make_text_block(
-            kind="paragraph", text="\n".join(buf).strip(), bid=bid
-        ),
-        idx,
+    blk = _make_text_block(
+        kind="paragraph", text="\n".join(buf).strip(), bid=bid
     )
+    return blk, idx
+
+
+def _strip_quote_prefix(line: str) -> str:
+    s = line.lstrip()
+    if s.startswith(">"):
+        s = s[1:]
+        if s.startswith(" "):
+            s = s[1:]
+    return s.rstrip()
 
 
 def _consume_prefix_group(
@@ -214,14 +249,27 @@ def _consume_prefix_group(
     while idx < len(lines):
         line = lines[idx]
         if kind == "quote" and line.strip().startswith(">"):
-            buf.append(line.strip().lstrip(">").lstrip())
+            buf.append(_strip_quote_prefix(line))
             idx += 1
-            continue
-        if kind == "list" and LIST_RE.match(line):
+        elif kind == "list" and LIST_RE.match(line):
             buf.append(line.rstrip())
             idx += 1
-            continue
-        break
+        else:
+            break
+    if kind == "quote" and buf:
+        callout = CALLOUT_RE.match(buf[0])
+        if callout:
+            rest = [callout.group(2), *buf[1:]]
+            text = "\n".join(p for p in rest if p or len(rest) > 1).strip()
+            return (
+                _make_text_block(
+                    kind="callout",
+                    text=text,
+                    bid=bid,
+                    props=dict(tone=callout.group(1).lower()),
+                ),
+                idx,
+            )
     return _make_text_block(kind=kind, text="\n".join(buf), bid=bid), idx
 
 
@@ -246,26 +294,33 @@ def markdown_to_blocks(markdown: str) -> list[dict]:
     return normalize_blocks(blocks)
 
 
+def _match_single_line_block(stripped: str, bid: str | None) -> dict | None:
+    heading = HEADING_RE.match(stripped)
+    if heading:
+        return _make_text_block(
+            kind="heading",
+            text=heading.group(2).strip(),
+            bid=bid,
+            props=dict(level=len(heading.group(1))),
+        )
+    if stripped in ("---", "***"):
+        return _make_text_block(kind="divider", text="", bid=bid)
+    if stripped.startswith("$$") and stripped.endswith("$$"):
+        inner = stripped[2:-2].strip()
+        if len(stripped) > 4 and inner:
+            return _make_text_block(kind="math", text=inner, bid=bid)
+    return None
+
+
 def _parse_next_block(
     lines: list[str], idx: int, stripped: str, bid: str | None
 ) -> tuple[dict, int]:
-    heading = HEADING_RE.match(stripped)
-    if heading:
-        level = len(heading.group(1))
-        return (
-            _make_text_block(
-                kind="heading",
-                text=heading.group(2).strip(),
-                bid=bid,
-                props=dict(level=level),
-            ),
-            idx + 1,
-        )
-    if stripped in ("---", "***"):
-        return _make_text_block(kind="divider", text="", bid=bid), idx + 1
+    single = _match_single_line_block(stripped, bid)
+    if single is not None:
+        return single, idx + 1
     fence = FENCE_RE.match(stripped)
     if fence:
-        return _consume_fenced(lines, idx, fence.group(1), bid)
+        return _consume_fenced(lines, idx, fence, bid)
     if stripped == "$$":
         return _consume_math(lines, idx, bid)
     if stripped.startswith(">"):

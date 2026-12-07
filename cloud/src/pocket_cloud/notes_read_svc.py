@@ -1,10 +1,12 @@
 from dataclasses import dataclass
+from datetime import date
 
 from psycopg.rows import dict_row
 
 from .errors import RpcError
 from .notes_auth import (
     load_agent_acl_rules,
+    normalize_agent_id,
     note_allowed_by_rules,
     parse_limit,
 )
@@ -28,17 +30,20 @@ from .validators import require_text
 
 ENTITY_KINDS = frozenset({"note", "event", "todo", "delivery"})
 RESERVED_SLUG_TAILS = frozenset({"comments", "append", "patch", "proposals"})
+RESERVED_SLUGS = frozenset({"today", "yesterday"})
 INVALID_REF = "INVALID_REF"
 NOTE_NOT_FOUND = "NOTE_NOT_FOUND"
+MAX_SLUG_LEN = 80
 
 
 def resolve_author(identity, params: dict) -> str:
+    if identity.kind == "agent" or "*" not in identity.scopes:
+        return normalize_agent_id(identity.label or "@agent")
     raw = params.get("author")
     if isinstance(raw, str) and raw.strip():
         return raw.strip()
-    if identity.source == "agent" or identity.kind == "agent":
-        label = identity.label
-        return label if label.startswith("@") else f"@{label}"
+    if identity.source == "agent":
+        return normalize_agent_id(identity.label or "@agent")
     return "me"
 
 
@@ -47,7 +52,8 @@ def parse_tags(raw) -> list[str]:
         return []
     if not isinstance(raw, list):
         raise RpcError(422, "INVALID_TAGS", "tags must be a list of strings")
-    return list(dict.fromkeys(str(t).strip() for t in raw if str(t).strip()))
+    cleaned = [str(t).strip()[:48] for t in raw if str(t).strip()]
+    return list(dict.fromkeys(cleaned[:32]))
 
 
 def parse_slug(raw) -> str | None:
@@ -55,7 +61,17 @@ def parse_slug(raw) -> str | None:
         return None
     slug = str(raw).strip().lower()
     tail = slug.rsplit("/", 1)[-1]
-    if not SLUG_RE.fullmatch(slug) or tail in RESERVED_SLUG_TAILS:
+    bad_prefix = slug.startswith(("doc_", "rec_"))
+    is_date = parse_semantic_date(slug, date(2000, 1, 1)) is not None
+    invalid = (
+        len(slug) > MAX_SLUG_LEN
+        or not SLUG_RE.fullmatch(slug)
+        or tail in RESERVED_SLUG_TAILS
+        or slug in RESERVED_SLUGS
+        or bad_prefix
+        or is_date
+    )
+    if invalid:
         raise RpcError(422, "INVALID_SLUG", "slug format invalid")
     return slug
 
@@ -114,6 +130,8 @@ class LinkEdge:
 async def insert_entity_link(tx, edge: LinkEdge) -> None:
     if edge.src[0] not in ENTITY_KINDS or edge.dst[0] not in ENTITY_KINDS:
         raise RpcError(422, "INVALID_LINK", "Invalid entity kind")
+    if edge.src == edge.dst:
+        raise RpcError(422, "INVALID_LINK", "Cannot link entity to itself")
     await tx.execute(
         """
         INSERT INTO entity_links (
@@ -127,7 +145,7 @@ async def insert_entity_link(tx, edge: LinkEdge) -> None:
             edge.src[1],
             edge.dst[0],
             edge.dst[1],
-            edge.relation,
+            edge.relation[:64],
         ),
     )
 
@@ -146,6 +164,10 @@ async def resolve_note_or_fail(ctx, conn, identity, ref: str) -> dict:
     return note
 
 
+def _escape_like(raw: str) -> str:
+    return raw.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 async def list_notes(ctx, conn, identity, params: dict) -> dict:
     _ = ctx
     clauses = ["namespace = %s", "deleted_at IS NULL"]
@@ -159,18 +181,21 @@ async def list_notes(ctx, conn, identity, params: dict) -> dict:
             clauses.append(sql_clause)
             values.append(str(params[key]))
     if params.get("q"):
-        clauses.append("search_text ILIKE %s")
-        values.append(f"%{str(params['q']).strip()}%")
+        clauses.append("search_text ILIKE %s ESCAPE '\\'")
+        values.append(f"%{_escape_like(str(params['q']).strip())}%")
     limit = parse_limit(params.get("limit"), default=50, maximum=200)
     rules = await load_agent_acl_rules(conn, identity)
-    sql = (
-        "SELECT * FROM notes WHERE "
-        + " AND ".join(clauses)
-        + " ORDER BY pinned DESC, updated_at DESC, note_id ASC"
+    cols = (
+        "note_id, kind, slug, title, anchor_date, collection, tags, "
+        "summary, head_commit_id, write_policy, pinned, revision, "
+        "created_at, updated_at"
     )
-    if not rules:
-        sql += " LIMIT %s"
-        values.append(limit)
+    sql = (
+        f"SELECT {cols} FROM notes WHERE "
+        + " AND ".join(clauses)
+        + " ORDER BY pinned DESC, updated_at DESC, note_id ASC LIMIT %s"
+    )
+    values.append(min(limit * 4, 500) if rules else limit)
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(sql, tuple(values))
         rows = await cur.fetchall()
@@ -197,8 +222,8 @@ def _format_note_view(
     return payload
 
 
-def _empty_daily_record_view(sem_date, view: str) -> dict:
-    empty = dict(
+def _empty_daily_record(sem_date) -> dict:
+    return dict(
         note_id=f"rec_{sem_date.strftime('%Y%m%d')}",
         kind="record",
         slug=None,
@@ -212,18 +237,21 @@ def _empty_daily_record_view(sem_date, view: str) -> dict:
         pinned=False,
         revision=0,
     )
-    return _format_note_view(empty, [], view=view, block_id=None)
 
 
 async def get_note(ctx, conn, identity, params: dict) -> dict:
     ref = require_text(params.get("ref"), INVALID_REF, "ref is required")
     view = str(params.get("view", "read"))
     if view not in ("outline", "read", "raw", "blocks"):
-        raise RpcError(422, "INVALID_VIEW", "view must be outline|read|raw")
+        raise RpcError(
+            422, "INVALID_VIEW", "view must be outline|read|raw|blocks"
+        )
     today = ctx.clock().date()
     note = await fetch_note_by_ref(
         conn, namespace=identity.namespace, ref=ref, today=today
     )
+    explicit_commit = params.get("commit_id")
+    block_id = params.get("block_id")
     if note is None:
         sem_date = parse_semantic_date(ref, today)
         if sem_date is None:
@@ -233,9 +261,14 @@ async def get_note(ctx, conn, identity, params: dict) -> dict:
                 f"Note not found: {ref}",
                 hint="Pass 'today', YYYY-MM-DD, note_id, or slug.",
             )
-        return _empty_daily_record_view(sem_date, view)
+        empty = _empty_daily_record(sem_date)
+        await check_note_acl(conn, identity, empty, "read")
+        if explicit_commit:
+            raise RpcError(
+                404, "COMMIT_NOT_FOUND", f"Commit not found: {explicit_commit}"
+            )
+        return _format_note_view(empty, [], view=view, block_id=block_id)
     await check_note_acl(conn, identity, note, "read")
-    explicit_commit = params.get("commit_id")
     raw_blocks = await fetch_commit_blocks(
         conn,
         identity.namespace,
@@ -243,10 +276,12 @@ async def get_note(ctx, conn, identity, params: dict) -> dict:
         note_id=note["note_id"],
         strict=bool(explicit_commit),
     )
-    block_id = params.get("block_id")
     blocks = (
         await hydrate_blocks(
-            conn, identity.namespace, raw_blocks, block_id=block_id
+            conn,
+            identity.namespace,
+            raw_blocks,
+            block_id=block_id if view == "raw" else None,
         )
         if view in ("raw", "blocks")
         else raw_blocks

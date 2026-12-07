@@ -2,13 +2,18 @@ from types import MappingProxyType
 
 from .errors import RpcError
 
-PERM_RANK = MappingProxyType(
-    {"read": 1, "append": 2, "propose": 3, "write": 4}
+PERM_CAPABILITIES = MappingProxyType(
+    {
+        "read": frozenset({"read"}),
+        "append": frozenset({"read", "append"}),
+        "propose": frozenset({"read", "propose"}),
+        "write": frozenset({"read", "append", "propose", "write"}),
+    }
 )
 
 
 def normalize_agent_id(raw: str) -> str:
-    clean = str(raw or "").strip()
+    clean = str(raw or "").strip().lower()
     if not clean:
         return ""
     return clean if clean.startswith("@") else f"@{clean}"
@@ -36,13 +41,17 @@ def require_owner_auth(identity, params: dict | None = None) -> None:
 def parse_limit(raw, *, default: int = 50, maximum: int = 200) -> int:
     if raw is None or raw == "":
         return default
+    if isinstance(raw, bool):
+        raise RpcError(422, "INVALID_LIMIT", "limit must be an integer")
     try:
         val = int(raw)
     except (TypeError, ValueError) as exc:
         raise RpcError(
             422, "INVALID_LIMIT", "limit must be an integer"
         ) from exc
-    return max(1, min(maximum, val))
+    if val < 1:
+        raise RpcError(422, "INVALID_LIMIT", "limit must be >= 1")
+    return min(maximum, val)
 
 
 def _acl_matches_note(rule: dict, note: dict) -> bool:
@@ -60,14 +69,15 @@ def _acl_matches_note(rule: dict, note: dict) -> bool:
 
 
 async def load_agent_acl_rules(conn, identity) -> list[dict] | None:
-    if "*" in identity.scopes:
+    is_agent = identity.kind == "agent" or "*" not in identity.scopes
+    if not is_agent:
         return None
     canonical = normalize_agent_id(identity.label)
     bare = canonical.lstrip("@")
     cursor = await conn.execute(
         """
         SELECT scope_kind, scope_value, permission FROM note_acl
-        WHERE namespace = %s AND agent_id IN (%s, %s)
+        WHERE namespace = %s AND LOWER(agent_id) IN (%s, %s)
         """,
         (identity.namespace, canonical, bare),
     )
@@ -82,10 +92,9 @@ def note_allowed_by_rules(
 ) -> bool:
     if rules is None or not rules:
         return True
-    need = PERM_RANK[required_perm]
     return any(
         _acl_matches_note(rule, note)
-        and PERM_RANK.get(rule["permission"], 0) >= need
+        and required_perm in PERM_CAPABILITIES.get(rule["permission"], ())
         for rule in rules
     )
 
@@ -117,7 +126,7 @@ def enforce_write_policy(
             "Document write_policy is 'locked'; unlock before editing.",
             hint=(
                 "Unlock via note.update_meta(write_policy='direct')"
-                " or submit a proposal."
+                " before editing or merging."
             ),
         )
     if policy == "review" and is_agent_caller(identity, params):

@@ -1,28 +1,22 @@
-import { escapeHtml } from './domain/blocks.js';
+import { THEME_LIST, escapeHtml } from './domain/blocks.js';
 import {
   PocketNotesCloudClient,
   syncCloudWorkspace
 } from './state/cloud-client.js';
 import { NotesStore } from './state/store.js';
-import { handleActionClick, handleCloudSubmit } from './ui/actions.js';
 import { bindCanvasHeightListener } from './ui/canvas-html.js';
 import { renderArticle, renderQuickRecordBar } from './ui/editor.js';
 import { ICONS } from './ui/icons.js';
 import {
-  VoiceRecorderController,
-  handleImagePaste
-} from './ui/media-capture.js';
-import {
   renderDrawer,
   renderMarginComments,
-  renderModal,
-  renderSearchResults
+  renderModal
 } from './ui/panels.js';
-import { bindWhiteboardDrag } from './ui/whiteboard.js';
+import { autoResizeTextarea, bindShellEvents } from './ui/shell-events.js';
 
 const ACTIVE_CLS = ' is-active';
 
-function applyBodyPrefs(prefs) {
+function applyBodyPrefs(prefs, note) {
   const b = document.body;
   b.dataset.noteTheme = prefs.theme;
   b.dataset.notePreset = prefs.preset;
@@ -30,6 +24,15 @@ function applyBodyPrefs(prefs) {
   b.dataset.noteSize = prefs.size;
   b.dataset.noteMeasure = prefs.measure;
   b.dataset.pdfTemplate = prefs.pdfTemplate;
+  document.documentElement.dataset.noteTheme = prefs.theme;
+  document.title = note?.title
+    ? `${note.title} · Pocket Notes`
+    : 'Pocket Notes';
+  const themeEntry = THEME_LIST.find((t) => t.id === prefs.theme);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta && themeEntry) {
+    meta.setAttribute('content', themeEntry.swatch);
+  }
 }
 
 function renderSidebar(store) {
@@ -51,17 +54,32 @@ function renderSidebar(store) {
     .join('');
   const title =
     store.state.space === 'record' ? 'DAILY RECORD' : 'DOCS LIBRARY';
-  return `<aside class="notes-sidebar no-print"><div class="side-kicker">${title}</div>${rows}</aside>`;
+  const openCls = store.ui.sidebarOpen ? ' is-open' : '';
+  return (
+    `<div class="sidebar-backdrop no-print${openCls}" data-close-backdrop></div>` +
+    `<aside class="notes-sidebar no-print${openCls}" aria-label="文档列表">` +
+    `<div class="side-kicker">${title}</div>` +
+    `${rows || '<p class="muted-note" style="padding:8px">暂无文档</p>'}</aside>`
+  );
 }
 
 function restoreFocusAfterRender(root, store) {
+  if (store.ui.wbRenameTarget) {
+    const inp = root.querySelector('.wb-rename-overlay input');
+    inp?.focus();
+    inp?.select();
+    return;
+  }
   if (store.ui.editingBlockId) {
     const ta = root.querySelector('[data-edit-block]');
     if (ta && document.activeElement !== ta) {
       ta.focus();
       ta.setSelectionRange(ta.value.length, ta.value.length);
+      autoResizeTextarea(ta);
     }
-  } else if (store.ui.modal === 'search') {
+    return;
+  }
+  if (store.ui.modal === 'search') {
     const inp = root.querySelector('#global-search-input');
     if (inp && document.activeElement !== inp) {
       inp.focus();
@@ -70,18 +88,23 @@ function restoreFocusAfterRender(root, store) {
   }
 }
 
-function renderApp(root, store) {
-  applyBodyPrefs(store.prefs);
-  const note = store.activeNote();
-  const openCmtCount = (store.state.comments || []).filter(
+function renderTopbar(store, note) {
+  const openCmts = (store.state.comments || []).filter(
     (c) => c.note_id === note?.note_id && c.status === 'open'
+  ).length;
+  const openProps = (store.state.proposals || []).filter(
+    (p) => p.note_id === note?.note_id && p.status === 'open'
   ).length;
   const recCls = store.state.space === 'record' ? ACTIVE_CLS : '';
   const docCls = store.state.space === 'doc' ? ACTIVE_CLS : '';
-  root.innerHTML = `
-<div class="notes-shell">
+  const statusCls = ` is-${escapeHtml(store.cloud.status || 'local')}`;
+  const propBtn = openProps
+    ? `<button type="button" class="mini-btn accent" data-open-drawer="proposals" aria-label="待审提案">提案 <span class="topbar-badge">${openProps}</span></button>`
+    : '';
+  return `
   <header class="notes-topbar no-print">
     <div class="top-left">
+      <button type="button" class="icon-btn mobile-menu-btn" data-toggle-sidebar aria-label="切换目录">${ICONS.docs}</button>
       <span class="brand-mark"><span>$</span> pocket/notes</span>
       <nav class="space-tabs" aria-label="主空间">
         <button type="button" class="space-tab${recCls}" data-set-space="record">${ICONS.record} 记录</button>
@@ -89,15 +112,24 @@ function renderApp(root, store) {
       </nav>
     </div>
     <div class="top-right">
-      <button type="button" class="mini-btn" data-open-modal="search">${ICONS.search} 搜索</button>
-      <button type="button" class="icon-btn" data-open-modal="theme" title="主题与排版">${ICONS.theme}</button>
-      <button type="button" class="icon-btn" data-open-drawer="comments" title="批注">${ICONS.comment}${openCmtCount ? `<span>${openCmtCount}</span>` : ''}</button>
-      <button type="button" class="icon-btn" data-open-drawer="history" title="Git 历史">${ICONS.history}</button>
-      <button type="button" class="icon-btn" data-open-modal="pdf" title="PDF 导出">${ICONS.pdf}</button>
-      <button type="button" class="icon-btn" data-open-modal="cloud" title="云端连接">${ICONS.cloud}</button>
+      <button type="button" class="mini-btn" data-open-modal="search" aria-label="全局搜索">${ICONS.search} 搜索</button>
+      ${propBtn}
+      <button type="button" class="icon-btn" data-open-modal="theme" title="主题与排版" aria-label="主题与排版">${ICONS.theme}</button>
+      <button type="button" class="icon-btn" data-open-drawer="comments" title="批注" aria-label="批注">${ICONS.comment}${openCmts ? `<span class="topbar-badge">${openCmts}</span>` : ''}</button>
+      <button type="button" class="icon-btn" data-open-drawer="history" title="Git 历史" aria-label="Git 历史">${ICONS.history}</button>
+      <button type="button" class="icon-btn" data-open-modal="pdf" title="PDF 导出" aria-label="PDF 导出">${ICONS.pdf}</button>
+      <button type="button" class="icon-btn" data-open-modal="cloud" title="云端连接" aria-label="云端连接">${ICONS.cloud}<span class="cloud-dot${statusCls}"></span></button>
       <button type="button" class="primary-btn" data-new-doc>${ICONS.plus} 新建</button>
     </div>
-  </header>
+  </header>`;
+}
+
+function renderApp(root, store) {
+  const note = store.activeNote();
+  applyBodyPrefs(store.prefs, note);
+  root.innerHTML = `
+<div class="notes-shell">
+  ${renderTopbar(store, note)}
   <div class="notes-workspace">
     ${renderSidebar(store)}
     <main class="note-stage">${renderArticle(store)}</main>
@@ -115,120 +147,25 @@ function mountToastHost(store) {
   if (!host) {
     host = document.createElement('div');
     host.id = 'notes-toast-root';
+    host.setAttribute('aria-live', 'polite');
     document.body.appendChild(host);
   }
-  store.subscribeToast((msg) => {
-    host.innerHTML = msg
-      ? `<div class="notes-toast" role="status">${escapeHtml(msg)}</div>`
-      : '';
+  host.addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-undo-toast]')) {
+      store.undoLast();
+    }
   });
-}
-
-async function handleFormSubmit(form, root, store, reconnectWs) {
-  if (form.id === 'quick-record-form') {
-    const inp = root.querySelector('#quick-record-input');
-    if (inp && inp.value.trim()) {
-      store.appendQuickRecord(inp.value);
-      inp.value = '';
-    }
-    return;
-  }
-  if (form.id === 'new-comment-form') {
-    const body = new FormData(form).get('body');
-    const note = store.activeNote();
-    if (note && body) {
-      store.addComment({
-        noteId: note.note_id,
-        blockId: store.ui.commentBlockId,
-        body: String(body)
-      });
-      store.ui.commentBlockId = null;
-      store.emitUi();
-    }
-    return;
-  }
-  if (form.dataset.replyForm) {
-    const reply = new FormData(form).get('reply');
-    store.replyComment(form.dataset.replyForm, String(reply || ''));
-    return;
-  }
-  if (form.id === 'cloud-connect-form') {
-    await handleCloudSubmit(form, store, reconnectWs);
-  }
-}
-
-function commitEditedBlock(target, store) {
-  const editId = target.dataset.editBlock;
-  const blk = (store.activeNote()?.blocks || []).find((b) => b.id === editId);
-  store.ui.editingBlockId = null;
-  if (blk) {
-    const key = blk.kind === 'diagram' ? 'content' : 'text';
-    if ((blk[key] || '') !== target.value) {
-      store.updateBlock(editId, { [key]: target.value }, '编辑正文块');
+  store.subscribeToast((toast) => {
+    if (!toast) {
+      host.innerHTML = '';
       return;
     }
-  }
-  store.emitUi();
-}
-
-function handleFocusOut(ev, store) {
-  const target = ev.target;
-  if (target.dataset?.noteTitle) {
-    const txt = target.textContent;
-    setTimeout(() => store.renameActiveTitle(txt), 0);
-    return;
-  }
-  if (target.dataset?.editBlock) {
-    const val = target.value;
-    const editId = target.dataset.editBlock;
-    setTimeout(() => {
-      if (store.ui.editingBlockId === editId) {
-        commitEditedBlock(
-          { dataset: { editBlock: editId }, value: val },
-          store
-        );
-      }
-    }, 0);
-    return;
-  }
-  const canvasId = target.dataset?.canvasSrc;
-  if (canvasId) {
-    const val = target.value;
-    setTimeout(() => {
-      const blk = (store.activeNote()?.blocks || []).find(
-        (b) => b.id === canvasId
-      );
-      if (blk && (blk.content || '') !== val) {
-        store.updateBlock(canvasId, { content: val }, '更新画板');
-      }
-    }, 0);
-  }
-}
-
-function bindGlobalShortcuts(store) {
-  window.addEventListener('keydown', (ev) => {
-    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
-      ev.preventDefault();
-      store.ui.modal = store.ui.modal === 'search' ? null : 'search';
-      store.emitUi();
-      return;
-    }
-    if (ev.key === 'Escape') {
-      const hasOpen =
-        store.ui.modal ||
-        store.ui.drawer ||
-        store.ui.fullscreenBlockId ||
-        store.ui.editingBlockId;
-      if (!hasOpen) {
-        return;
-      }
-      store.ui.modal = null;
-      store.ui.drawer = null;
-      store.ui.commentBlockId = null;
-      store.ui.fullscreenBlockId = null;
-      store.ui.editingBlockId = null;
-      store.emitUi();
-    }
+    const text = typeof toast === 'string' ? toast : toast.text;
+    const undoBtn =
+      typeof toast === 'object' && toast.canUndo
+        ? '<button type="button" class="toast-undo" data-undo-toast>撤销</button>'
+        : '';
+    host.innerHTML = `<div class="notes-toast" role="status"><span>${escapeHtml(text)}</span>${undoBtn}</div>`;
   });
 }
 
@@ -259,36 +196,6 @@ function createSyncCoordinator(store) {
   return { reconnect, scheduleSync };
 }
 
-function bindEvents(root, store, reconnectWs) {
-  const voice = new VoiceRecorderController(store);
-  root.addEventListener('click', (ev) => {
-    if (ev.target.closest('#voice-capture-btn')) {
-      voice.toggle();
-      return;
-    }
-    handleActionClick(ev.target, store);
-  });
-  root.addEventListener('paste', (ev) => {
-    handleImagePaste(ev, store);
-  });
-  root.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    handleFormSubmit(ev.target, root, store, reconnectWs);
-  });
-  root.addEventListener('focusout', (ev) => handleFocusOut(ev, store));
-  root.addEventListener('input', (ev) => {
-    if (ev.target.id === 'global-search-input') {
-      store.ui.searchQuery = ev.target.value;
-      const listEl = root.querySelector('.cmd-list');
-      if (listEl) {
-        listEl.innerHTML = renderSearchResults(store);
-      }
-    }
-  });
-  bindWhiteboardDrag(root, store);
-  bindGlobalShortcuts(store);
-}
-
 function mount() {
   const root = document.getElementById('app');
   if (!root) {
@@ -299,7 +206,7 @@ function mount() {
   bindCanvasHeightListener();
   mountToastHost(store);
   store.subscribe(() => renderApp(root, store));
-  bindEvents(root, store, reconnect);
+  bindShellEvents(root, store, reconnect);
   renderApp(root, store);
   if (store.cloud.baseUrl) {
     scheduleSync();

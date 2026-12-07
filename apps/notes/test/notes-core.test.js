@@ -17,9 +17,14 @@ import {
 import { buildWsUrl } from '../src/state/cloud-client.js';
 import { groupFlatComments } from '../src/state/collab-ops.js';
 import { NotesStore } from '../src/state/store.js';
-import { buildSandboxedSrcdoc } from '../src/ui/canvas-html.js';
+import {
+  buildSandboxedSrcdoc,
+  buildStandaloneCanvasHtml
+} from '../src/ui/canvas-html.js';
 import {
   addWhiteboardNode,
+  connectWhiteboardNodes,
+  deleteWhiteboardNode,
   moveWhiteboardNode,
   renameWhiteboardNode
 } from '../src/ui/whiteboard.js';
@@ -178,4 +183,67 @@ test('Hardened XSS, chained Mermaid, LaTeX boundaries, and cloud queue', () => {
   store.resolveComment('cmt_demo1', { mergeProposalId: 'prp_demo1' });
   assert.equal(store.state.offlineQueue.length, 1);
   assert.equal(store.state.offlineQueue[0].method, 'comment.resolve');
+});
+
+test('Audit-1000 rendering: nested LaTeX, currency, Mermaid, CSP', () => {
+  const nested = renderLatexHtml('\\frac{\\sqrt{\\pi}}{2} + e^{-x^{2n}}');
+  assert.match(nested, /math-frac/);
+  assert.match(nested, /math-sqrt/);
+  assert.match(nested, /<sup>-x<sup>2n<\/sup><\/sup>/);
+
+  const prose = renderInlineMarkdown(
+    'Price $100 to $200, ~~old~~, 中文@work-agent和#标签\u0000S0\u0000'
+  );
+  assert.doesNotMatch(prose, /inline-math/);
+  assert.match(prose, /<del>old<\/del>/);
+  assert.match(prose, /mention-chip">@work-agent/);
+  assert.match(prose, /tag-inline">#标签/);
+
+  const diag = renderMermaidSvg(
+    '%% comment\nflowchart TD\nA((Start)) --> B{Check}; B -.-> C([Done])'
+  );
+  assert.match(diag, /<polygon/);
+  assert.match(diag, /Start/);
+  assert.match(diag, /Done/);
+
+  const srcdoc = buildSandboxedSrcdoc('blk_x', '<div>Hi</div>');
+  assert.match(srcdoc, /Content-Security-Policy/);
+  assert.match(srcdoc, /default-src 'none'/);
+  const standalone = buildStandaloneCanvasHtml('<p>A</p>');
+  assert.match(standalone, /--paper:/);
+});
+
+test('Audit-1000 collab: whiteboard, comments, undo, export, search', () => {
+  const board = compileBoardDsl({
+    nodes: [{ id: 'n1', label: 'A' }, { id: 'n2', label: 'B' }],
+    edges: []
+  });
+  const linked = connectWhiteboardNodes(
+    JSON.stringify(board), 'n1', 'n2', 'ok'
+  );
+  assert.equal(JSON.parse(linked).elements.length, 3);
+  const pruned = deleteWhiteboardNode(linked, 'n1');
+  assert.equal(JSON.parse(pruned).elements.length, 1);
+
+  const nestedCmts = groupFlatComments([
+    { comment_id: 'r1', body: 'root', parent_comment_id: null },
+    { comment_id: 'r2', body: 'lvl1', parent_comment_id: 'r1' },
+    { comment_id: 'r3', body: 'lvl2', parent_comment_id: 'r2' }
+  ]);
+  assert.equal(nestedCmts.length, 1);
+  assert.equal(nestedCmts[0].replies.length, 2);
+
+  const store = new NotesStore();
+  const note = store.activeNote();
+  const countBefore = note.blocks.length;
+  store.deleteBlock(note.blocks[0].id);
+  assert.equal(store.activeNote().blocks.length, countBefore - 1);
+  assert.equal(store.undoLast(), true);
+  assert.equal(store.activeNote().blocks.length, countBefore);
+
+  store.renameNoteTitle(note.note_id, 'Renamed Exact');
+  assert.equal(store.noteById(note.note_id).title, 'Renamed Exact');
+  const md = exportNoteMarkdown(store.activeNote());
+  assert.match(md, /^---\ntitle: "Renamed Exact"/);
+  assert.equal(searchNotes(store.state.notes, 'Renamed Exact').length, 1);
 });

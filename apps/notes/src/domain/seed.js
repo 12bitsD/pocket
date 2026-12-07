@@ -4,25 +4,35 @@ const REC_TODAY = 'rec_today';
 const DOC_PAPER_01 = 'doc_paper_01';
 const WORK_AGENT = '@work-agent';
 
-const DEMO_BRIEF_HTML = `<!doctype html>
+function localTodayIso() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function buildBriefHtml(today) {
+  return `<!doctype html>
 <html><head><meta charset="utf-8"><style>
   body { margin: 0; padding: 18px 20px; background: var(--card); color: var(--ink); font-family: var(--sans); }
-  .head { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid var(--rule); padding-bottom: 10px; margin-bottom: 14px; }
+  .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px; border-bottom: 1px solid var(--rule); padding-bottom: 10px; margin-bottom: 14px; }
   .kicker { font: 500 11px var(--mono); color: var(--vermilion); letter-spacing: 0.04em; }
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
   .kpi { border: 1px solid var(--border); border-radius: 7px; padding: 12px; background: var(--paper); }
   .val { font: 300 26px var(--mono); font-variant-numeric: tabular-nums; margin: 4px 0; }
   .lbl { font-size: 12px; color: var(--ink-2); }
   .bar { height: 4px; background: var(--subtle); border-radius: 2px; margin-top: 8px; }
   .fill { height: 100%; background: var(--pine); border-radius: 2px; }
 </style></head><body>
-  <div class="head"><strong>今日专注与交付简报 · @work-agent</strong><span class="kicker">2026-12-06 · LIVE CANVAS</span></div>
+  <div class="head"><strong>今日专注与交付简报 · @work-agent</strong><span class="kicker">${today} · LIVE CANVAS</span></div>
   <div class="grid">
     <div class="kpi"><div class="lbl">深度工作</div><div class="val">4.5h</div><div class="bar"><div class="fill" style="width:75%"></div></div></div>
     <div class="kpi"><div class="lbl">日程完成</div><div class="val">3 / 3</div><div class="bar"><div class="fill" style="width:100%"></div></div></div>
     <div class="kpi"><div class="lbl">P99 同步延迟</div><div class="val">32ms</div><div class="bar"><div class="fill" style="width:88%;background:var(--vermilion)"></div></div></div>
   </div>
 </body></html>`;
+}
 
 const DEMO_BOARD_JSON = JSON.stringify(
   compileBoardDsl({
@@ -42,7 +52,7 @@ const DEMO_BOARD_JSON = JSON.stringify(
   })
 );
 
-function buildRecordBlocks() {
+function buildRecordBlocks(today) {
   return [
     {
       id: 'blk_r1',
@@ -76,7 +86,7 @@ function buildRecordBlocks() {
       width: 'wide',
       caption: 'Fig. 1 · @work-agent 18:00 定时交付简报',
       summary: '深度工作 4.5h，日程 3/3 完成，同步 P99 延迟 32ms。',
-      content: DEMO_BRIEF_HTML,
+      content: buildBriefHtml(today),
       props: { title: '今日交付简报', isolated_theme: false }
     }
   ];
@@ -157,7 +167,7 @@ function buildPaperBlocks() {
 }
 
 function buildRecordNote(today) {
-  const blocks = buildRecordBlocks();
+  const blocks = buildRecordBlocks(today);
   return {
     note_id: REC_TODAY,
     kind: 'record',
@@ -285,7 +295,7 @@ function buildDemoCollab(today, paperNote) {
 }
 
 export function createSeedState() {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localTodayIso();
   const recordNote = buildRecordNote(today);
   const paperNote = buildPaperNote(today);
   const { proposals, comments } = buildDemoCollab(today, paperNote);

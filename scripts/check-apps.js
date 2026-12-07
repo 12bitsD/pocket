@@ -89,12 +89,47 @@ function checkDesignStandard(rootDir) {
   console.log('design-standard OK (tokens, motion, toast, Chinese labels)');
 }
 
+const BANNED_NOTES_HEX = Object.freeze([
+  '#7c3aed',
+  '#6366f1',
+  '#8b5cf6',
+  '#a855f7',
+  '#4f46e5',
+  '#9333ea'
+]);
+
+function checkNotesDesignStandard(rootDir) {
+  const cssFiles = [
+    path.join(rootDir, 'packages', 'design-system', 'notes-themes.css'),
+    path.join(rootDir, 'apps', 'notes', 'src', 'styles', 'notes.css')
+  ];
+  for (const file of cssFiles) {
+    const raw = fs.readFileSync(file, 'utf8').toLowerCase();
+    if (raw.includes('transition: all')) {
+      throw new Error(`${path.basename(file)} must not use transition: all`);
+    }
+    for (const hex of BANNED_NOTES_HEX) {
+      if (raw.includes(hex)) {
+        throw new Error(`${path.basename(file)} uses banned purple hue ${hex}`);
+      }
+    }
+  }
+  const notesSrc = path.join(rootDir, 'apps', 'notes', 'src');
+  for (const file of collectJsFiles(notesSrc)) {
+    const raw = fs.readFileSync(file, 'utf8');
+    if (/\b(?:globalThis|window)\.(?:prompt|alert)\s*\??\(/.test(raw)) {
+      throw new Error(`${path.basename(file)} uses banned native prompt/alert`);
+    }
+  }
+}
+
 function main() {
   const rootDir = path.resolve(__dirname, '..');
   for (const appName of APPS) {
     checkApp(rootDir, appName);
   }
   checkDesignStandard(rootDir);
+  checkNotesDesignStandard(rootDir);
 }
 
 main();

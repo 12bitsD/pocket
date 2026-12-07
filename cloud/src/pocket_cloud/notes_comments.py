@@ -5,19 +5,36 @@ from psycopg.rows import dict_row
 
 from .errors import RpcError
 from .notes_auth import (
-    load_agent_acl_rules,
-    note_allowed_by_rules,
-    require_owner_auth,
+    is_agent_caller, load_agent_acl_rules, normalize_agent_id,
+    note_allowed_by_rules, parse_limit, require_owner_auth,
 )
 from .notes_diff import resolve_comment_anchor
 from .notes_proposals import create_proposal, merge_proposal
 from .notes_read_svc import resolve_author, resolve_note_or_fail
 from .notes_store import check_note_acl, fetch_commit_blocks
+from .sync_log import SyncEntry, append_sync_log
 from .validators import require_text
 
-MENTION_RE = re.compile(r"(?<!\w)(@[a-z0-9][a-z0-9_-]{1,30})(?!\w)")
+MENTION_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(@[a-z0-9][a-z0-9_-]{1,30})(?![A-Za-z0-9_-])",
+    re.IGNORECASE,
+)
 ANCHOR_KINDS = frozenset({"doc", "block", "range"})
 INVALID_COMMENT = "INVALID_COMMENT"
+INVALID_BODY = "INVALID_BODY"
+MAX_COMMENT_BODY = 16000
+MAX_QUOTE_LEN = 2000
+
+
+def _extract_mentions(body: str) -> list[str]:
+    return sorted({m.lower() for m in MENTION_RE.findall(body)})
+
+
+def _require_body(params: dict) -> str:
+    body = require_text(params.get("body"), INVALID_BODY, "body is required")
+    if len(body) > MAX_COMMENT_BODY:
+        raise RpcError(422, INVALID_BODY, "Comment body too long")
+    return body
 
 
 def _serialize_comment(row: dict, blocks: list[dict] | None = None) -> dict:
@@ -45,6 +62,22 @@ def _serialize_comment(row: dict, blocks: list[dict] | None = None) -> dict:
     return item
 
 
+async def _log_comment_sync(
+    tx, *, namespace: str, comment_id: str, payload: dict
+) -> None:
+    await append_sync_log(
+        tx,
+        SyncEntry(
+            entity_type="note_comment",
+            entity_id=comment_id,
+            action="upsert",
+            revision=1,
+            payload=payload,
+            namespace=namespace,
+        ),
+    )
+
+
 async def _fetch_comment(tx, *, namespace: str, comment_id: str) -> dict:
     async with tx.cursor(row_factory=dict_row) as cur:
         await cur.execute(
@@ -62,42 +95,28 @@ async def _fetch_comment(tx, *, namespace: str, comment_id: str) -> dict:
     return row
 
 
-async def list_comments(ctx, conn, identity, params: dict) -> dict:
-    clauses = ["c.namespace = %s", "n.deleted_at IS NULL"]
-    vals: list = [identity.namespace]
-    blocks = None
-    rules = None
-    if params.get("ref"):
-        note = await resolve_note_or_fail(
-            ctx, conn, identity, str(params["ref"])
+async def _insert_comment_row(tx, values: tuple) -> dict:
+    async with tx.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            INSERT INTO note_comments (
+                namespace, comment_id, note_id, parent_comment_id,
+                anchor_kind, block_id, commit_id,
+                quote_exact, quote_prefix, quote_suffix,
+                author, body, mentions, proposal_id,
+                status, created_at, updated_at
+            ) VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                %s, %s, %s, %s, 'open', %s, %s
+            ) RETURNING *
+            """,
+            values,
         )
-        await check_note_acl(conn, identity, note, "read")
-        clauses.append("c.note_id = %s")
-        vals.append(note["note_id"])
-        blocks = await fetch_commit_blocks(
-            conn,
-            identity.namespace,
-            note["head_commit_id"],
-            note_id=note["note_id"],
-        )
-    else:
-        rules = await load_agent_acl_rules(conn, identity)
-    if params.get("status"):
-        clauses.append("c.status = %s")
-        vals.append(str(params["status"]))
-    if params.get("mention"):
-        clauses.append("%s = ANY(c.mentions)")
-        vals.append(str(params["mention"]))
-    sql = (
-        "SELECT c.*, n.slug AS _slug, n.collection AS _col, n.tags AS _tags "
-        "FROM note_comments c JOIN notes n "
-        "ON n.namespace = c.namespace AND n.note_id = c.note_id "
-        "WHERE " + " AND ".join(clauses) + " ORDER BY c.created_at ASC"
-    )
-    async with conn.cursor(row_factory=dict_row) as cur:
-        await cur.execute(sql, tuple(vals))
-        rows = await cur.fetchall()
-    out = []
+        return await cur.fetchone()
+
+
+def _filter_visible_comments(rows: list[dict], rules, blocks) -> list[dict]:
+    out: list[dict] = []
     for row in rows:
         if rules:
             meta = dict(
@@ -109,17 +128,53 @@ async def list_comments(ctx, conn, identity, params: dict) -> dict:
             if not note_allowed_by_rules(rules, meta, "read"):
                 continue
         out.append(_serialize_comment(row, blocks))
-    return dict(comments=out)
+    return out
+
+
+async def list_comments(ctx, conn, identity, params: dict) -> dict:
+    clauses = ["c.namespace = %s", "n.deleted_at IS NULL"]
+    vals: list = [identity.namespace]
+    blocks, rules = None, None
+    if params.get("ref"):
+        note = await resolve_note_or_fail(
+            ctx, conn, identity, str(params["ref"])
+        )
+        await check_note_acl(conn, identity, note, "read")
+        clauses.append("c.note_id = %s")
+        vals.append(note["note_id"])
+        blocks = await fetch_commit_blocks(
+            conn, identity.namespace, note["head_commit_id"],
+            note_id=note["note_id"],
+        )
+    else:
+        rules = await load_agent_acl_rules(conn, identity)
+    if params.get("status"):
+        clauses.append("c.status = %s")
+        vals.append(str(params["status"]))
+    if params.get("mention"):
+        clauses.append("%s = ANY(c.mentions)")
+        vals.append(normalize_agent_id(str(params["mention"])))
+    vals.append(parse_limit(params.get("limit"), default=200, maximum=500))
+    sql = (
+        "SELECT c.*, n.slug AS _slug, n.collection AS _col, n.tags AS _tags "
+        "FROM note_comments c JOIN notes n "
+        "ON n.namespace = c.namespace AND n.note_id = c.note_id "
+        "WHERE " + " AND ".join(clauses) + " ORDER BY c.created_at ASC LIMIT %s"
+    )
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(sql, tuple(vals))
+        rows = await cur.fetchall()
+    return dict(comments=_filter_visible_comments(rows, rules, blocks))
 
 
 def _resolve_anchor_kind(params: dict, quote: str) -> str:
     if quote:
-        default_anchor = "range"
+        default = "range"
     elif params.get("block_id"):
-        default_anchor = "block"
+        default = "block"
     else:
-        default_anchor = "doc"
-    anchor_kind = str(params.get("anchor_kind") or default_anchor)
+        default = "doc"
+    anchor_kind = str(params.get("anchor_kind") or default)
     if anchor_kind not in ANCHOR_KINDS:
         raise RpcError(
             422, "INVALID_ANCHOR", "anchor_kind must be doc|block|range"
@@ -129,9 +184,9 @@ def _resolve_anchor_kind(params: dict, quote: str) -> str:
 
 async def _verify_parent_same_note(
     tx, *, namespace: str, note_id: str, parent_id
-) -> None:
+) -> str | None:
     if not parent_id:
-        return
+        return None
     parent = await _fetch_comment(
         tx, namespace=namespace, comment_id=str(parent_id)
     )
@@ -139,55 +194,41 @@ async def _verify_parent_same_note(
         raise RpcError(
             422, "INVALID_PARENT", "Parent comment belongs to another note"
         )
+    return parent["parent_comment_id"] or parent["comment_id"]
 
 
 async def add_comment(ctx, tx, identity, params: dict) -> dict:
     ref = require_text(params.get("ref"), "INVALID_REF", "ref is required")
-    body = require_text(params.get("body"), "INVALID_BODY", "body is required")
+    body = _require_body(params)
     note = await resolve_note_or_fail(ctx, tx, identity, ref)
     await check_note_acl(tx, identity, note, "read")
-    parent_id = params.get("parent_comment_id")
-    await _verify_parent_same_note(
+    root_parent = await _verify_parent_same_note(
         tx,
         namespace=identity.namespace,
         note_id=note["note_id"],
-        parent_id=parent_id,
+        parent_id=params.get("parent_comment_id"),
     )
-    quote = str(params.get("quote_exact") or params.get("quote") or "")
-    anchor_kind = _resolve_anchor_kind(params, quote)
+    quote = str(params.get("quote_exact") or params.get("quote") or "")[
+        :MAX_QUOTE_LEN
+    ]
     now = ctx.clock()
-    async with tx.cursor(row_factory=dict_row) as cur:
-        await cur.execute(
-            """
-            INSERT INTO note_comments (
-                namespace, comment_id, note_id, parent_comment_id,
-                anchor_kind, block_id, commit_id,
-                quote_exact, quote_prefix, quote_suffix,
-                author, body, mentions, status, created_at, updated_at
-            ) VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, 'open', %s, %s
-            ) RETURNING *
-            """,
-            (
-                identity.namespace,
-                f"cmt_{uuid4().hex[:10]}",
-                note["note_id"],
-                parent_id,
-                anchor_kind,
-                params.get("block_id"),
-                note["head_commit_id"],
-                quote,
-                str(params.get("quote_prefix") or ""),
-                str(params.get("quote_suffix") or ""),
-                resolve_author(identity, params),
-                body,
-                sorted(set(MENTION_RE.findall(body))),
-                now,
-                now,
-            ),
-        )
-        row = await cur.fetchone()
+    cid = f"cmt_{uuid4().hex[:10]}"
+    row = await _insert_comment_row(
+        tx,
+        (
+            identity.namespace, cid, note["note_id"], root_parent,
+            _resolve_anchor_kind(params, quote), params.get("block_id"),
+            note["head_commit_id"], quote,
+            str(params.get("quote_prefix") or "")[:200],
+            str(params.get("quote_suffix") or "")[:200],
+            resolve_author(identity, params), body,
+            _extract_mentions(body), None, now, now,
+        ),
+    )
+    await _log_comment_sync(
+        tx, namespace=identity.namespace, comment_id=cid,
+        payload=dict(comment_id=cid, note_id=note["note_id"], status="open"),
+    )
     return dict(comment=_serialize_comment(row))
 
 
@@ -214,56 +255,67 @@ async def reply_comment(ctx, tx, identity, params: dict) -> dict:
     parent_id = require_text(
         params.get("comment_id"), INVALID_COMMENT, "comment_id required"
     )
-    body = require_text(params.get("body"), "INVALID_BODY", "body is required")
+    body = _require_body(params)
     parent = await _fetch_comment(
         tx, namespace=identity.namespace, comment_id=parent_id
     )
     note = await resolve_note_or_fail(ctx, tx, identity, parent["note_id"])
     await check_note_acl(tx, identity, note, "read")
+    root_id = parent["parent_comment_id"] or parent["comment_id"]
     author = resolve_author(identity, params)
     proposal = await _maybe_create_reply_proposal(
+        ctx, tx, identity, parent=parent,
+        raw_prop=params.get("proposal"), author=author,
+    )
+    now = ctx.clock()
+    cid = f"cmt_{uuid4().hex[:10]}"
+    row = await _insert_comment_row(
+        tx,
+        (
+            identity.namespace, cid, parent["note_id"], root_id,
+            parent["anchor_kind"], parent["block_id"], parent["commit_id"],
+            parent["quote_exact"], parent["quote_prefix"],
+            parent["quote_suffix"], author, body, _extract_mentions(body),
+            proposal["proposal_id"] if proposal else None, now, now,
+        ),
+    )
+    if parent["status"] == "resolved":
+        await tx.execute(
+            "UPDATE note_comments SET status = 'open', updated_at = %s "
+            "WHERE namespace = %s AND comment_id = %s",
+            (now, identity.namespace, root_id),
+        )
+    await _log_comment_sync(
+        tx, namespace=identity.namespace, comment_id=cid,
+        payload=dict(comment_id=cid, note_id=parent["note_id"], status="open"),
+    )
+    if proposal is not None:
+        return dict(comment=_serialize_comment(row), proposal=proposal)
+    return dict(comment=_serialize_comment(row))
+
+
+async def _maybe_merge_on_resolve(
+    ctx, tx, identity, params: dict, *, comment: dict, status: str
+):
+    if not params.get("merge_proposal_id"):
+        return None
+    if status != "resolved":
+        raise RpcError(
+            422,
+            "INVALID_STATUS",
+            "merge_proposal_id requires status='resolved'",
+        )
+    require_owner_auth(identity, params)
+    return await merge_proposal(
         ctx,
         tx,
         identity,
-        parent=parent,
-        raw_prop=params.get("proposal"),
-        author=author,
+        dict(
+            proposal_id=params["merge_proposal_id"],
+            expected_note_id=comment["note_id"],
+            author=params.get("author"),
+        ),
     )
-    now = ctx.clock()
-    async with tx.cursor(row_factory=dict_row) as cur:
-        await cur.execute(
-            """
-            INSERT INTO note_comments (
-                namespace, comment_id, note_id, parent_comment_id,
-                anchor_kind, block_id, commit_id,
-                quote_exact, author, body, mentions, proposal_id,
-                status, created_at, updated_at
-            ) VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open', %s, %s
-            ) RETURNING *
-            """,
-            (
-                identity.namespace,
-                f"cmt_{uuid4().hex[:10]}",
-                parent["note_id"],
-                parent_id,
-                parent["anchor_kind"],
-                parent["block_id"],
-                parent["commit_id"],
-                parent["quote_exact"],
-                resolve_author(identity, params),
-                body,
-                sorted(set(MENTION_RE.findall(body))),
-                proposal["proposal_id"] if proposal else None,
-                now,
-                now,
-            ),
-        )
-        row = await cur.fetchone()
-    res = dict(comment=_serialize_comment(row))
-    if proposal is not None:
-        res["proposal"] = proposal
-    return res
 
 
 async def resolve_comment(ctx, tx, identity, params: dict) -> dict:
@@ -278,35 +330,28 @@ async def resolve_comment(ctx, tx, identity, params: dict) -> dict:
     )
     note = await resolve_note_or_fail(ctx, tx, identity, comment["note_id"])
     await check_note_acl(tx, identity, note, "read")
-    merged = None
-    if params.get("merge_proposal_id"):
-        if status != "resolved":
-            raise RpcError(
-                422,
-                "INVALID_STATUS",
-                "merge_proposal_id requires status='resolved'",
-            )
+    caller = resolve_author(identity, params)
+    if is_agent_caller(identity, params) and caller != comment["author"]:
         require_owner_auth(identity, params)
-        merged = await merge_proposal(
-            ctx,
-            tx,
-            identity,
-            dict(
-                proposal_id=params["merge_proposal_id"],
-                expected_note_id=comment["note_id"],
-                author=params.get("author"),
-            ),
-        )
+    merged = await _maybe_merge_on_resolve(
+        ctx, tx, identity, params, comment=comment, status=status
+    )
     now = ctx.clock()
+    root_id = comment["parent_comment_id"] or cid
     await tx.execute(
         """
-        UPDATE note_comments
-        SET status = %s, updated_at = %s
+        UPDATE note_comments SET status = %s, updated_at = %s
         WHERE namespace = %s AND (comment_id = %s OR parent_comment_id = %s)
         """,
-        (status, now, identity.namespace, cid, cid),
+        (status, now, identity.namespace, root_id, root_id),
     )
-    res = dict(comment_id=cid, status=status)
+    await _log_comment_sync(
+        tx, namespace=identity.namespace, comment_id=root_id,
+        payload=dict(
+            comment_id=root_id, note_id=comment["note_id"], status=status
+        ),
+    )
+    res = dict(comment_id=root_id, status=status)
     if merged is not None:
         res["merged"] = merged
     return res

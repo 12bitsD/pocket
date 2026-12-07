@@ -2,6 +2,7 @@ from contextlib import suppress
 import json
 import os
 from pathlib import Path
+import sys
 from urllib.parse import urlsplit
 
 from .cli_defaults import (
@@ -27,10 +28,12 @@ def load_profiles(path: Path) -> dict:
         return dict(active=None, profiles=dict())
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return dict(active=None, profiles=dict())
+    except (OSError, ValueError) as exc:
+        raise CliError(f"Corrupt profile config at {path}: {exc}") from exc
     if not isinstance(data, dict):
-        return dict(active=None, profiles=dict())
+        raise CliError(
+            f"Corrupt profile config at {path}: expected JSON object"
+        )
     profiles = data.get("profiles")
     if not isinstance(profiles, dict):
         profiles = dict()
@@ -40,23 +43,47 @@ def load_profiles(path: Path) -> dict:
 def save_profiles(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        handle.write(payload)
-    with suppress(OSError):
-        os.chmod(path, 0o600)
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        with suppress(OSError):
+            os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except (OSError, ValueError):
+        with suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def validate_base_url(raw: str) -> str:
     clean = str(raw or "").strip().rstrip("/")
     parsed = urlsplit(clean)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise CliError(f"Invalid server URL (expected http/https): {raw}")
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.netloc
+        or parsed.query
+        or parsed.fragment
+    ):
+        raise CliError(
+            f"Invalid server URL (expected http/https without query): {raw}"
+        )
     return clean
 
 
 def active_profile(env: dict) -> dict:
     store = load_profiles(resolve_config_path(env))
+    name = store.get("active")
+    if name and name in store["profiles"]:
+        return dict(store["profiles"][name])
+    return dict()
+
+
+def profile_for_namespace(env: dict, namespace: str | None) -> dict:
+    store = load_profiles(resolve_config_path(env))
+    if namespace and namespace in store["profiles"]:
+        return dict(store["profiles"][namespace])
     name = store.get("active")
     if name and name in store["profiles"]:
         return dict(store["profiles"][name])
@@ -142,6 +169,9 @@ def add_profile_parsers(groups, json_parent) -> None:
     conn.add_argument("target_namespace")
     conn.add_argument("--url", dest="connect_url", default=None)
     conn.add_argument("--token", dest="connect_token", default=None)
+    conn.add_argument(
+        "--token-stdin", dest="token_stdin", action="store_true"
+    )
     conn.add_argument("--author", dest="connect_author", default=None)
     conn.set_defaults(handler=handle_connect, uses_http=False)
 
@@ -154,11 +184,16 @@ def add_profile_parsers(groups, json_parent) -> None:
 
 
 async def handle_connect(args, rt) -> dict:
+    token = args.connect_token
+    if getattr(args, "token_stdin", False):
+        token = sys.stdin.read().strip()
+        if not token:
+            raise CliError("Empty token on stdin")
     return connect_profile(
         rt.env,
         namespace=args.target_namespace,
         base_url=args.connect_url or args.base_url,
-        token=args.connect_token,
+        token=token,
         author=args.connect_author,
     )
 
@@ -169,11 +204,13 @@ async def handle_use(args, rt) -> dict:
 
 async def handle_whoami(args, rt) -> dict:
     _ = args
-    prof = active_profile(rt.env)
+    ns = rt.target.namespace or DEFAULT_NAMESPACE
+    prof = profile_for_namespace(rt.env, ns)
+    author = rt.env.get("POCKET_AUTHOR") or prof.get("author", "me")
     return dict(
-        namespace=rt.target.namespace or DEFAULT_NAMESPACE,
+        namespace=ns,
         base_url=rt.target.base_url,
-        author=prof.get("author", "me"),
+        author=author,
         has_token=bool(rt.target.token),
         baked_default_url=BAKED_SERVER_URL or None,
     )

@@ -36,7 +36,7 @@ pocket whoami
 ## 3. Writing, Comments & Editing Discipline
 - **Daily stream / brief**: `pocket note append today "..." -m "commit msg"`
 - **HTML interactive canvas**: `pocket note append today --html ./brief.html --title "Daily Brief" --width wide --summary "3 key takeaways" -m "Deliver brief"`
-- **Whiteboard from semantic DSL**: `pocket note append <ref> --board-dsl ./arch.yaml --title "Architecture" -m "Add architecture board"`
+- **Whiteboard from semantic DSL**: `pocket note append <ref> --board-dsl ./arch.json --title "Architecture" -m "Add architecture board"`
 - **Long-doc surgical edits**: prefer `pocket note pull <ref> -o ./draft/` -> edit locally -> `pocket note push ./draft/ -m "..." [--propose]` OR `pocket note patch`.
 - **Comments**: `pocket note comment add <ref> "..." [--block <id>] [--quote "..."]` and `pocket note comment reply <comment_id> "..." [--propose ./patch.json]`.
 - **Respect human guardrails**: if an error returns `DOC_LOCKED`, re-run with `--propose` instead of forcing an overwrite.
@@ -47,7 +47,7 @@ pocket whoami
 - Always supply `--summary` so search and other agents never need to parse raw HTML.
 
 ## 5. MCP Native Tools (`pocket mcp`)
-Run `pocket mcp` for a stdlib JSON-RPC 2.0 stdio MCP server exposing `pocket_context_today`, `pocket_note_search`, `pocket_note_read`, `pocket_note_append`, `pocket_note_patch`, `pocket_note_propose`, `pocket_comment_add`, and `pocket_comment_reply`.
+Run `pocket mcp` for a stdlib JSON-RPC 2.0 stdio MCP server exposing `pocket_context_today`, `pocket_note_search`, `pocket_note_read`, `pocket_note_create`, `pocket_note_append`, `pocket_note_patch`, `pocket_note_history`, `pocket_note_propose`, `pocket_proposal_list`, `pocket_comment_list`, `pocket_comment_add`, and `pocket_comment_reply`.
 
 ## 6. Zero-CLI HTTP Fallback
 When the CLI is unavailable, call `GET /v1/agent/guide` with `X-Pocket-Namespace: <namespace>` for live endpoint reference, `GET /v1/agent/context/today`, `GET /v1/notes/{ref}?view=read` (`Accept: text/markdown`), and `POST /v1/notes/{ref}/append` (`Content-Type: text/markdown` or `text/html`).
@@ -81,16 +81,23 @@ def install_skill(
 ) -> dict:
     if custom_path:
         dest = Path(custom_path).expanduser()
+        reported_target = "custom"
     else:
         rel = SKILL_TARGETS.get(target)
         if rel is None:
             raise CliError(f"Unknown skill target: {target}")
         base = home_dir if home_dir is not None else Path.home()
         dest = base / rel
+        reported_target = target
     dest.parent.mkdir(parents=True, exist_ok=True)
     text = load_skill_text()
     dest.write_text(text, encoding="utf-8")
-    return dict(installed=True, target=target, path=str(dest), bytes=len(text))
+    return dict(
+        installed=True,
+        target=reported_target,
+        path=str(dest),
+        bytes=len(text.encode("utf-8")),
+    )
 
 
 def add_skill_parsers(groups, json_parent) -> None:

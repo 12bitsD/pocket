@@ -6,6 +6,7 @@ from .notes_comments import (
     resolve_comment,
 )
 from .notes_git_svc import (
+    delete_note_acl,
     diff_note_commits,
     get_today_context,
     link_entities,
@@ -14,6 +15,7 @@ from .notes_git_svc import (
     list_note_history,
     revert_note,
     set_note_acl,
+    unlink_entities,
 )
 from .notes_proposals import (
     create_proposal,
@@ -49,8 +51,10 @@ def build_notes_routes(route_fn) -> dict:
         "note.diff": route_fn(diff_note_commits, tx="read", scope="note.read"),
         "note.revert": route_fn(revert_note, scope="note.write"),
         "note.acl.set": route_fn(set_note_acl, admin=True),
+        "note.acl.delete": route_fn(delete_note_acl, admin=True),
         "note.acl.list": route_fn(list_note_acl, tx="read", admin=True),
         "note.link": route_fn(link_entities, scope="note.write"),
+        "note.unlink": route_fn(unlink_entities, scope="note.write"),
         "note.links": route_fn(
             list_entity_links, tx="read", scope="note.read"
         ),

@@ -5,13 +5,15 @@ from uuid import uuid4
 from .errors import RpcError
 
 MAX_HTML_BYTES = 512 * 1024
+MAX_DSL_NODES = 200
+MAX_DSL_EDGES = 500
 INVALID_DSL = "INVALID_DSL"
 BOARD_PALETTE = MappingProxyType(
     {
-        "default": ("#fdfcf9", "#1a1917"),
-        "accent": ("#f9e6e1", "#c44326"),
-        "ok": ("#e7f2ec", "#2d6a4f"),
-        "muted": ("#ebe5d9", "#59544c"),
+        "default": ("var(--card)", "var(--ink)"),
+        "accent": ("var(--vermilion-wash)", "var(--vermilion)"),
+        "ok": ("var(--pine-wash)", "var(--pine)"),
+        "muted": ("var(--subtle)", "var(--ink-2)"),
     }
 )
 NODE_WIDTH = 190
@@ -21,17 +23,18 @@ STEP_Y = 128
 
 AGENT_GUIDE_MARKDOWN = """# Pocket Cloud · Agent Quick Guide
 
-Use `X-Pocket-Namespace: <namespace>` on every request (optional `Authorization: Bearer <token>` and `X-Pocket-Author: @your-agent`).
+Use `X-Pocket-Namespace: <namespace>` on every request (optional `Authorization: Bearer <token>`, `X-Pocket-Author: @your-agent`, `X-Pocket-Message: ...`, and `X-Request-Id: <id>` for idempotent retries).
 
 ## Zero-CLI HTTP Fallback Endpoints
 - `GET /v1/agent/guide` — This guide (`text/markdown`).
 - `GET /v1/agent/context/today` — Today's events, todos, Record outline, and open comments.
-- `GET /v1/notes?q=...&kind=record|doc&tag=...` — Search & list notes.
-- `GET /v1/notes/{ref}?view=outline|read|raw&block=...` — `{ref}` accepts `today`, `yesterday`, `YYYY-MM-DD`, `note_id`, or `slug`. Send `Accept: text/markdown` with `view=read` for raw Markdown.
-- `POST /v1/notes/{ref}/append` — Accepts `Content-Type: text/markdown`, `text/html`, or JSON `{ markdown | html | whiteboard_dsl, title, width, summary, message }`.
+- `GET /v1/notes?q=...&kind=record|doc&tag=...&limit=50` — Search & list notes.
+- `GET /v1/notes/{ref}?view=outline|read|raw&block=...&commit_id=...` — `{ref}` accepts `today`, `yesterday`, `YYYY-MM-DD`, `note_id`, or `slug`. Send `Accept: text/markdown` with `view=read` for raw Markdown.
+- `POST /v1/notes/{ref}/append` — Accepts `Content-Type: text/markdown`, `text/html` (with optional `X-Pocket-Title`/`X-Pocket-Summary`/`X-Pocket-Width`), or JSON `{ markdown | html | whiteboard_dsl, title, width, summary, message }`.
 - `POST /v1/notes/{ref}/patch` — Atomic block ops (`append`, `insert_after`, `replace`, `delete`, `move`) with optional `base_commit_id`.
 - `POST /v1/notes/{ref}/proposals` — Submit a reviewable Proposal when `write_policy` is `review` or `locked`.
 - `GET /v1/notes/{ref}/comments` & `POST /v1/notes/{ref}/comments` & `POST /v1/comments/{id}/reply`.
+- `POST /v1/rpc/{method}` — Full RPC surface (`note.create`, `note.history`, `note.diff`, `note.revert`, `proposal.list`, etc.).
 
 ## Pocket Paper-Ink CSS Variables (Auto-injected into `html_canvas`)
 Use these tokens so HTML canvases match the user's active reading theme (never use purple/indigo):
@@ -61,8 +64,17 @@ def validate_html_canvas(html: str) -> list[str]:
         )
     warnings: list[str] = []
     lower = html.lower()
-    if "<script" in lower and "window.parent.localstorage" in lower:
+    if any(
+        tok in lower
+        for tok in (
+            "parent.localstorage",
+            "top.localstorage",
+            "window.parent.localstorage",
+        )
+    ):
         warnings.append("Sandboxed iframe blocks access to parent storage")
+    if "<meta" in lower and "http-equiv" in lower and "refresh" in lower:
+        warnings.append("Meta refresh tags are discouraged inside canvases")
     return warnings
 
 
@@ -79,22 +91,40 @@ def _build_graph(
     return adj, incoming
 
 
-def _compute_levels(
-    nodes: list[dict], adj: dict[str, list[str]], incoming: dict[str, int]
-) -> dict[str, int]:
-    roots = [nid for nid, deg in incoming.items() if deg == 0]
-    queue = roots or [str(nodes[0]["id"])]
-    levels = {nid: 0 for nid in queue}
-    max_visits = len(nodes) * 4
+def _bfs_component(
+    start_ids: list[str],
+    adj: dict[str, list[str]],
+    levels: dict[str, int],
+    max_level: int,
+) -> None:
+    queue = list(start_ids)
+    for nid in start_ids:
+        levels.setdefault(nid, 0)
     cursor = 0
-    while cursor < len(queue) and len(queue) < max_visits:
+    while cursor < len(queue):
         cur = queue[cursor]
         cursor += 1
         next_lvl = levels[cur] + 1
+        if next_lvl > max_level:
+            continue
         for nxt in adj.get(cur, []):
             if next_lvl > levels.get(nxt, -1):
                 levels[nxt] = next_lvl
                 queue.append(nxt)
+
+
+def _compute_levels(
+    nodes: list[dict], adj: dict[str, list[str]], incoming: dict[str, int]
+) -> dict[str, int]:
+    max_level = max(0, len(nodes) - 1)
+    levels: dict[str, int] = dict()
+    roots = [nid for nid, deg in incoming.items() if deg == 0]
+    if roots:
+        _bfs_component(roots, adj, levels, max_level)
+    for node in nodes:
+        nid = str(node["id"])
+        if nid not in levels:
+            _bfs_component([nid], adj, levels, max_level)
     return levels
 
 
@@ -130,14 +160,16 @@ def _make_node_element(node: dict, x: int, y: int) -> dict:
     shape = str(node.get("shape", "rectangle"))
     if shape not in ("rectangle", "diamond", "ellipse"):
         shape = "rectangle"
+    label = str(node.get("label", node["id"]))
+    width = max(NODE_WIDTH, min(320, 44 + len(label) * 11))
     return dict(
         id=str(node["id"]),
         type=shape,
         x=x,
         y=y,
-        width=NODE_WIDTH,
+        width=width,
         height=NODE_HEIGHT,
-        label=str(node.get("label", node["id"])),
+        label=label,
         backgroundColor=fill,
         strokeColor=stroke,
         strokeWidth=1.5,
@@ -169,32 +201,48 @@ def _make_edge_element(
         y=p1[1],
         points=[[0, 0], [p2[0] - p1[0], p2[1] - p1[1]]],
         label=str(edge.get("label", "")),
-        strokeColor="#59544c",
+        strokeColor="var(--ink-2)",
         strokeWidth=1.5,
     )
 
 
-def _validate_nodes(dsl: dict) -> list[dict]:
+def _validate_nodes(dsl: dict) -> tuple[list[dict], set[str]]:
     nodes = dsl.get("nodes")
     if not isinstance(nodes, list) or not nodes:
         raise RpcError(422, INVALID_DSL, "whiteboard_dsl.nodes is required")
+    if len(nodes) > MAX_DSL_NODES:
+        raise RpcError(
+            422, INVALID_DSL, f"whiteboard_dsl exceeds {MAX_DSL_NODES} nodes"
+        )
+    seen: set[str] = set()
     for node in nodes:
         if not isinstance(node, dict) or not str(node.get("id", "")).strip():
             raise RpcError(
                 422, INVALID_DSL, "Each whiteboard node requires an id"
             )
-    return nodes
+        nid = str(node["id"]).strip()
+        if nid in seen:
+            raise RpcError(422, INVALID_DSL, f"Duplicate node id: {nid}")
+        seen.add(nid)
+    return nodes, seen
 
 
 def _validate_dsl_inputs(dsl: dict) -> tuple[list[dict], list[dict], str]:
     if not isinstance(dsl, dict):
         raise RpcError(422, INVALID_DSL, "whiteboard_dsl must be an object")
-    nodes = _validate_nodes(dsl)
+    nodes, node_ids = _validate_nodes(dsl)
     edges = dsl.get("edges") or []
-    if not isinstance(edges, list) or any(
-        not isinstance(edge, dict) for edge in edges
-    ):
-        raise RpcError(422, INVALID_DSL, "whiteboard_dsl.edges must be list")
+    if not isinstance(edges, list) or len(edges) > MAX_DSL_EDGES:
+        raise RpcError(422, INVALID_DSL, "Invalid whiteboard_dsl.edges list")
+    for edge in edges:
+        if not isinstance(edge, dict):
+            raise RpcError(422, INVALID_DSL, "Each edge must be an object")
+        src = str(edge.get("from", "")).strip()
+        dst = str(edge.get("to", "")).strip()
+        if src not in node_ids or dst not in node_ids:
+            raise RpcError(
+                422, INVALID_DSL, f"Edge references unknown node: {src}->{dst}"
+            )
     direction = str(dsl.get("direction", "LR")).upper()
     return nodes, edges, direction if direction in ("LR", "TD") else "LR"
 

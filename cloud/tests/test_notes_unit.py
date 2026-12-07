@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 
-from pocket_cloud import cli
+from pocket_cloud import cli, cli_notes_sync
 from pocket_cloud.cli_notes_collab import read_push_dir, write_pull_dir
 from pocket_cloud.cli_profile import (
     active_profile,
@@ -13,7 +13,16 @@ from pocket_cloud.cli_profile import (
 from pocket_cloud.cli_skill import install_skill, load_skill_text
 from pocket_cloud.errors import CliError, RpcError
 from pocket_cloud.mcp_server import handle_mcp_request, list_mcp_tools
-from pocket_cloud.notes_blocks import markdown_to_blocks, normalize_block
+from pocket_cloud.notes_auth import (
+    PERM_CAPABILITIES,
+    normalize_agent_id,
+    parse_limit,
+)
+from pocket_cloud.notes_blocks import (
+    SLUG_RE,
+    markdown_to_blocks,
+    normalize_block,
+)
 from pocket_cloud.notes_views import (
     extract_search_text,
     render_outline,
@@ -23,12 +32,14 @@ from pocket_cloud.notes_diff import (
     apply_patch_ops,
     diff_blocks,
     resolve_comment_anchor,
+    word_diff_spans,
 )
 from pocket_cloud.notes_dsl import (
     AGENT_GUIDE_MARKDOWN,
     compile_whiteboard_dsl,
     validate_html_canvas,
 )
+from pocket_cloud.notes_http import _prefers_markdown
 
 
 def test_markdown_blocks_roundtrip_and_progressive_views():
@@ -138,7 +149,6 @@ def test_whiteboard_dsl_and_html_validation():
                 dict(id="notes", label="Pocket Notes", tone="ok"),
             ],
             edges=[
-                dict(from_="cal", to="cloud"),
                 {"from": "cal", "to": "cloud", "label": "RPC"},
                 {"from": "cloud", "to": "notes", "label": "WS"},
             ],
@@ -151,6 +161,14 @@ def test_whiteboard_dsl_and_html_validation():
     assert len(nodes) == 3
     assert len(arrows) == 2
     assert nodes[0]["x"] < nodes[1]["x"] < nodes[2]["x"]
+
+    with pytest.raises(RpcError):
+        compile_whiteboard_dsl(
+            dict(
+                nodes=[dict(id="a", label="A")],
+                edges=[{"from": "a", "to": "missing"}],
+            )
+        )
 
     assert validate_html_canvas("<section>OK</section>") == []
     with pytest.raises(RpcError):
@@ -330,3 +348,80 @@ async def test_mcp_server_initialize_list_and_call():
         [dict(id="c1", kind="html_canvas", content="<div>v2</div>")],
     )
     assert len(canvas_diff) == 1 and canvas_diff[0]["op"] == "modified"
+
+
+def test_audit_1000_backend_security_and_diff():
+    with pytest.raises(RpcError):
+        normalize_block(
+            dict(id="c1", kind="html_canvas", content="x" * (600 * 1024))
+        )
+    assert not SLUG_RE.fullmatch("a//b")
+    assert SLUG_RE.fullmatch("arch/pocket-notes")
+
+    blks = markdown_to_blocks(
+        "#### H4 Title\n\n> [!TIP] Helpful\n\n$$a^2 + b^2$$\n\n```py\nunclosed"
+    )
+    assert blks[0]["kind"] == "heading" and blks[0]["props"]["level"] == 4
+    assert blks[1]["kind"] == "callout" and blks[1]["props"]["tone"] == "tip"
+    assert blks[2]["kind"] == "math" and blks[2]["text"] == "a^2 + b^2"
+    assert blks[3]["kind"] == "paragraph"
+
+    assert normalize_agent_id("Work-Agent") == "@work-agent"
+    assert "append" not in PERM_CAPABILITIES["propose"]
+    with pytest.raises(RpcError):
+        parse_limit(True)
+
+    spans = word_diff_spans("论文排版系统", "论文阅读系统")
+    assert any(s["op"] == "del" and "排" in s["text"] for s in spans)
+    assert any(s["op"] == "add" and "阅" in s["text"] for s in spans)
+
+    old_b = [
+        dict(id="b1", kind="paragraph", text="1"),
+        dict(id="b2", kind="paragraph", text="2"),
+        dict(id="b3", kind="paragraph", text="3"),
+    ]
+    moved_b = [old_b[2], old_b[0], old_b[1]]
+    moves = [c for c in diff_blocks(old_b, moved_b) if c["op"] == "moved"]
+    assert len(moves) == 1 and moves[0]["block_id"] == "b3"
+
+
+def test_audit_1000_http_mcp_and_cli_sync(tmp_path):
+    replaced = apply_patch_ops(
+        [dict(id="h1", kind="html_canvas", props=dict(blob_hash="sha256:abc"))],
+        [
+            dict(
+                op="replace",
+                block_id="h1",
+                block=dict(kind="html_canvas", summary="updated"),
+            )
+        ],
+    )
+    assert replaced[0]["props"]["blob_hash"] == "sha256:abc"
+
+    class _FakeReq:
+        def __init__(self, accept: str):
+            self.headers = {"accept": accept}
+
+    assert _prefers_markdown(
+        _FakeReq("text/markdown;q=0.9, application/json;q=0.5")
+    )
+    assert not _prefers_markdown(
+        _FakeReq("application/json, text/plain;q=0.5")
+    )
+
+    parsed = cli.parse_cli_args(
+        ["note", "read", "today", "--block", "blk_1", "--namespace", "work"]
+    )
+    assert parsed.namespace == "work"
+    assert parsed.block_id == "blk_1"
+
+    pull_dir = tmp_path / "draft"
+    pull_dir.mkdir()
+    (pull_dir / ".pocket-note.json").write_text(
+        json.dumps(dict(note_id="doc_1", ref="doc_1", blocks_meta={})),
+        encoding="utf-8",
+    )
+    (pull_dir / "index.md").write_text("# Real H1\n\nBody\n", encoding="utf-8")
+    _, restored = cli_notes_sync.read_push_dir(pull_dir)
+    assert restored[0]["kind"] == "heading" and restored[0]["text"] == "Real H1"
+    assert len(list_mcp_tools()) == 12

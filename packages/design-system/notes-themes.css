@@ -1,6 +1,6 @@
 /* Pocket Notes — Multi-Theme x Academic Typography & Print Templates -------- */
 /* Strictly honors Pocket Design Standard: low-saturation paper tones, ZERO   */
-/* purple/indigo hues, vermilion & pine ink accents, tabular monospace meta.  */
+/* violet/cobalt hues, vermilion & pine ink accents, tabular monospace meta.  */
 
 :root,
 body[data-note-theme="linen"] {
@@ -9,8 +9,8 @@ body[data-note-theme="linen"] {
   --card: #fdfcf9;
   --subtle: #ede7db;
   --ink: #1a1917;
-  --ink-2: #59544c;
-  --ink-3: #787166;
+  --ink-2: #524d45;
+  --ink-3: #645e55;
   --border: #cbc3b4;
   --rule: rgba(26, 25, 23, 0.09);
   --vermilion: #c44326;
@@ -20,31 +20,32 @@ body[data-note-theme="linen"] {
   --code-bg: #efeadf;
   --backdrop: rgba(20, 18, 15, 0.34);
   --serif: "Iowan Old Style", "Songti SC", "Noto Serif CJK SC", Georgia, serif;
-  --note-measure: 66ch;
-  --note-leading: 1.78;
+  --note-measure: 64ch;
+  --note-leading: 1.74;
   --note-size: 16.5px;
-  --note-gap: 1.05em;
-  --note-body-font: var(--sans);
+  --note-gap: 1em;
+  --note-body-font: var(--serif);
   color-scheme: light;
 }
 
+:root[data-note-theme="charcoal"],
 body[data-note-theme="charcoal"] {
   --paper: #191816;
   --canvas: #11100f;
   --card: #211f1c;
   --subtle: #2b2925;
   --ink: #ede8df;
-  --ink-2: #aba497;
-  --ink-3: #968f83;
+  --ink-2: #b4ada0;
+  --ink-3: #a0998d;
   --border: #3d3a34;
-  --rule: rgba(237, 232, 223, 0.09);
+  --rule: rgba(237, 232, 223, 0.1);
   --vermilion: #e05a3f;
   --vermilion-wash: rgba(224, 90, 63, 0.16);
-  --pine: #529975;
-  --pine-wash: rgba(82, 153, 117, 0.16);
+  --pine: #58a67e;
+  --pine-wash: rgba(88, 166, 126, 0.16);
   --code-bg: #24221f;
-  --backdrop: rgba(0, 0, 0, 0.52);
-  --elev-2: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --backdrop: rgba(0, 0, 0, 0.56);
+  --elev-2: 0 8px 24px rgba(0, 0, 0, 0.44);
   color-scheme: dark;
 }
 
@@ -54,8 +55,8 @@ body[data-note-theme="ivory"] {
   --card: #ffffff;
   --subtle: #f3f1ea;
   --ink: #141413;
-  --ink-2: #4f4c46;
-  --ink-3: #76726a;
+  --ink-2: #4b4842;
+  --ink-3: #635f58;
   --border: #d8d3c8;
   --rule: rgba(20, 20, 19, 0.085);
   --vermilion: #b83b20;
@@ -72,35 +73,36 @@ body[data-note-theme="sage"] {
   --card: #f7faf5;
   --subtle: #e3eae0;
   --ink: #1b221d;
-  --ink-2: #4b574e;
-  --ink-3: #6c776f;
+  --ink-2: #435046;
+  --ink-3: #57635a;
   --border: #c2ccc0;
   --rule: rgba(27, 34, 29, 0.09);
   --vermilion: #ba442a;
   --vermilion-wash: rgba(186, 68, 42, 0.09);
-  --pine: #266047;
-  --pine-wash: rgba(38, 96, 71, 0.11);
+  --pine: #245b43;
+  --pine-wash: rgba(36, 91, 67, 0.11);
   --code-bg: #e5ece3;
   color-scheme: light;
 }
 
+:root[data-note-theme="sepia-dark"],
 body[data-note-theme="sepia-dark"] {
   --paper: #1d1a17;
   --canvas: #141210;
   --card: #26221e;
   --subtle: #312c27;
   --ink: #e8dfd3;
-  --ink-2: #b4a796;
-  --ink-3: #968978;
+  --ink-2: #bcb09f;
+  --ink-3: #a69987;
   --border: #443d35;
-  --rule: rgba(232, 223, 211, 0.09);
+  --rule: rgba(232, 223, 211, 0.1);
   --vermilion: #df674b;
   --vermilion-wash: rgba(223, 103, 75, 0.16);
-  --pine: #60a380;
-  --pine-wash: rgba(96, 163, 128, 0.15);
+  --pine: #64ab86;
+  --pine-wash: rgba(100, 171, 134, 0.15);
   --code-bg: #292420;
-  --backdrop: rgba(0, 0, 0, 0.52);
-  --elev-2: 0 8px 24px rgba(0, 0, 0, 0.42);
+  --backdrop: rgba(0, 0, 0, 0.56);
+  --elev-2: 0 8px 24px rgba(0, 0, 0, 0.44);
   color-scheme: dark;
 }
 
@@ -141,10 +143,10 @@ body[data-note-measure="wide"] { --note-measure: 74ch; }
 
 /* Auto Academic Section Numbering (Paper Preset or Toggle) ----------------- */
 .note-article[data-numbered="on"] {
-  counter-reset: sec-h1;
+  counter-reset: sec-h1 sec-h2 sec-h3;
 }
 .note-article[data-numbered="on"] .blk-h1 {
-  counter-reset: sec-h2;
+  counter-reset: sec-h2 sec-h3;
   counter-increment: sec-h1;
 }
 .note-article[data-numbered="on"] .blk-h1::before {
@@ -185,10 +187,64 @@ body[data-note-measure="wide"] { --note-measure: 74ch; }
 /* Multi-Template Print / PDF Export Rules ---------------------------------- */
 @media print {
   @page { margin: 18mm 16mm; }
+  @page paper { size: A4 portrait; margin: 20mm 18mm; }
+  @page editorial { size: A4 portrait; margin: 22mm 20mm; }
+  @page clean { size: A4 portrait; margin: 14mm 14mm; }
   @page artboard { size: landscape; margin: 10mm; }
+
+  body[data-pdf-template="paper"] {
+    page: paper;
+    --paper: #fbfaf7;
+    --card: #ffffff;
+    --subtle: #f3f1ea;
+    --code-bg: #f4f2ec;
+    --ink: #141413;
+    --ink-2: #4b4842;
+    --ink-3: #635f58;
+    --border: #d4cfc4;
+    --note-body-font: var(--serif);
+    --note-measure: 64ch;
+    --note-size: 11pt;
+    --note-leading: 1.65;
+  }
+
+  body[data-pdf-template="editorial"] {
+    page: editorial;
+    --note-body-font: var(--sans);
+    --note-measure: 68ch;
+    --note-leading: 1.78;
+  }
+
+  body[data-pdf-template="clean"] {
+    page: clean;
+    --paper: #ffffff;
+    --card: #ffffff;
+    --subtle: #f6f6f6;
+    --code-bg: #f4f4f4;
+    --ink: #111111;
+    --ink-2: #3f3f3f;
+    --ink-3: #555555;
+    --border: #d0d0d0;
+    --rule: rgba(0, 0, 0, 0.12);
+    --vermilion: #a6341c;
+    --vermilion-wash: #fdf2ef;
+    --pine: #1f5c41;
+    --pine-wash: #eef6f2;
+    --note-size: 10.5pt;
+    --note-leading: 1.55;
+  }
+
   body[data-pdf-template="artboard"] {
     page: artboard;
+    --note-measure: 100%;
   }
+
+  body[data-pdf-template="artboard"] .blk-wrap,
+  body[data-pdf-template="artboard"] .note-header,
+  body[data-pdf-template="artboard"] .note-abstract {
+    max-width: none !important;
+  }
+
   .notes-shell,
   .notes-workspace {
     display: block !important;
@@ -200,11 +256,20 @@ body[data-note-measure="wide"] { --note-measure: 74ch; }
   }
   .notes-topbar,
   .notes-sidebar,
+  .sidebar-backdrop,
+  .margin-rail,
   .quick-record-bar,
   .drawer-backdrop,
   .drawer-panel,
   .modal-backdrop,
   .blk-toolbar,
+  .canvas-actions,
+  .insert-strip,
+  .cal-pulse-strip,
+  .proposal-banner,
+  .voice-player,
+  #notes-toast-root,
+  .notes-toast,
   .no-print {
     display: none !important;
   }
@@ -214,25 +279,37 @@ body[data-note-measure="wide"] { --note-measure: 74ch; }
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  body[data-pdf-template="clean"] {
-    --paper: #ffffff;
-    --card: #ffffff;
-    --subtle: #f5f5f5;
-    --ink: #111111;
-    --ink-2: #444444;
-    --border: #d0d0d0;
-  }
   .note-stage,
   .note-article {
     max-width: none !important;
     padding: 0 !important;
     margin: 0 !important;
   }
+  .blk-h1,
+  .blk-h2,
+  .blk-h3 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  .blk-p,
+  .blk-quote,
+  .blk-callout {
+    orphans: 3;
+    widows: 3;
+  }
+  .blk-code {
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow: visible;
+  }
   .blk-canvas-card,
   .blk-board-card,
   .blk-diagram-card,
   .blk-code,
-  .blk-math {
+  .blk-math,
+  .blk-table-wrap,
+  .blk-media,
+  .blk-media-img {
     break-inside: avoid;
     page-break-inside: avoid;
   }

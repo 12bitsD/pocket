@@ -4,7 +4,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .errors import RpcError
-from .notes_auth import require_owner_auth
+from .notes_auth import parse_limit, require_owner_auth
 from .notes_blocks import normalize_blocks
 from .notes_diff import apply_patch_ops, diff_blocks
 from .notes_read_svc import resolve_author, resolve_note_or_fail
@@ -12,10 +12,12 @@ from .notes_store import (
     CommitRequest,
     check_note_acl,
     commit_note_blocks,
+    dehydrate_blocks,
     enforce_write_policy,
     fetch_commit_blocks,
     lock_note_for_update,
 )
+from .sync_log import SyncEntry, append_sync_log
 from .validators import require_text
 
 PROPOSAL_NOT_OPEN = "PROPOSAL_NOT_OPEN"
@@ -35,6 +37,22 @@ def _serialize_proposal(row: dict) -> dict:
         comment_id=row["comment_id"],
         created_at=row["created_at"].isoformat(),
         resolved_at=resolved.isoformat() if resolved else None,
+    )
+
+
+async def _log_proposal_sync(
+    tx, *, namespace: str, proposal_id: str, payload: dict
+) -> None:
+    await append_sync_log(
+        tx,
+        SyncEntry(
+            entity_type="note_proposal",
+            entity_id=proposal_id,
+            action="upsert",
+            revision=1,
+            payload=payload,
+            namespace=namespace,
+        ),
     )
 
 
@@ -58,6 +76,16 @@ async def _verify_comment_on_note(
         )
 
 
+def _attach_open_diffs(rows: list[dict], cur_blocks: list[dict]) -> list[dict]:
+    items = []
+    for row in rows:
+        prop = _serialize_proposal(row)
+        if prop["status"] == "open":
+            prop["diff"] = diff_blocks(cur_blocks, prop["preview_tree"])
+        items.append(prop)
+    return items
+
+
 async def list_proposals(ctx, conn, identity, params: dict) -> dict:
     ref = require_text(params.get("ref"), "INVALID_REF", "ref is required")
     note = await resolve_note_or_fail(ctx, conn, identity, ref)
@@ -67,51 +95,35 @@ async def list_proposals(ctx, conn, identity, params: dict) -> dict:
     if params.get("status"):
         clauses.append("status = %s")
         vals.append(str(params["status"]))
+    vals.append(parse_limit(params.get("limit"), default=50, maximum=200))
     sql = (
         "SELECT * FROM note_proposals WHERE "
         + " AND ".join(clauses)
-        + " ORDER BY created_at DESC"
+        + " ORDER BY created_at DESC LIMIT %s"
     )
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(sql, tuple(vals))
         rows = await cur.fetchall()
     cur_blocks = await fetch_commit_blocks(
-        conn,
-        identity.namespace,
-        note["head_commit_id"],
+        conn, identity.namespace, note["head_commit_id"],
         note_id=note["note_id"],
     )
-    items = []
-    for row in rows:
-        prop = _serialize_proposal(row)
-        prop["diff"] = diff_blocks(cur_blocks, prop["preview_tree"])
-        items.append(prop)
-    return dict(note_id=note["note_id"], proposals=items)
+    return dict(
+        note_id=note["note_id"], proposals=_attach_open_diffs(rows, cur_blocks)
+    )
 
 
-async def create_proposal(ctx, tx, identity, params: dict) -> dict:
-    ref = require_text(params.get("ref"), "INVALID_REF", "ref is required")
-    note = await resolve_note_or_fail(ctx, tx, identity, ref)
-    await check_note_acl(tx, identity, note, "propose")
-    comment_id = params.get("comment_id")
-    await _verify_comment_on_note(
-        tx,
-        namespace=identity.namespace,
-        note_id=note["note_id"],
-        comment_id=str(comment_id) if comment_id else None,
-    )
-    base_blocks = await fetch_commit_blocks(
-        tx, identity.namespace, note["head_commit_id"], note_id=note["note_id"]
-    )
-    if params.get("blocks") is not None and not params.get("ops"):
-        ops = [
+def _resolve_proposal_ops(params: dict):
+    has_blocks = params.get("blocks") is not None
+    has_ops = "ops" in params and params["ops"] is not None
+    if has_blocks and not has_ops:
+        return [
             dict(op="replace_all", blocks=normalize_blocks(params["blocks"]))
         ]
-    else:
-        ops = params.get("ops")
-    preview = apply_patch_ops(base_blocks, ops)
-    pid = f"prp_{uuid4().hex[:10]}"
-    now = ctx.clock()
+    return params.get("ops")
+
+
+async def _insert_proposal_row(tx, values: tuple) -> dict:
     async with tx.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             """
@@ -122,23 +134,70 @@ async def create_proposal(ctx, tx, identity, params: dict) -> dict:
             ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'open', %s, %s)
             RETURNING *
             """,
-            (
-                identity.namespace,
-                pid,
-                note["note_id"],
-                note["head_commit_id"],
-                resolve_author(identity, params),
-                str(params.get("message") or "Proposed edits"),
-                Jsonb(ops),
-                Jsonb(preview),
-                comment_id,
-                now,
-            ),
+            values,
         )
-        row = await cur.fetchone()
+        return await cur.fetchone()
+
+
+async def create_proposal(ctx, tx, identity, params: dict) -> dict:
+    ref = require_text(params.get("ref"), "INVALID_REF", "ref is required")
+    note = await resolve_note_or_fail(ctx, tx, identity, ref)
+    await check_note_acl(tx, identity, note, "propose")
+    req_base = params.get("base_commit_id")
+    if req_base is not None and req_base != note["head_commit_id"]:
+        raise RpcError(
+            409,
+            "COMMIT_CONFLICT",
+            f"Base commit {req_base} behind HEAD {note['head_commit_id']}",
+        )
+    comment_id = params.get("comment_id")
+    await _verify_comment_on_note(
+        tx, namespace=identity.namespace, note_id=note["note_id"],
+        comment_id=str(comment_id) if comment_id else None,
+    )
+    base_blocks = await fetch_commit_blocks(
+        tx, identity.namespace, note["head_commit_id"], note_id=note["note_id"]
+    )
+    ops = _resolve_proposal_ops(params)
+    stored = await dehydrate_blocks(
+        tx, identity.namespace, apply_patch_ops(base_blocks, ops)
+    )
+    pid = f"prp_{uuid4().hex[:10]}"
+    row = await _insert_proposal_row(
+        tx,
+        (
+            identity.namespace, pid, note["note_id"], note["head_commit_id"],
+            resolve_author(identity, params),
+            str(params.get("message") or "Proposed edits"),
+            Jsonb(ops), Jsonb(stored), comment_id, ctx.clock(),
+        ),
+    )
     prop = _serialize_proposal(row)
-    prop["diff"] = diff_blocks(base_blocks, preview)
+    prop["diff"] = diff_blocks(base_blocks, stored)
+    await _log_proposal_sync(
+        tx, namespace=identity.namespace, proposal_id=pid,
+        payload=dict(proposal_id=pid, note_id=note["note_id"], status="open"),
+    )
     return dict(proposal=prop)
+
+
+def _insert_new_picked(
+    merged: list[dict],
+    preview_tree: list[dict],
+    picked: set[str],
+    cur_ids: set[str],
+) -> list[dict]:
+    out = list(merged)
+    for idx, blk in enumerate(preview_tree):
+        if blk["id"] not in picked or blk["id"] in cur_ids:
+            continue
+        anchor_id = preview_tree[idx - 1]["id"] if idx > 0 else None
+        pos = next(
+            (i + 1 for i, b in enumerate(out) if b["id"] == anchor_id),
+            len(out),
+        )
+        out.insert(pos, blk)
+    return out
 
 
 def _select_merged_blocks(
@@ -162,10 +221,7 @@ def _select_merged_blocks(
         elif bid not in base_ids:
             merged.append(blk)
     cur_ids = {b["id"] for b in cur_blocks}
-    for blk in row["preview_tree"]:
-        if blk["id"] in picked and blk["id"] not in cur_ids:
-            merged.append(blk)
-    return merged
+    return _insert_new_picked(merged, row["preview_tree"], picked, cur_ids)
 
 
 async def _fetch_open_proposal(
@@ -185,11 +241,39 @@ async def _fetch_open_proposal(
         raise RpcError(404, PROPOSAL_NOT_OPEN, f"Open proposal {pid} missing")
     if expected_note and row["note_id"] != expected_note:
         raise RpcError(
-            422,
-            "PROPOSAL_NOTE_MISMATCH",
-            "Proposal belongs to a different note",
+            422, "PROPOSAL_NOTE_MISMATCH", "Proposal belongs to another note"
         )
     return row
+
+
+def _check_not_stale_replace_all(row: dict, note: dict, params: dict) -> None:
+    has_replace = any(
+        isinstance(op, dict) and op.get("op") == "replace_all"
+        for op in (row.get("ops") or [])
+    )
+    if (
+        has_replace
+        and row.get("base_commit_id") != note["head_commit_id"]
+        and not params.get("force")
+    ):
+        raise RpcError(
+            409,
+            "PROPOSAL_STALE",
+            "Proposal replaces entire document based on an older commit",
+        )
+
+
+async def _mark_proposal_merged(tx, *, namespace: str, pid: str, now) -> None:
+    cursor = await tx.execute(
+        """
+        UPDATE note_proposals SET status = 'merged', resolved_at = %s
+        WHERE namespace = %s AND proposal_id = %s AND status = 'open'
+        RETURNING proposal_id
+        """,
+        (now, namespace, pid),
+    )
+    if await cursor.fetchone() is None:
+        raise RpcError(404, PROPOSAL_NOT_OPEN, f"Open proposal {pid} missing")
 
 
 async def merge_proposal(ctx, tx, identity, params: dict) -> dict:
@@ -198,15 +282,14 @@ async def merge_proposal(ctx, tx, identity, params: dict) -> dict:
         params.get("proposal_id"), "INVALID_PROPOSAL", "proposal_id required"
     )
     row = await _fetch_open_proposal(
-        tx,
-        namespace=identity.namespace,
-        pid=pid,
+        tx, namespace=identity.namespace, pid=pid,
         expected_note=params.get("expected_note_id"),
     )
     note = await lock_note_for_update(
         tx, namespace=identity.namespace, note_id=row["note_id"]
     )
     enforce_write_policy(identity, note, params)
+    _check_not_stale_replace_all(row, note, params)
     cur_blocks = await fetch_commit_blocks(
         tx, identity.namespace, note["head_commit_id"], note_id=note["note_id"]
     )
@@ -214,28 +297,23 @@ async def merge_proposal(ctx, tx, identity, params: dict) -> dict:
         tx, identity.namespace, row["base_commit_id"], note_id=note["note_id"]
     )
     now = ctx.clock()
+    picked = params.get("selected_block_ids") or params.get("block_ids")
     req = CommitRequest(
         namespace=identity.namespace,
         note=note,
-        blocks=_select_merged_blocks(
-            cur_blocks, row, params.get("block_ids"), base_blocks
-        ),
+        blocks=_select_merged_blocks(cur_blocks, row, picked, base_blocks),
         author=row["author"],
         source=identity.source,
         message=row["message"] or f"Merge {pid}",
     )
     updated, commit_id = await commit_note_blocks(tx, req, now)
-    cursor = await tx.execute(
-        """
-        UPDATE note_proposals
-        SET status = 'merged', resolved_at = %s
-        WHERE namespace = %s AND proposal_id = %s AND status = 'open'
-        RETURNING proposal_id
-        """,
-        (now, identity.namespace, pid),
+    await _mark_proposal_merged(
+        tx, namespace=identity.namespace, pid=pid, now=now
     )
-    if await cursor.fetchone() is None:
-        raise RpcError(404, PROPOSAL_NOT_OPEN, f"Open proposal {pid} missing")
+    await _log_proposal_sync(
+        tx, namespace=identity.namespace, proposal_id=pid,
+        payload=dict(proposal_id=pid, note_id=note["note_id"], status="merged"),
+    )
     return dict(
         proposal_id=pid, status="merged", note=updated, commit_id=commit_id
     )
@@ -252,10 +330,15 @@ async def discard_proposal(ctx, tx, identity, params: dict) -> dict:
         UPDATE note_proposals
         SET status = 'discarded', resolved_at = %s
         WHERE namespace = %s AND proposal_id = %s AND status = 'open'
-        RETURNING proposal_id
+        RETURNING proposal_id, note_id
         """,
         (now, identity.namespace, pid),
     )
-    if await cursor.fetchone() is None:
+    row = await cursor.fetchone()
+    if row is None:
         raise RpcError(404, PROPOSAL_NOT_OPEN, f"Open proposal {pid} missing")
-    return dict(proposal_id=pid, status="discarded")
+    await _log_proposal_sync(
+        tx, namespace=identity.namespace, proposal_id=pid,
+        payload=dict(proposal_id=pid, note_id=row[1], status="discarded"),
+    )
+    return dict(proposal_id=pid, note_id=row[1], status="discarded")

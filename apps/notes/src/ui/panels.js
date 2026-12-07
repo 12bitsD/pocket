@@ -1,14 +1,58 @@
 import {
-  PDF_TEMPLATES,
-  PRESET_LIST,
-  THEME_LIST,
   diffBlockLists,
   escapeHtml,
-  searchNotes
+  renderInlineMarkdown
 } from '../domain/blocks.js';
 import { ICONS } from './icons.js';
+import { renderModal, renderSearchResults } from './modals.js';
 
-const ON_CLS = ' is-on';
+export { renderModal, renderSearchResults };
+
+const IS_AGENT_CLS = ' is-agent';
+
+const KIND_LABELS = Object.freeze({
+  heading: '标题',
+  paragraph: '段落',
+  quote: '引用',
+  callout: '提示框',
+  list: '清单',
+  code: '代码',
+  math: '公式',
+  table: '表格',
+  divider: '分隔线',
+  entry_stamp: '时间流',
+  media: '媒体',
+  pocket_ref: '关联',
+  html_canvas: 'HTML 画板',
+  diagram: 'Mermaid 图',
+  whiteboard: '自由白板'
+});
+
+const ANCHOR_LABELS = Object.freeze({
+  block_changed: '段落已修改',
+  relocated: '已重定位',
+  orphaned: '锚点已失效'
+});
+
+function shortTime(iso) {
+  if (!iso) {
+    return '';
+  }
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) {
+    return String(iso).slice(11, 16);
+  }
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function hasOpenProposal(proposals, propId) {
+  return Boolean(
+    propId &&
+      (proposals || []).some(
+        (p) => p.proposal_id === propId && p.status === 'open'
+      )
+  );
+}
 
 export function renderMarginComments(store) {
   if (!store.prefs.showComments) {
@@ -24,72 +68,127 @@ export function renderMarginComments(store) {
   if (list.length === 0) {
     return '';
   }
-  const cards = list.map((c) => renderCommentCard(c)).join('');
-  return `<aside class="margin-rail no-print"><div class="rail-kicker">MARGIN COMMENTS · ${list.length}</div>${cards}</aside>`;
+  const cards = list.map((c) => renderCommentCard(c, store)).join('');
+  return `<aside class="margin-rail no-print" aria-label="页边批注"><div class="rail-kicker">MARGIN COMMENTS · ${list.length}</div>${cards}</aside>`;
 }
 
-function renderCommentCard(cmt) {
+function renderCommentCard(cmt, store) {
   const cid = escapeHtml(cmt.comment_id);
   const resolved = cmt.status === 'resolved';
+  const isAgent = String(cmt.author || '').startsWith('@');
+  const anchorState = cmt.anchor_resolution?.state;
+  const anchorBadge = ANCHOR_LABELS[anchorState]
+    ? `<span class="cmt-anchor-tag">${ANCHOR_LABELS[anchorState]}</span>`
+    : '';
   const quote = cmt.quote_exact
     ? `<div class="cmt-quote">“${escapeHtml(cmt.quote_exact)}”</div>`
     : '';
   const replies = (cmt.replies || [])
-    .map(
-      (r) =>
-        `<div class="cmt-reply"><span class="cmt-author">${escapeHtml(r.author)}</span> ${escapeHtml(r.body)}</div>`
-    )
+    .map((r) => {
+      const rAgent = String(r.author || '').startsWith('@') ? IS_AGENT_CLS : '';
+      return (
+        `<div class="cmt-reply"><span class="cmt-author${rAgent}">` +
+        `${escapeHtml(r.author)}</span> <span class="cmt-time">` +
+        `${escapeHtml(shortTime(r.created_at))}</span> ` +
+        `${renderInlineMarkdown(r.body)}</div>`
+      );
+    })
     .join('');
-  let actionHtml = '<span class="policy-tag">已解决</span>';
+  let actionHtml = `<button type="button" class="mini-btn" data-reopen-comment="${cid}">重开</button>`;
   if (!resolved) {
-    actionHtml = cmt.proposal_id
+    actionHtml = hasOpenProposal(store.state.proposals, cmt.proposal_id)
       ? `<button type="button" class="mini-btn accent" data-resolve-comment="${cid}" data-merge-prop="${escapeHtml(cmt.proposal_id)}">采纳并解决</button>`
       : `<button type="button" class="mini-btn" data-resolve-comment="${cid}">解决</button>`;
   }
   const replyForm = resolved
     ? ''
-    : `<form class="cmt-reply-form" data-reply-form="${cid}"><input type="text" placeholder="回复或 @agent..." name="reply"></form>`;
+    : `<form class="cmt-reply-form" data-reply-form="${cid}"><input type="text" placeholder="回复或 @agent..." name="reply"><button type="submit" class="mini-btn">发送</button></form>`;
   return `
 <div class="cmt-card${resolved ? ' is-resolved' : ''}" data-comment-id="${cid}">
   <div class="cmt-head">
-    <span class="cmt-author">${escapeHtml(cmt.author)}</span>
+    <span><span class="cmt-author${isAgent ? IS_AGENT_CLS : ''}">${escapeHtml(cmt.author)}</span> <span class="cmt-time">${escapeHtml(shortTime(cmt.created_at))}</span></span>
     <div class="cmt-head-acts">${actionHtml}</div>
   </div>
+  ${anchorBadge}
   ${quote}
-  <p class="cmt-body">${escapeHtml(cmt.body)}</p>
+  <p class="cmt-body">${renderInlineMarkdown(cmt.body)}</p>
   ${replies}
   ${replyForm}
 </div>`;
+}
+
+function renderWordSpans(spans) {
+  return spans
+    .map((sp) => {
+      const txt = escapeHtml(sp.text || '');
+      if (sp.op === 'del') {
+        return `<span class="diff-del">${txt}</span>`;
+      }
+      if (sp.op === 'add') {
+        return `<span class="diff-add">${txt}</span>`;
+      }
+      return txt;
+    })
+    .join('');
+}
+
+function blockSummaryText(blk) {
+  return escapeHtml(blk?.summary || blk?.text || blk?.props?.title || '');
+}
+
+function renderDiffBody(d) {
+  if (Array.isArray(d.spans) && d.spans.length > 0) {
+    return renderWordSpans(d.spans);
+  }
+  if (d.op === 'modified' && d.before && d.after) {
+    return (
+      `<div class="diff-del">${blockSummaryText(d.before)}</div>` +
+      `<div class="diff-add">${blockSummaryText(d.after)}</div>`
+    );
+  }
+  if (d.op === 'moved') {
+    return `位置 #${Number(d.from_index) + 1} → #${Number(d.to_index) + 1}`;
+  }
+  return blockSummaryText(d.after || d.before);
 }
 
 function renderDiffItems(diffs) {
   if (diffs.length === 0) {
     return '<p class="muted-note">无块级变更。</p>';
   }
-  const opLabels = { added: '新增', removed: '删除', modified: '修改' };
+  const opLabels = {
+    added: '新增',
+    removed: '删除',
+    modified: '修改',
+    moved: '移动'
+  };
   return diffs
     .map((d) => {
       const blk = d.after || d.before || {};
       const label = opLabels[d.op] || '修改';
-      const txt = blk.summary || blk.text || blk.props?.title || '';
-      return `<div class="diff-item diff-${escapeHtml(d.op)}"><span class="diff-badge">${label} · ${escapeHtml(blk.kind || '')}</span><p>${escapeHtml(txt)}</p></div>`;
+      const kindLbl = KIND_LABELS[blk.kind] || blk.kind || '';
+      return `<div class="diff-item diff-${escapeHtml(d.op)}"><span class="diff-badge">${label}${kindLbl ? ` · ${escapeHtml(kindLbl)}` : ''}</span><p>${renderDiffBody(d)}</p></div>`;
     })
     .join('');
 }
 
-function renderCommitDiffs(note, activeId) {
+function renderCommitDiffs(note, activeId, store) {
   const cur = (note.commits || []).find((c) => c.commit_id === activeId);
   if (!cur) {
     return '<p class="muted-note">未选择版本。</p>';
   }
+  const cacheKey = `${note.note_id}:${activeId}`;
   if (!Array.isArray(cur.blocks)) {
-    return '<p class="muted-note">云端摘要版本（点击回滚将调用云端版本恢复）。</p>';
+    const cached = store.ui.cloudDiffCache.get(cacheKey);
+    if (cached) {
+      return renderDiffItems(cached);
+    }
+    return '<p class="muted-note">正在拉取云端块级 Diff...</p>';
   }
   const prev = cur.parent_commit_id
     ? (note.commits || []).find((c) => c.commit_id === cur.parent_commit_id)
     : null;
-  const diffs = diffBlockLists(prev?.blocks || [], cur.blocks);
-  return renderDiffItems(diffs);
+  return renderDiffItems(diffBlockLists(prev?.blocks || [], cur.blocks));
 }
 
 function sortCommitsDesc(commits) {
@@ -106,54 +205,88 @@ function renderHistoryBody(note, store) {
       const cid = escapeHtml(c.commit_id);
       const sel = c.commit_id === activeId ? ' is-selected' : '';
       const isAgent = String(c.author).startsWith('@');
-      return `<div class="commit-row${sel}" data-select-commit="${cid}"><div class="commit-top"><span class="commit-dot${isAgent ? ' is-agent' : ''}"></span><code>${escapeHtml(c.commit_id.slice(0, 8))}</code><span class="commit-author">${escapeHtml(c.author)}</span><button type="button" class="mini-btn" data-revert-commit="${cid}">回滚</button></div><div class="commit-msg">${escapeHtml(c.message)}</div></div>`;
+      const isHead = c.commit_id === note.head_commit_id;
+      const headTag = isHead ? '<span class="cmt-anchor-tag">HEAD</span>' : '';
+      const confirm = store.ui.pendingRevertId === c.commit_id;
+      const revBtn = isHead
+        ? ''
+        : `<button type="button" class="mini-btn${confirm ? ' accent' : ''}" data-revert-commit="${cid}">${confirm ? '确认回滚' : '回滚'}</button>`;
+      return (
+        `<div class="commit-row${sel}" role="button" tabindex="0" data-select-commit="${cid}">` +
+        `<div class="commit-top"><span class="commit-dot${isAgent ? IS_AGENT_CLS : ''}"></span>` +
+        `<code>${escapeHtml(c.commit_id.slice(0, 8))}</code>` +
+        `<span class="commit-author">${escapeHtml(c.author)}</span>` +
+        `<span class="cmt-time">${escapeHtml(shortTime(c.created_at))}</span>` +
+        `${headTag}${revBtn}</div>` +
+        `<div class="commit-msg">${escapeHtml(c.message)}</div></div>`
+      );
     })
     .join('');
-  return `<div class="commit-list">${rows}</div><div class="diff-section"><h4>块级 Diff</h4>${renderCommitDiffs(note, activeId)}</div>`;
+  return `<div class="commit-list">${rows}</div><div class="diff-section"><h4>块级 Diff</h4>${renderCommitDiffs(note, activeId, store)}</div>`;
 }
 
 function renderProposalsBody(note, store) {
-  const openProps = (store.state.proposals || []).filter(
-    (p) => p.note_id === note.note_id && p.status === 'open'
+  const filter = store.ui.proposalFilter || 'open';
+  const all = (store.state.proposals || []).filter(
+    (p) => p.note_id === note.note_id
   );
-  if (openProps.length === 0) {
-    return '<p class="muted-note">当前文档暂无待审提案。</p>';
+  const visible =
+    filter === 'all' ? all : all.filter((p) => p.status === 'open');
+  const tabs =
+    `<div class="chip-grid" style="margin-bottom:10px">` +
+    `<button type="button" class="chip-opt${filter === 'open' ? ' is-on' : ''}" data-proposal-filter="open">待审</button>` +
+    `<button type="button" class="chip-opt${filter === 'all' ? ' is-on' : ''}" data-proposal-filter="all">全部 (${all.length})</button></div>`;
+  if (visible.length === 0) {
+    return `${tabs}<p class="muted-note">当前筛选下暂无提案。</p>`;
   }
-  return openProps
+  const cards = visible
     .map((p) => {
       const pid = escapeHtml(p.proposal_id);
+      const stale =
+        p.base_commit_id &&
+        note.head_commit_id &&
+        p.base_commit_id !== note.head_commit_id
+          ? '<span class="cmt-anchor-tag">基于旧版本</span>'
+          : '';
       const target = p.preview_blocks || p.preview_tree || [];
       const diffs = p.diff || diffBlockLists(note.blocks || [], target);
+      const acts =
+        p.status === 'open'
+          ? `<button type="button" class="mini-btn accent" data-merge-proposal="${pid}">采纳</button>` +
+            `<button type="button" class="mini-btn" data-discard-proposal="${pid}">忽略</button>`
+          : `<span class="cmt-anchor-tag">${escapeHtml(p.status)}</span>`;
       return `
 <div class="cmt-card">
   <div class="cmt-head">
-    <span class="cmt-author">${escapeHtml(p.author)}</span>
-    <div class="cmt-head-acts">
-      <button type="button" class="mini-btn accent" data-merge-proposal="${pid}">采纳</button>
-      <button type="button" class="mini-btn" data-discard-proposal="${pid}">忽略</button>
-    </div>
+    <span class="cmt-author is-agent">${escapeHtml(p.author)}</span>
+    <div class="cmt-head-acts">${acts}</div>
   </div>
+  ${stale}
   <p class="cmt-body">${escapeHtml(p.message)}</p>
   <div class="diff-section">${renderDiffItems(diffs)}</div>
 </div>`;
     })
     .join('');
+  return `${tabs}${cards}`;
 }
 
 function renderCommentsDrawerBody(note, store) {
   const list = (store.state.comments || []).filter(
     (c) => c.note_id === note.note_id
   );
+  const quoteHint = store.ui.commentQuote
+    ? `<div class="cmt-quote">“${escapeHtml(store.ui.commentQuote)}”</div>`
+    : '';
   const targetHint = store.ui.commentBlockId
     ? `<p class="muted-note">正在批注块 <code>${escapeHtml(store.ui.commentBlockId)}</code></p>`
     : '';
   const cards =
     list.length === 0
       ? '<p class="muted-note">暂无批注，下方直接发起或点击段落右侧图标批注。</p>'
-      : list.map((c) => renderCommentCard(c)).join('');
+      : list.map((c) => renderCommentCard(c, store)).join('');
   return `
 <form class="new-cmt-form" id="new-comment-form">
-  ${targetHint}
+  ${targetHint}${quoteHint}
   <textarea name="body" rows="2" placeholder="写一条批注，输入 @work-agent 可唤起协作..."></textarea>
   <button type="submit" class="primary-btn">添加批注</button>
 </form>
@@ -182,119 +315,11 @@ export function renderDrawer(store) {
   }
   return `
 <div class="drawer-backdrop no-print" data-close-backdrop></div>
-<aside class="drawer-panel no-print">
+<aside class="drawer-panel no-print" role="dialog" aria-modal="true" aria-label="${titles[kind] || '文档批注'}">
   <div class="drawer-head">
     <strong>${titles[kind] || '文档批注'}</strong>
-    <button type="button" class="icon-btn" data-close-overlay>${ICONS.close}</button>
+    <button type="button" class="icon-btn" data-close-overlay aria-label="关闭">${ICONS.close}</button>
   </div>
   <div class="drawer-body">${body}</div>
 </aside>`;
-}
-
-export function renderSearchResults(store) {
-  const matches = searchNotes(store.state.notes, store.ui.searchQuery);
-  const rows = matches
-    .map(
-      (n) =>
-        `<button type="button" class="cmd-row" data-open-note="${escapeHtml(n.note_id)}">` +
-        `<span class="cmd-kind">${n.kind === 'record' ? 'REC' : 'DOC'}</span>` +
-        `<span>${escapeHtml(n.title)}</span></button>`
-    )
-    .join('');
-  return rows || '<p class="muted-note">无匹配文档</p>';
-}
-
-export function renderModal(store) {
-  const modal = store.ui.modal;
-  if (!modal) {
-    return '';
-  }
-  const map = {
-    search: renderSearchModal,
-    theme: renderThemeModal,
-    pdf: renderPdfModal,
-    cloud: renderCloudModal
-  };
-  const fn = map[modal];
-  if (!fn) {
-    return '';
-  }
-  return `
-<div class="modal-backdrop no-print" data-close-backdrop>
-  <div class="modal-card" role="dialog" aria-modal="true">
-    ${fn(store)}
-  </div>
-</div>`;
-}
-
-function renderSearchModal(store) {
-  return `
-<div class="modal-head"><strong>全局搜索与命令</strong><button type="button" class="icon-btn" data-close-overlay>${ICONS.close}</button></div>
-<input id="global-search-input" class="modal-input" type="search" value="${escapeHtml(store.ui.searchQuery)}" placeholder="搜标题、正文、画板摘要或标签...">
-<div class="cmd-list">${renderSearchResults(store)}</div>`;
-}
-
-function optChip(isOn, attrs, label) {
-  return `<button type="button" class="chip-opt${isOn ? ON_CLS : ''}" ${attrs}>${label}</button>`;
-}
-
-function renderThemeModal(store) {
-  const p = store.prefs;
-  const themes = THEME_LIST.map((t) =>
-    optChip(p.theme === t.id, `data-set-pref="theme:${t.id}"`, t.label)
-  ).join('');
-  const presets = PRESET_LIST.map((x) =>
-    optChip(p.preset === x.id, `data-set-pref="preset:${x.id}"`, x.label)
-  ).join('');
-  const fonts =
-    optChip(p.font === 'sans', 'data-set-pref="font:sans"', '无衬线 Sans') +
-    optChip(p.font === 'serif', 'data-set-pref="font:serif"', '论文衬线 Serif');
-  const measures = [
-    optChip(
-      p.measure === 'narrow',
-      'data-set-pref="measure:narrow"',
-      '60ch 窄栏'
-    ),
-    optChip(
-      p.measure === 'balanced',
-      'data-set-pref="measure:balanced"',
-      '68ch 论文'
-    ),
-    optChip(p.measure === 'wide', 'data-set-pref="measure:wide"', '76ch 宽栏'),
-    optChip(p.numbered, 'data-toggle-numbered', '章节自动编号')
-  ].join('');
-  return `
-<div class="modal-head"><strong>阅读主题与论文排版</strong><button type="button" class="icon-btn" data-close-overlay>${ICONS.close}</button></div>
-<div class="pref-group"><label>纸面色彩主题</label><div class="chip-grid">${themes}</div></div>
-<div class="pref-group"><label>排版预设</label><div class="chip-grid">${presets}</div></div>
-<div class="pref-group"><label>正文字体</label><div class="chip-grid">${fonts}</div></div>
-<div class="pref-group"><label>列宽与章节编号</label><div class="chip-grid">${measures}</div></div>`;
-}
-
-function renderPdfModal(store) {
-  const opts = PDF_TEMPLATES.map(
-    (tpl) =>
-      `<button type="button" class="pdf-tpl-card${store.prefs.pdfTemplate === tpl.id ? ON_CLS : ''}" data-set-pref="pdfTemplate:${tpl.id}"><strong>${tpl.label}</strong><span>${tpl.desc}</span></button>`
-  ).join('');
-  return `
-<div class="modal-head"><strong>多模板 PDF / 文档导出</strong><button type="button" class="icon-btn" data-close-overlay>${ICONS.close}</button></div>
-<div class="pdf-grid">${opts}</div>
-<div class="modal-foot">
-  <button type="button" class="mini-btn" data-export-md>导出 Markdown</button>
-  <button type="button" class="mini-btn" data-export-git>导出 Git 历史 JSON</button>
-  <button type="button" class="primary-btn" data-trigger-print>按模板打印 / 存为 PDF</button>
-</div>`;
-}
-
-function renderCloudModal(store) {
-  return `
-<div class="modal-head"><strong>连接 Pocket Cloud</strong><button type="button" class="icon-btn" data-close-overlay>${ICONS.close}</button></div>
-<form id="cloud-connect-form" class="cloud-form">
-  <label>服务地址<input name="baseUrl" type="url" value="${escapeHtml(store.cloud.baseUrl)}" placeholder="https://pocket.example.com"></label>
-  <label>Namespace<input name="namespace" type="text" value="${escapeHtml(store.cloud.namespace)}" placeholder="default"></label>
-  <label>Token（可选）<input name="token" type="password" value="${escapeHtml(store.cloud.token)}" placeholder="pck_..."></label>
-  <div class="modal-foot">
-    <button type="submit" class="primary-btn">保存并同步</button>
-  </div>
-</form>`;
 }

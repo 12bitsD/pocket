@@ -1,4 +1,6 @@
+from contextlib import suppress
 import json
+import os
 from pathlib import Path
 import re
 
@@ -15,7 +17,7 @@ META_FILE = ".pocket-note.json"
 PRESERVED_KINDS = frozenset(
     {"callout", "entry_stamp", "table", "media", "pocket_ref"}
 )
-CALLOUT_PREFIX_RE = re.compile(r"^\[![A-Z]+\]\s*")
+CALLOUT_PREFIX_RE = re.compile(r"^\[!([A-Za-z]+)\]\s*")
 STAMP_PREFIX_RE = re.compile(r"^\*\*[^*]*\*\*\s*`[^`]*`\s*")
 EMPTY_PLACEHOLDER_RE = re.compile(r"^\[(media|pocket_ref)\s+[a-zA-Z0-9_-]+\]$")
 
@@ -27,14 +29,28 @@ def read_text_file(path_str: str) -> str:
         raise CliError(f"Cannot read file {path_str}: {exc}") from exc
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except (OSError, ValueError):
+        with suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        raise
+
+
 def _safe_asset_path(
     base_dir: Path, *, subdir: str, bid: str, ext: str
 ) -> Path:
     if not BLOCK_ID_RE.fullmatch(str(bid)):
         raise CliError(f"Unsafe block id for asset path: {bid}")
+    base_resolved = base_dir.resolve()
     root = (base_dir / subdir).resolve()
     target = (root / f"{bid}{ext}").resolve()
     try:
+        root.relative_to(base_resolved)
         target.relative_to(root)
     except ValueError as exc:
         raise CliError(f"Asset path escapes directory: {bid}") from exc
@@ -51,6 +67,20 @@ def _asset_spec(kind: str) -> tuple[str, str] | None:
     return None
 
 
+def _build_blocks_meta(blocks: list[dict]) -> dict:
+    return {
+        b["id"]: {
+            "kind": b["kind"],
+            "width": b.get("width", "body"),
+            "text": b.get("text", ""),
+            "caption": b.get("caption", ""),
+            "summary": b.get("summary", ""),
+            "props": b.get("props", {}),
+        }
+        for b in blocks
+    }
+
+
 def _write_blob_assets(out_dir: Path, blocks: list[dict]) -> list[str]:
     exported: list[str] = []
     for blk in blocks:
@@ -62,8 +92,7 @@ def _write_blob_assets(out_dir: Path, blocks: list[dict]) -> list[str]:
         target = _safe_asset_path(
             out_dir, subdir=spec[0], bid=blk["id"], ext=spec[1]
         )
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(blk["content"], encoding="utf-8")
+        _atomic_write_text(target, blk["content"])
         exported.append(str(target))
     return exported
 
@@ -74,9 +103,8 @@ def write_pull_dir(out_dir: Path, payload: dict) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     exported = _write_blob_assets(out_dir, blocks)
     index_path = out_dir / "index.md"
-    index_path.write_text(
-        render_read_markdown(note, blocks, with_anchors=True),
-        encoding="utf-8",
+    _atomic_write_text(
+        index_path, render_read_markdown(note, blocks, with_anchors=True)
     )
     push_ref = (
         note.get("anchor_date")
@@ -88,21 +116,11 @@ def write_pull_dir(out_dir: Path, payload: dict) -> dict:
         ref=push_ref,
         title=note["title"],
         base_commit_id=note.get("head_commit_id"),
-        blocks_meta={
-            b["id"]: {
-                "kind": b["kind"],
-                "width": b.get("width", "body"),
-                "text": b.get("text", ""),
-                "caption": b.get("caption", ""),
-                "summary": b.get("summary", ""),
-                "props": b.get("props", {}),
-            }
-            for b in blocks
-        },
+        blocks_meta=_build_blocks_meta(blocks),
     )
-    (out_dir / META_FILE).write_text(
+    _atomic_write_text(
+        out_dir / META_FILE,
         json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
     )
     return dict(
         note_id=note["note_id"],
@@ -152,12 +170,26 @@ def _restore_pulled_block(blk: dict, bmeta: dict, src_dir: Path) -> dict:
         out["props"] = dict(saved.get("props", {}))
         raw_text = str(out.get("text", ""))
         if kind == "callout":
-            out["text"] = CALLOUT_PREFIX_RE.sub("", raw_text, count=1)
+            match = CALLOUT_PREFIX_RE.match(raw_text)
+            if match:
+                out["props"]["tone"] = match.group(1).lower()
+                out["text"] = raw_text[match.end() :]
         elif kind == "entry_stamp":
             out["text"] = STAMP_PREFIX_RE.sub("", raw_text, count=1)
         elif EMPTY_PLACEHOLDER_RE.fullmatch(raw_text.strip()):
             out["text"] = saved.get("text", "")
     return out
+
+
+def _strip_pulled_header(lines: list[str]) -> list[str]:
+    if not lines or not lines[0].startswith("# "):
+        return lines
+    idx = 1
+    while idx < len(lines) and not lines[idx].strip():
+        idx += 1
+    if idx < len(lines) and lines[idx].strip().startswith("<!-- note_id:"):
+        return lines[idx + 1 :]
+    return lines
 
 
 def read_push_dir(src_dir: Path) -> tuple[dict, list[dict]]:
@@ -169,21 +201,24 @@ def read_push_dir(src_dir: Path) -> tuple[dict, list[dict]]:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise CliError(f"Invalid {META_FILE}: {exc}") from exc
-    lines = read_text_file(str(index_path)).splitlines()
-    if lines and lines[0].startswith("# "):
-        lines = lines[1:]
-    while lines and not lines[0].strip():
-        lines = lines[1:]
-    if lines and lines[0].strip().startswith("<!-- note_id:"):
-        lines = lines[1:]
+    if not isinstance(meta, dict) or not (
+        meta.get("ref") or meta.get("note_id")
+    ):
+        raise CliError(f"Invalid {META_FILE}: missing note_id/ref")
+    lines = _strip_pulled_header(read_text_file(str(index_path)).splitlines())
     blocks = markdown_to_blocks("\n".join(lines))
-    bmeta = meta.get("blocks_meta", dict())
+    raw_bmeta = meta.get("blocks_meta")
+    bmeta = raw_bmeta if isinstance(raw_bmeta, dict) else dict()
     restored = [_restore_pulled_block(blk, bmeta, src_dir) for blk in blocks]
     return meta, restored
 
 
 def update_pull_meta(
-    src_dir: Path, *, note_id: str, commit_id: str | None
+    src_dir: Path,
+    *,
+    note_id: str,
+    commit_id: str | None,
+    blocks: list[dict] | None = None,
 ) -> None:
     meta_path = src_dir / META_FILE
     if not meta_path.is_file():
@@ -196,7 +231,8 @@ def update_pull_meta(
     meta["ref"] = note_id
     if commit_id:
         meta["base_commit_id"] = commit_id
-    meta_path.write_text(
-        json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
+    if blocks is not None:
+        meta["blocks_meta"] = _build_blocks_meta(blocks)
+    _atomic_write_text(
+        meta_path, json.dumps(meta, ensure_ascii=False, indent=2) + "\n"
     )

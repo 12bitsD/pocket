@@ -4,6 +4,8 @@ export function buildCommentRecord({
   noteId,
   blockId = null,
   quote = '',
+  quotePrefix = '',
+  quoteSuffix = '',
   body,
   author = 'me'
 }) {
@@ -23,6 +25,8 @@ export function buildCommentRecord({
     anchor_kind: anchorKind,
     block_id: blockId,
     quote_exact: quote,
+    quote_prefix: quotePrefix,
+    quote_suffix: quoteSuffix,
     author,
     body: clean,
     status: 'open',
@@ -45,34 +49,50 @@ export function buildReplyRecord(body, author = 'me') {
   };
 }
 
-function attachCommentReplies(roots, byId, flatComments) {
-  for (const raw of flatComments || []) {
+function findRootComment(startId, byId) {
+  let cur = byId.get(startId);
+  const seen = new Set();
+  while (cur && cur.parent_comment_id && !seen.has(cur.comment_id)) {
+    seen.add(cur.comment_id);
+    const parent = byId.get(cur.parent_comment_id);
+    if (!parent) {
+      break;
+    }
+    cur = parent;
+  }
+  return cur || null;
+}
+
+function attachFlatReplies(all, byId, rootMap) {
+  for (const raw of all) {
     if (!raw.parent_comment_id) {
       continue;
     }
-    const parent = byId.get(raw.parent_comment_id);
-    if (!parent) {
-      roots.push({ ...raw, replies: [] });
+    const rootRaw = findRootComment(raw.parent_comment_id, byId);
+    const rootNode = rootRaw ? rootMap.get(rootRaw.comment_id) : null;
+    if (!rootNode) {
       continue;
     }
-    parent.replies.push(raw);
-    if (raw.proposal_id && !parent.proposal_id) {
-      parent.proposal_id = raw.proposal_id;
+    rootNode.replies.push(raw);
+    if (raw.proposal_id && !rootNode.proposal_id) {
+      rootNode.proposal_id = raw.proposal_id;
     }
   }
 }
 
 export function groupFlatComments(flatComments) {
+  const all = flatComments || [];
+  const byId = new Map(all.map((c) => [c.comment_id, c]));
   const roots = [];
-  const byId = new Map();
-  for (const raw of flatComments || []) {
-    if (!raw.parent_comment_id) {
+  const rootMap = new Map();
+  for (const raw of all) {
+    if (!raw.parent_comment_id || !byId.has(raw.parent_comment_id)) {
       const node = { ...raw, replies: [...(raw.replies || [])] };
       roots.push(node);
-      byId.set(node.comment_id, node);
+      rootMap.set(node.comment_id, node);
     }
   }
-  attachCommentReplies(roots, byId, flatComments);
+  attachFlatReplies(all, byId, rootMap);
   return roots;
 }
 
@@ -163,13 +183,23 @@ export function createInitialUiState() {
   return {
     editingBlockId: null,
     commentBlockId: null,
+    commentQuote: '',
     drawer: null,
     modal: null,
+    sidebarOpen: false,
+    isRecording: false,
     searchQuery: '',
+    searchIndex: 0,
     diffCommitId: null,
+    pendingRevertId: null,
+    proposalFilter: 'open',
+    selectedWbNode: null,
+    wbRenameTarget: null,
+    cloudDiffCache: new Map(),
     rawBlockIds: new Set(),
     fullscreenBlockId: null,
-    toast: null
+    toast: null,
+    lastUndo: null
   };
 }
 
@@ -206,18 +236,24 @@ export function findOpenProposalTarget(state, proposalId) {
 export function buildCommentAddPayload(cmt) {
   return {
     ref: cmt.note_id,
+    anchor_kind: cmt.anchor_kind || 'doc',
     block_id: cmt.block_id,
-    quote: cmt.quote_exact,
+    quote_exact: cmt.quote_exact || '',
+    quote_prefix: cmt.quote_prefix || '',
+    quote_suffix: cmt.quote_suffix || '',
     body: cmt.body
   };
 }
 
 export function buildExtractedDocPlan(blk) {
-  const title = String(blk.text || '提炼文档').slice(0, 28);
-  const init = [
-    { id: uid('blk'), kind: 'paragraph', width: 'body', text: blk.text }
-  ];
-  return { title, collection: '从记录提炼', init };
+  const seedTitle = blk.text || blk.summary || blk.props?.title || '提炼文档';
+  const title = String(seedTitle).replace(/\s+/g, ' ').trim().slice(0, 28);
+  const cloned = {
+    ...structuredClone(blk),
+    id: uid('blk'),
+    kind: blk.kind === 'entry_stamp' ? 'paragraph' : blk.kind
+  };
+  return { title, collection: '从记录提炼', init: [cloned] };
 }
 
 export function withAppendedCommit(note, message, author = 'me', limit = 30) {

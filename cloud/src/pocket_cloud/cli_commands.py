@@ -44,6 +44,18 @@ CURATED_COLUMNS = (
             "result_summary",
         ),
     ),
+    (
+        "notes",
+        (
+            "note_id",
+            "kind",
+            "slug",
+            "title",
+            "collection",
+            "write_policy",
+            "updated_at",
+        ),
+    ),
 )
 
 

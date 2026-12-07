@@ -42,6 +42,14 @@ CREATE INDEX idx_notes_ns_list
     ON notes (namespace, kind, pinned DESC, updated_at DESC, note_id ASC)
     WHERE deleted_at IS NULL;
 
+CREATE INDEX idx_notes_ns_collection
+    ON notes (namespace, collection)
+    WHERE deleted_at IS NULL;
+
+CREATE INDEX idx_notes_ns_tags
+    ON notes USING GIN (tags)
+    WHERE deleted_at IS NULL;
+
 CREATE TABLE note_blobs (
     namespace TEXT NOT NULL DEFAULT 'default',
     blob_hash TEXT NOT NULL,
@@ -128,6 +136,13 @@ CREATE TABLE note_comments (
 CREATE INDEX idx_note_comments_ns_note
     ON note_comments (namespace, note_id, status, created_at ASC);
 
+CREATE INDEX idx_note_comments_ns_open
+    ON note_comments (namespace, status, created_at DESC);
+
+CREATE INDEX idx_note_comments_ns_parent
+    ON note_comments (namespace, parent_comment_id)
+    WHERE parent_comment_id IS NOT NULL;
+
 CREATE TABLE note_acl (
     namespace TEXT NOT NULL DEFAULT 'default',
     acl_id TEXT NOT NULL,
@@ -163,6 +178,13 @@ CREATE TABLE note_assets (
     CHECK (namespace ~ '^[a-z0-9][a-z0-9_-]{0,31}$')
 );
 
+CREATE INDEX idx_note_assets_ns_sha
+    ON note_assets (namespace, sha256);
+
+CREATE INDEX idx_note_assets_ns_pending
+    ON note_assets (namespace, created_at DESC)
+    WHERE transcript_status = 'pending';
+
 CREATE TABLE entity_links (
     namespace TEXT NOT NULL DEFAULT 'default',
     src_kind TEXT NOT NULL
@@ -174,7 +196,8 @@ CREATE TABLE entity_links (
     relation TEXT NOT NULL DEFAULT 'related',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (namespace, src_kind, src_id, dst_kind, dst_id, relation),
-    CHECK (namespace ~ '^[a-z0-9][a-z0-9_-]{0,31}$')
+    CHECK (namespace ~ '^[a-z0-9][a-z0-9_-]{0,31}$'),
+    CHECK (NOT (src_kind = dst_kind AND src_id = dst_id))
 );
 
 CREATE INDEX idx_entity_links_ns_dst

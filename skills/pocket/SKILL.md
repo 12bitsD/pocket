@@ -44,9 +44,9 @@ Semantic `<ref>` accepts: `today`, `yesterday`, `YYYY-MM-DD`, short `note_id`, o
    pocket note append today --html ./brief.html --title "Daily Brief" --width wide \
      --summary "3 market updates and 2 action items" -m "Deliver daily brief"
    ```
-3. **Whiteboard from semantic DSL** (auto-lays out nodes/edges into Pocket-styled Excalidraw JSON):
+3. **Whiteboard from semantic DSL** (auto-lays out nodes/edges into Pocket-styled Excalidraw JSON — pass `.json` for zero-dependency `.pyz` compatibility):
    ```bash
-   pocket note append doc_7f3a --board-dsl ./arch.yaml --title "System Topology" -m "Add architecture board"
+   pocket note append doc_7f3a --board-dsl ./arch.json --title "System Topology" -m "Add architecture board"
    ```
 4. **Surgical edits on long docs** (best for Coding Agents):
    ```bash
@@ -78,12 +78,12 @@ If `pocket` CLI is unavailable in your environment, use the built-in Agent HTTP 
 
 - `GET /v1/agent/guide` — Live concise Markdown guide
 - `GET /v1/agent/context/today` — Today's full context (`Accept: text/markdown` or JSON)
-- `GET /v1/notes?q=...` — Search notes
-- `GET /v1/notes/{ref}?view=outline|read|raw&block=...` (`Accept: text/markdown`)
-- `POST /v1/notes/{ref}/append` (`Content-Type: text/markdown`, `text/html`, or JSON)
+- `GET /v1/notes?q=...&limit=50` — Search notes
+- `GET /v1/notes/{ref}?view=outline|read|raw&block=...&commit_id=...` (`Accept: text/markdown`)
+- `POST /v1/notes/{ref}/append` (`Content-Type: text/markdown`, `text/html` with optional `X-Pocket-Title`/`X-Pocket-Summary`/`X-Pocket-Width`, or JSON)
 - `POST /v1/notes/{ref}/patch` / `POST /v1/notes/{ref}/proposals`
 - `GET /v1/notes/{ref}/comments` / `POST /v1/notes/{ref}/comments` / `POST /v1/comments/{id}/reply`
 
 ## 5. MCP Stdio Server (Claude Desktop / Cursor / IDE)
 
-Run `pocket mcp` (after `pocket connect <namespace>`) to expose native MCP tools (`pocket_context_today`, `pocket_note_search`, `pocket_note_read`, `pocket_note_append`, `pocket_note_patch`, `pocket_note_propose`, `pocket_comment_add`, `pocket_comment_reply`).
+Run `pocket mcp` (after `pocket connect <namespace>`) to expose native MCP tools (`pocket_context_today`, `pocket_note_search`, `pocket_note_read`, `pocket_note_create`, `pocket_note_append`, `pocket_note_patch`, `pocket_note_history`, `pocket_note_propose`, `pocket_proposal_list`, `pocket_comment_list`, `pocket_comment_add`, `pocket_comment_reply`).

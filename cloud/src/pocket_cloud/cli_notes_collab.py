@@ -1,4 +1,5 @@
 import json
+import sys
 
 from .cli_notes_sync import (
     read_push_dir,
@@ -8,6 +9,8 @@ from .cli_notes_sync import (
 )
 from .cli_profile import active_profile
 from .errors import CliError
+
+FLAG_AUTHOR = "--author"
 
 __all__ = [
     "_author",
@@ -23,11 +26,18 @@ __all__ = [
 def _author(rt, explicit: str | None = None) -> str:
     if explicit:
         return explicit
-    return active_profile(rt.env).get("author", "me")
+    return (
+        rt.env.get("POCKET_AUTHOR")
+        or active_profile(rt.env).get("author", "me")
+    )
 
 
 def _load_json_or_yaml(path_str: str, *, allow_list: bool = False):
-    raw = read_text_file(path_str)
+    raw = (
+        sys.stdin.read()
+        if path_str == "-"
+        else read_text_file(path_str)
+    )
     try:
         loaded = json.loads(raw)
     except ValueError:
@@ -48,7 +58,7 @@ def _load_json_or_yaml(path_str: str, *, allow_list: bool = False):
     return loaded
 
 
-def add_collab_note_parsers(note_sub, json_parent) -> None:
+def _add_proposal_parsers(note_sub, json_parent) -> None:
     prop = note_sub.add_parser("proposal").add_subparsers(
         dest="sub_action", required=True
     )
@@ -59,18 +69,24 @@ def add_collab_note_parsers(note_sub, json_parent) -> None:
 
     pm = prop.add_parser("merge", parents=[json_parent])
     pm.add_argument("proposal_id")
+    pm.add_argument("--blocks", dest="selected_blocks", default=None)
+    pm.add_argument(FLAG_AUTHOR, default=None)
     pm.set_defaults(handler=handle_proposal_merge)
 
     pd = prop.add_parser("discard", parents=[json_parent])
     pd.add_argument("proposal_id")
+    pd.add_argument(FLAG_AUTHOR, default=None)
     pd.set_defaults(handler=handle_proposal_discard)
 
+
+def _add_comment_parsers(note_sub, json_parent) -> None:
     cmt = note_sub.add_parser("comment").add_subparsers(
         dest="sub_action", required=True
     )
     cl = cmt.add_parser("list", parents=[json_parent])
     cl.add_argument("ref", nargs="?", default=None)
     cl.add_argument("--mention", default=None)
+    cl.add_argument("--status", choices=["open", "resolved"], default=None)
     cl.add_argument("--unresolved", action="store_true")
     cl.set_defaults(handler=handle_comment_list)
 
@@ -79,21 +95,27 @@ def add_collab_note_parsers(note_sub, json_parent) -> None:
     ca.add_argument("body")
     ca.add_argument("--block", dest="block_id", default=None)
     ca.add_argument("--quote", default="")
-    ca.add_argument("--author", default=None)
+    ca.add_argument(FLAG_AUTHOR, default=None)
     ca.set_defaults(handler=handle_comment_add)
 
     cr = cmt.add_parser("reply", parents=[json_parent])
     cr.add_argument("comment_id")
     cr.add_argument("body")
     cr.add_argument("--propose", dest="propose_file", default=None)
-    cr.add_argument("--author", default=None)
+    cr.add_argument(FLAG_AUTHOR, default=None)
     cr.set_defaults(handler=handle_comment_reply)
 
     crs = cmt.add_parser("resolve", parents=[json_parent])
     crs.add_argument("comment_id")
     crs.add_argument("--merge-proposal", dest="merge_proposal_id", default=None)
+    crs.add_argument("--reopen", action="store_true")
+    crs.add_argument(FLAG_AUTHOR, default=None)
     crs.set_defaults(handler=handle_comment_resolve)
 
+
+def add_collab_note_parsers(note_sub, json_parent) -> None:
+    _add_proposal_parsers(note_sub, json_parent)
+    _add_comment_parsers(note_sub, json_parent)
     lk = note_sub.add_parser("link", parents=[json_parent])
     lk.add_argument("src_kind")
     lk.add_argument("src_id")
@@ -111,17 +133,22 @@ async def handle_proposal_list(args, rt) -> dict:
 
 
 async def handle_proposal_merge(args, rt) -> dict:
-    return await rt.rpc.call(
-        "proposal.merge",
-        dict(proposal_id=args.proposal_id, author=_author(rt)),
-        rt.new_request_id(),
+    params: dict = dict(
+        proposal_id=args.proposal_id, author=_author(rt, args.author)
     )
+    if args.selected_blocks:
+        ids = [
+            b.strip() for b in args.selected_blocks.split(",") if b.strip()
+        ]
+        if ids:
+            params["selected_block_ids"] = ids
+    return await rt.rpc.call("proposal.merge", params, rt.new_request_id())
 
 
 async def handle_proposal_discard(args, rt) -> dict:
     return await rt.rpc.call(
         "proposal.discard",
-        dict(proposal_id=args.proposal_id, author=_author(rt)),
+        dict(proposal_id=args.proposal_id, author=_author(rt, args.author)),
         rt.new_request_id(),
     )
 
@@ -132,7 +159,9 @@ async def handle_comment_list(args, rt) -> dict:
         params["ref"] = args.ref
     if args.mention:
         params["mention"] = args.mention
-    if args.unresolved:
+    if args.status:
+        params["status"] = args.status
+    elif args.unresolved:
         params["status"] = "open"
     return await rt.rpc.call("comment.list", params)
 
@@ -169,8 +198,11 @@ async def handle_comment_reply(args, rt) -> dict:
 
 
 async def handle_comment_resolve(args, rt) -> dict:
+    status = "open" if getattr(args, "reopen", False) else "resolved"
     params = dict(
-        comment_id=args.comment_id, status="resolved", author=_author(rt)
+        comment_id=args.comment_id,
+        status=status,
+        author=_author(rt, args.author),
     )
     if args.merge_proposal_id:
         params["merge_proposal_id"] = args.merge_proposal_id

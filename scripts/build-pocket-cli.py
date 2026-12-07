@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
@@ -23,9 +24,9 @@ CLI_MODULES = (
     "cli_sync.py",
     "errors.py",
     "mcp_server.py",
+    "mcp_tools.py",
     "namespace.py",
     "notes_blocks.py",
-    "notes_diff.py",
     "notes_dsl.py",
     "notes_views.py",
     "qr_util.py",
@@ -36,7 +37,12 @@ CLI_MODULES = (
 def bake_defaults(target_file: Path, server_url: str) -> None:
     clean = server_url.strip().rstrip("/")
     parsed = urlsplit(clean)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.netloc
+        or parsed.query
+        or parsed.fragment
+    ):
         raise ValueError(f"Invalid server URL (expected http/https): {clean}")
     text = target_file.read_text(encoding="utf-8")
     marker = 'BAKED_SERVER_URL = ""'
@@ -70,7 +76,9 @@ def build_zipapp(*, root_dir: Path, server_url: str, output: Path) -> Path:
             target=output,
             interpreter="/usr/bin/env python3",
             main="pocket_cloud.cli:main",
+            compressed=True,
         )
+        os.chmod(output, 0o755)
     return output
 
 
@@ -82,8 +90,12 @@ def main() -> None:
     )
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
+    out_path = Path(args.out)
+    resolved_out = (
+        out_path if out_path.is_absolute() else (Path.cwd() / out_path)
+    )
     out = build_zipapp(
-        root_dir=root, server_url=args.url, output=root / args.out
+        root_dir=root, server_url=args.url, output=resolved_out
     )
     print(f"Built pocket CLI -> {out} (default URL: {args.url})")
 

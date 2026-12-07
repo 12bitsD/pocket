@@ -15,21 +15,13 @@ from .notes_blocks import (
 from .notes_views import extract_search_text
 from .sync_log import log_upsert
 
-__all__ = [
-    "CommitRequest",
-    "check_note_acl",
-    "commit_note_blocks",
-    "dehydrate_blocks",
-    "enforce_write_policy",
-    "ensure_daily_record",
-    "fetch_commit_blocks",
-    "fetch_note_by_ref",
-    "hydrate_blocks",
-    "lock_note_for_update",
-    "parse_semantic_date",
-    "serialize_note_row",
+__all__ = (
+    "CommitRequest", "check_note_acl", "commit_note_blocks",
+    "dehydrate_blocks", "enforce_write_policy", "ensure_daily_record",
+    "fetch_commit_blocks", "fetch_note_by_ref", "hydrate_blocks",
+    "lock_note_for_update", "parse_semantic_date", "serialize_note_row",
     "store_blob",
-]
+)
 
 ISO_DATE_LEN = 10
 
@@ -63,22 +55,48 @@ async def store_blob(
     return digest
 
 
+async def _verify_blob_hashes(
+    tx, namespace: str, hashes: set[str]
+) -> None:
+    if not hashes:
+        return
+    cursor = await tx.execute(
+        """
+        SELECT blob_hash FROM note_blobs
+        WHERE namespace = %s AND blob_hash = ANY(%s)
+        """,
+        (namespace, sorted(hashes)),
+    )
+    found = {row[0] for row in await cursor.fetchall()}
+    missing = hashes - found
+    if missing:
+        raise RpcError(
+            422,
+            "INVALID_BLOB_HASH",
+            f"Unknown blob_hash in namespace: {sorted(missing)[0]}",
+        )
+
+
 async def dehydrate_blocks(
     tx, namespace: str, blocks: list[dict]
 ) -> list[dict]:
     stored: list[dict] = []
+    referenced: set[str] = set()
     for raw in blocks:
         blk = dict(raw)
         props = dict(blk.get("props") or dict())
         raw_content = blk.pop("content", None)
-        if blk["kind"] in BLOB_BLOCK_KINDS and raw_content is not None:
-            blob_kind = BLOB_KIND_MAP[blk["kind"]]
-            digest = await store_blob(
-                tx, namespace=namespace, kind=blob_kind, content=raw_content
-            )
-            props["blob_hash"] = digest
+        if blk["kind"] in BLOB_BLOCK_KINDS:
+            if raw_content is not None:
+                blob_kind = BLOB_KIND_MAP[blk["kind"]]
+                props["blob_hash"] = await store_blob(
+                    tx, namespace=namespace, kind=blob_kind, content=raw_content
+                )
+            elif props.get("blob_hash"):
+                referenced.add(str(props["blob_hash"]))
         blk["props"] = props
         stored.append(blk)
+    await _verify_blob_hashes(tx, namespace, referenced)
     return stored
 
 
@@ -99,21 +117,23 @@ async def load_blobs_map(
     return {row[0]: row[1] for row in rows}
 
 
+def _block_blob_hash(blk: dict, block_id: str | None) -> str | None:
+    if block_id is not None and blk["id"] != block_id:
+        return None
+    return (blk.get("props") or dict()).get("blob_hash")
+
+
 async def hydrate_blocks(
     conn, namespace: str, blocks: list[dict], *, block_id: str | None = None
 ) -> list[dict]:
-    needed = []
-    for blk in blocks:
-        if block_id is not None and blk["id"] != block_id:
-            continue
-        blob_hash = (blk.get("props") or dict()).get("blob_hash")
-        if blob_hash:
-            needed.append(blob_hash)
+    needed = [
+        h for blk in blocks if (h := _block_blob_hash(blk, block_id))
+    ]
     blobs = await load_blobs_map(conn, namespace, needed)
     out: list[dict] = []
     for blk in blocks:
         copy = dict(blk)
-        blob_hash = (copy.get("props") or dict()).get("blob_hash")
+        blob_hash = _block_blob_hash(copy, block_id)
         if blob_hash and blob_hash in blobs:
             copy["content"] = blobs[blob_hash]
         out.append(copy)
@@ -174,9 +194,10 @@ async def fetch_note_by_ref(
                 SELECT * FROM notes
                 WHERE namespace = %s AND deleted_at IS NULL
                   AND (note_id = %s OR slug = %s)
+                ORDER BY (note_id = %s) DESC
                 LIMIT 1
                 """,
-                (namespace, ref, ref),
+                (namespace, ref, ref, ref),
             )
         row = await cur.fetchone()
     return serialize_note_row(row) if row is not None else None
@@ -206,7 +227,7 @@ async def ensure_daily_record(
     )
     if existing is not None:
         return existing
-    note_id = f"rec_{anchor.strftime('%Y%m%d')}_{uuid4().hex[:4]}"
+    note_id = f"rec_{anchor.strftime('%Y%m%d')}_{uuid4().hex[:8]}"
     title = f"{anchor.isoformat()} Record"
     commit_id = f"cmt_{uuid4().hex[:12]}"
     async with tx.cursor(row_factory=dict_row) as cur:
@@ -225,9 +246,12 @@ async def ensure_daily_record(
         )
         inserted = await cur.fetchone()
     if inserted is None:
-        return await fetch_note_by_ref(
+        raced = await fetch_note_by_ref(
             tx, namespace=namespace, ref=anchor.isoformat(), today=anchor
         )
+        if raced is None:
+            raise RpcError(409, "RECORD_CONFLICT", "Daily record changed")
+        return raced
     await tx.execute(
         """
         INSERT INTO note_commits (
@@ -258,21 +282,18 @@ async def fetch_commit_blocks(
             raise RpcError(404, "COMMIT_NOT_FOUND", "Commit not found")
         return []
     if note_id is not None:
-        cursor = await conn.execute(
-            """
-            SELECT blocks_tree FROM note_commits
-            WHERE namespace = %s AND note_id = %s AND commit_id = %s
-            """,
-            (namespace, note_id, commit_id),
+        sql = (
+            "SELECT blocks_tree FROM note_commits "
+            "WHERE namespace = %s AND note_id = %s AND commit_id = %s"
         )
+        args: tuple = (namespace, note_id, commit_id)
     else:
-        cursor = await conn.execute(
-            """
-            SELECT blocks_tree FROM note_commits
-            WHERE namespace = %s AND commit_id = %s
-            """,
-            (namespace, commit_id),
+        sql = (
+            "SELECT blocks_tree FROM note_commits "
+            "WHERE namespace = %s AND commit_id = %s"
         )
+        args = (namespace, commit_id)
+    cursor = await conn.execute(sql, args)
     row = await cursor.fetchone()
     if row is None:
         if strict:
@@ -288,14 +309,15 @@ async def commit_note_blocks(tx, req: CommitRequest, now) -> tuple[dict, str]:
         tx, namespace=req.namespace, note_id=req.note["note_id"]
     )
     head = locked.get("head_commit_id")
-    conflict = req.base_commit_id and req.base_commit_id != head
-    if conflict and not req.allow_rebase:
+    has_base = req.base_commit_id is not None
+    if has_base and req.base_commit_id != head and not req.allow_rebase:
         raise RpcError(
             409,
             "COMMIT_CONFLICT",
             f"Base commit {req.base_commit_id} behind HEAD {head}",
             hint="Fetch latest head_commit_id and re-apply patch.",
         )
+    search_text = extract_search_text(locked, req.blocks)
     stored = await dehydrate_blocks(tx, req.namespace, req.blocks)
     commit_id = f"cmt_{uuid4().hex[:12]}"
     await tx.execute(
@@ -306,19 +328,10 @@ async def commit_note_blocks(tx, req: CommitRequest, now) -> tuple[dict, str]:
         ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (
-            req.namespace,
-            commit_id,
-            locked["note_id"],
-            head,
-            req.author,
-            req.source,
-            req.message,
-            req.milestone_tag,
-            Jsonb(stored),
-            now,
+            req.namespace, commit_id, locked["note_id"], head, req.author,
+            req.source, req.message, req.milestone_tag, Jsonb(stored), now,
         ),
     )
-    search_text = extract_search_text(locked, stored)
     async with tx.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             """
@@ -332,7 +345,12 @@ async def commit_note_blocks(tx, req: CommitRequest, now) -> tuple[dict, str]:
             """,
             (commit_id, search_text, now, req.namespace, locked["note_id"]),
         )
-        updated = serialize_note_row(await cur.fetchone())
+        row = await cur.fetchone()
+    if row is None:
+        raise RpcError(
+            404, "NOTE_NOT_FOUND", f"Note missing: {locked['note_id']}"
+        )
+    updated = serialize_note_row(row)
     await log_upsert(
         tx, namespace=req.namespace, entity_type="note", snapshot=updated
     )
