@@ -4,6 +4,7 @@ import {
   attachNativeAlarmBridge,
   detectNativeAndroid
 } from '../native/alarm-bridge.js';
+import { attachSurfaceBridge } from '../native/surface-bridge.js';
 import {
   applyIncomingRelease,
   checkAppUpdateAction,
@@ -177,23 +178,41 @@ function bindActions(ctx) {
   return out;
 }
 
+function destroyStoreRuntime(ctx) {
+  abortCloudSession(ctx);
+  ctx.unbindPower?.();
+  ctx.persistence.dispose();
+  ctx.alarmBridge?.destroy();
+  ctx.surfaceBridge?.destroy();
+  ctx.client.disconnect();
+  ctx.listeners.clear();
+}
+
+function buildNativeBridgeActions(ctx) {
+  return {
+    refreshNativePermissions: async () => {
+      await ctx.surfaceBridge.syncState();
+      return ctx.alarmBridge.refreshPermissions();
+    },
+    openNativePermission: (target) => ctx.alarmBridge.openPermission(target),
+    drainNativeRingingEvents: () => ctx.alarmBridge.drainRingingEvents(),
+    triggerTestAlarm: () => ctx.alarmBridge.testRing(),
+    toggleFluidPreview: () => ctx.surfaceBridge.togglePreview(),
+    requestPinWidget: () => ctx.surfaceBridge.requestPinWidget()
+  };
+}
+
 function buildStoreApi(ctx) {
   return Object.freeze({
     ...bindActions(ctx),
+    ...buildNativeBridgeActions(ctx),
     getState: () => selectPublicState(ctx),
     now: () => ctx.clock().getTime(),
     subscribe: (fn) => {
       ctx.listeners.add(fn);
       return () => ctx.listeners.delete(fn);
     },
-    destroy: () => {
-      abortCloudSession(ctx);
-      ctx.unbindPower?.();
-      ctx.persistence.dispose();
-      ctx.alarmBridge?.destroy();
-      ctx.client.disconnect();
-      ctx.listeners.clear();
-    },
+    destroy: () => destroyStoreRuntime(ctx),
     setViewState: (patch) => updateViewPatch(ctx, patch),
     setTheme: (theme) => {
       if (ctx.state.theme === theme) {
@@ -212,10 +231,6 @@ function buildStoreApi(ctx) {
       ctx.client.setPowerState(patch);
     },
     flushPersistence: () => ctx.persistence.flushNow(),
-    refreshNativePermissions: () => ctx.alarmBridge.refreshPermissions(),
-    openNativePermission: (target) => ctx.alarmBridge.openPermission(target),
-    drainNativeRingingEvents: () => ctx.alarmBridge.drainRingingEvents(),
-    triggerTestAlarm: () => ctx.alarmBridge.testRing(),
     checkAppUpdate: () => checkAppUpdateAction(ctx),
     installAppUpdate: () => installAppUpdateAction(ctx),
     dismissAppUpdate: () => dismissAppUpdateAction(ctx)
@@ -293,6 +308,7 @@ export function createAppStore(options) {
     unbindPower: null,
     client: null,
     alarmBridge: null,
+    surfaceBridge: null,
     updatePlugin: options?.nativeAlarmPlugin ||
       globalThis?.Capacitor?.Plugins?.PocketAlarm || null,
     sessionAbort: new AbortController(),
@@ -315,6 +331,7 @@ export function createAppStore(options) {
   );
   const api = buildStoreApi(ctx);
   ctx.alarmBridge = attachNativeAlarmBridge(ctx, api, options);
+  ctx.surfaceBridge = attachSurfaceBridge(ctx, options);
   startInitialCloudBoot(ctx, boot.query);
   return api;
 }

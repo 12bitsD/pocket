@@ -125,6 +125,22 @@ function bindResumeListeners(onResume) {
   };
 }
 
+const PERMISSION_KEYS = Object.freeze([
+  'exactAlarm',
+  'notifications',
+  'fullScreenIntent',
+  'batteryOptimization',
+  'liveUpdatesSupported',
+  'liveUpdates'
+]);
+
+function samePermissions(a, b) {
+  if (!a || !b) {
+    return false;
+  }
+  return PERMISSION_KEYS.every((key) => Boolean(a[key]) === Boolean(b[key]));
+}
+
 async function executePermissionRefresh(rt) {
   if (rt.disposed || typeof rt.plugin.checkPermissions !== 'function') {
     return rt.ctx.state.nativePermissions;
@@ -132,8 +148,10 @@ async function executePermissionRefresh(rt) {
   const raw = await rt.plugin.checkPermissions();
   if (!rt.disposed) {
     const perms = normalizePermissions(raw);
-    rt.ctx.state = { ...rt.ctx.state, nativePermissions: perms };
-    rt.ctx.notify();
+    if (!samePermissions(perms, rt.ctx.state.nativePermissions)) {
+      rt.ctx.state = { ...rt.ctx.state, nativePermissions: perms };
+      rt.ctx.notify();
+    }
   }
   return rt.ctx.state.nativePermissions;
 }
@@ -169,17 +187,49 @@ async function executeAlarmSync(rt) {
   }
 }
 
+async function executeLaunchActionDrain(rt) {
+  if (rt.disposed ||
+      !rt.onLaunchAction ||
+      typeof rt.plugin.consumeLaunchAction !== 'function') {
+    return;
+  }
+  const res = await rt.plugin.consumeLaunchAction();
+  const action = String(res?.action || '').trim();
+  if (action && !rt.disposed) {
+    rt.onLaunchAction(action);
+  }
+}
+
 function recordBridgeError(rt) {
   return (err) => {
     rt.ctx.lastBridgeError = err;
   };
 }
 
-function createBridgeRuntime(ctx, storeApi, plugin) {
+function createResumeScheduler(rt, enqueue, scheduleSync, onErr) {
+  let scheduled = false;
+  return () => {
+    if (rt.disposed || scheduled) {
+      return;
+    }
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      const drain = enqueue(() => executeLaunchActionDrain(rt));
+      const perms = enqueue(() => executePermissionRefresh(rt));
+      const events = enqueue(() => executeRingingDrain(rt)).then(scheduleSync);
+      const surface = rt.ctx.surfaceBridge?.syncState?.() || null;
+      Promise.all([drain, perms, events, surface]).catch(onErr);
+    });
+  };
+}
+
+function createBridgeRuntime(ctx, storeApi, plugin, options) {
   const rt = {
     ctx,
     storeApi,
     plugin,
+    onLaunchAction: options?.onLaunchAction || null,
     disposed: false,
     syncScheduled: false,
     lastSpecHash: '',
@@ -202,10 +252,11 @@ function createBridgeRuntime(ctx, storeApi, plugin) {
   };
   return {
     rt,
-    onErr,
     scheduleSync,
+    scheduleResumePass: createResumeScheduler(rt, enqueue, scheduleSync, onErr),
     refreshPermissions: () => enqueue(() => executePermissionRefresh(rt)),
-    drainRingingEvents: () => enqueue(() => executeRingingDrain(rt))
+    drainRingingEvents: () => enqueue(() => executeRingingDrain(rt)),
+    drainLaunchAction: () => enqueue(() => executeLaunchActionDrain(rt))
   };
 }
 
@@ -216,21 +267,19 @@ export function attachNativeAlarmBridge(ctx, storeApi, options) {
       refreshPermissions: async () => null,
       openPermission: async () => null,
       drainRingingEvents: async () => [],
+      drainLaunchAction: async () => null,
       testRing: async () => null,
       destroy: () => {}
     });
   }
-  const ctrl = createBridgeRuntime(ctx, storeApi, plugin);
+  const ctrl = createBridgeRuntime(ctx, storeApi, plugin, options);
   const unsubStore = storeApi.subscribe(ctrl.scheduleSync);
-  const runResumePass = () => {
-    ctrl.refreshPermissions().catch(ctrl.onErr);
-    ctrl.drainRingingEvents().then(ctrl.scheduleSync).catch(ctrl.onErr);
-  };
-  const unbindResume = bindResumeListeners(runResumePass);
-  runResumePass();
+  const unbindResume = bindResumeListeners(ctrl.scheduleResumePass);
+  ctrl.scheduleResumePass();
 
   return Object.freeze({
     refreshPermissions: ctrl.refreshPermissions,
+    drainLaunchAction: ctrl.drainLaunchAction,
     openPermission: async (target) => {
       if (ctrl.rt.disposed ||
           typeof plugin.openPermissionSettings !== 'function') {

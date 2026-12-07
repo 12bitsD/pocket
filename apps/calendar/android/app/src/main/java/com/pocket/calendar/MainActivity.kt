@@ -46,6 +46,7 @@ class MainActivity : BridgeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         registerPlugin(PocketAlarmPlugin::class.java)
+        registerPlugin(PocketSurfacePlugin::class.java)
         super.onCreate(savedInstanceState)
         captureCreateAction(intent)
         applySystemBars(dark = false)
@@ -61,8 +62,11 @@ class MainActivity : BridgeActivity() {
     private fun captureCreateAction(source: Intent?) {
         val uri = source?.data ?: return
         if (uri.scheme == "pocket" && uri.host == "create") {
-            val seg = uri.pathSegments.firstOrNull().orEmpty()
-            pendingCreateAction = if (seg == "alarm") "alarm" else "event"
+            pendingCreateAction = when (uri.pathSegments.firstOrNull()) {
+                "alarm" -> "alarm"
+                "todo" -> "todo"
+                else -> "event"
+            }
         }
     }
 
@@ -92,19 +96,20 @@ class MainActivity : BridgeActivity() {
 
     fun requestNotificationPermissionIfNeeded(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            return true
+            return false
         }
         val granted = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
-        if (!granted) {
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                REQ_NOTIF_PERMISSION
-            )
+        if (granted) {
+            return false
         }
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            REQ_NOTIF_PERMISSION
+        )
         return true
     }
 

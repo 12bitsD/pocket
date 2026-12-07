@@ -13,6 +13,7 @@ class AlarmBootReceiver : BroadcastReceiver() {
                 context,
                 System.currentTimeMillis()
             )
+            PocketWidgetProvider.refresh(context)
         }
     }
 

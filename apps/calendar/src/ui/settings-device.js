@@ -1,6 +1,7 @@
 import { escapeHtml } from '../domain/date-time.js';
+import { previewRemainingSeconds } from '../native/surface-bridge.js';
 
-const PERMISSION_ITEMS = Object.freeze([
+const BASE_PERMISSION_ITEMS = Object.freeze([
   Object.freeze(['exactAlarm', '精确闹钟', '整点准时触发，不被系统省电延迟']),
   Object.freeze(['notifications', '通知与铃声', '在通知栏与锁屏显示提醒横幅']),
   Object.freeze(['fullScreenIntent', '锁屏全屏唤醒', '响铃时直接点亮屏幕显示操作']),
@@ -10,6 +11,19 @@ const PERMISSION_ITEMS = Object.freeze([
     '加入系统后台白名单，防止断网休眠'
   ])
 ]);
+
+const LIVE_UPDATE_ITEM = Object.freeze([
+  'liveUpdates',
+  '流体云实时通知',
+  '响铃与贪睡期间在状态栏胶囊和锁屏实时展示'
+]);
+
+export function resolvePermissionItems(perms) {
+  if (perms?.liveUpdatesSupported) {
+    return [...BASE_PERMISSION_ITEMS, LIVE_UPDATE_ITEM];
+  }
+  return BASE_PERMISSION_ITEMS;
+}
 
 export function formatEndpointHost(rawUrl) {
   const src = String(rawUrl || '').trim();
@@ -24,11 +38,26 @@ export function formatEndpointHost(rawUrl) {
   }
 }
 
+function resolvePermissionRowStatus(ready, blockedByBase) {
+  if (ready) {
+    return { text: '已就绪', dotCls: 'ok', actionable: false };
+  }
+  if (blockedByBase) {
+    return { text: '需先开启通知', dotCls: 'off', actionable: false };
+  }
+  return { text: '待开启', dotCls: 'mark', actionable: true };
+}
+
 function buildPermissionRowHtml(perms, item) {
   const [key, label, hint] = item;
   const ready = Boolean(perms[key]);
-  const btnText = ready ? '已就绪' : '去开启';
-  const aria = escapeHtml(`${btnText}：${label}`);
+  const blocked = key === 'liveUpdates' && !perms.notifications;
+  const status = resolvePermissionRowStatus(ready, blocked);
+  const aria = escapeHtml(`去开启：${label}`);
+  const btn = status.actionable
+    ? `<button class="cmd-quiet outlined mini" type="button"
+        aria-label="${aria}" data-perm-jump="${key}">去开启</button>`
+    : '';
   return `<div class="row compact">
     <span>
       <span class="row-title">${label}</span>
@@ -36,29 +65,54 @@ function buildPermissionRowHtml(perms, item) {
     </span>
     <div class="inline-actions">
       <span class="receipt-code">` +
-        `<i class="dot ${ready ? 'ok' : 'mark'}" aria-hidden="true"></i>` +
-        `${ready ? '已就绪' : '待开启'}</span>
-      <button class="cmd-quiet outlined mini" type="button"
-        aria-label="${aria}" data-perm-jump="${key}"` +
-        `${ready ? ' disabled' : ''}>${btnText}</button>
+        `<i class="dot ${status.dotCls}" aria-hidden="true"></i>` +
+        `${status.text}</span>
+      ${btn}
     </div>
   </div>`;
 }
 
-export function buildPermissionsCardHtml(perms, openFolds) {
+function buildPreviewActionsHtml(previewEndMs, nowMs) {
+  const leftSecs = previewRemainingSeconds(previewEndMs, nowMs);
+  const fluidLabel = leftSecs > 0
+    ? `结束预览 · ${leftSecs}s`
+    : '预览流体云';
+  const fluidAria = leftSecs > 0 ? '结束流体云预览' : '预览流体云 60 秒';
+  const previewHint = leftSecs > 0
+    ? '<p class="jc-spec fold-note">预览进行中：按 Home 键回桌面查看状态栏胶囊与实时进度卡。</p>'
+    : '';
+  return `${previewHint}<div class="inline-actions">
+    <button class="cmd-quiet outlined mini" type="button"
+      data-perm-test-ring>测试响铃</button>
+    <button class="cmd-quiet outlined mini" type="button"
+      aria-label="${fluidAria}" data-perm-test-fluid>${fluidLabel}</button>
+    <button class="cmd-quiet mini" type="button"
+      aria-label="重新自检设备响铃权限" data-perm-refresh>重新自检</button>
+  </div>`;
+}
+
+export function buildPermissionsCardHtml(
+  perms,
+  openFolds,
+  previewEndMs = 0,
+  nowMs = Date.now()
+) {
   if (!perms) {
     return '';
   }
-  const readyCount = PERMISSION_ITEMS.filter(([k]) => Boolean(perms[k])).length;
-  const allReady = readyCount === PERMISSION_ITEMS.length;
-  const badgeText = allReady ? '全部就绪' : `${readyCount}/4 已就绪`;
-  const rowsHtml = PERMISSION_ITEMS
+  const items = resolvePermissionItems(perms);
+  const readyCount = items.filter(([k]) => Boolean(perms[k])).length;
+  const allReady = readyCount === items.length;
+  const badgeText = allReady
+    ? '全部就绪'
+    : `${readyCount}/${items.length} 已就绪`;
+  const rowsHtml = items
     .map((item) => buildPermissionRowHtml(perms, item))
     .join('');
   const openAttr = openFolds?.has('perms') ? 'open' : '';
   return `<details class="fold" data-fold-id="perms" ${openAttr}>
     <summary>
-      <span>设备闹钟权限 (4)</span>
+      <span>设备闹钟权限 (${items.length})</span>
       <span class="fold-badge">` +
         `<i class="dot ${allReady ? 'ok' : 'mark'}"></i>${badgeText}</span>
     </summary>
@@ -66,16 +120,10 @@ export function buildPermissionsCardHtml(perms, openFolds) {
       <div class="rows" role="group" aria-label="设备闹钟权限自检">
         ${rowsHtml}
       </div>
-      <p class="row-meta">
-        ColorOS / OPPO 提示：请在系统设置中允许 Pocket
-        「自启动」与「后台弹出界面」，防止锁屏后闹钟被后台冻结。
+      <p class="jc-spec fold-note">
+        ColorOS / OPPO：建议允许「自启动」与「后台弹出界面」，防止锁屏冻结。
       </p>
-      <div class="inline-actions">
-        <button class="cmd-quiet outlined mini" type="button"
-          data-perm-test-ring>测试响铃</button>
-        <button class="cmd-quiet outlined mini" type="button"
-          aria-label="重新自检设备响铃权限" data-perm-refresh>重新自检</button>
-      </div>
+      ${buildPreviewActionsHtml(previewEndMs, nowMs)}
     </div>
   </details>`;
 }

@@ -24,4 +24,16 @@
             android:targetPackage="com.pocket.calendar"
             android:targetClass="com.pocket.calendar.MainActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="new_todo"
+        android:enabled="true"
+        android:icon="@drawable/ic_stat_pocket"
+        android:shortcutShortLabel="@string/shortcut_new_todo_short"
+        android:shortcutLongLabel="@string/shortcut_new_todo_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="pocket://create/todo"
+            android:targetPackage="com.pocket.calendar"
+            android:targetClass="com.pocket.calendar.MainActivity" />
+    </shortcut>
 </shortcuts>
