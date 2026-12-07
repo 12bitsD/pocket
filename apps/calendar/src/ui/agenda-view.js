@@ -2,9 +2,7 @@ import {
   addDaysIso,
   escapeHtml,
   formatChineseDate,
-  localDateTimeMs,
-  pad2,
-  toMinutes
+  localDateTimeMs
 } from '../domain/date-time.js';
 import {
   isLocalSessionState,
@@ -22,7 +20,14 @@ import {
   resolveHeroSlot
 } from './agenda-hero.js';
 import { expandMasterEvents } from '../domain/calendar-model.js';
-import { CHECK_ICON } from './icons.js';
+import {
+  buildGapRowHtml,
+  buildNowLineHtml,
+  dayItemSortKey,
+  itemEndMins,
+  itemStartMins
+} from './agenda-timeline.js';
+import { CHECK_ICON, CHEVRON_RIGHT_ICON } from './icons.js';
 import { CHEVRON_LEFT_SVG, CHEVRON_RIGHT_SVG } from './underlay.js';
 import { buildItemDetailHtml } from './item-detail.js';
 import { buildPermissionAlertHtml } from './settings-device.js';
@@ -48,9 +53,8 @@ function describeEventRowAria(ev, past, leftLabel) {
     stateHint = '，响铃提醒';
   }
   const dayPrefix = leftLabel ? `${leftLabel} ` : '';
-  return escapeHtml(
-    `${dayPrefix}${ev.start_hhmm}–${ev.end_hhmm} ${rawTitle}${stateHint}`
-  );
+  const span = ev.all_day ? '全天' : `${ev.start_hhmm}–${ev.end_hhmm}`;
+  return escapeHtml(`${dayPrefix}${span} ${rawTitle}${stateHint}`);
 }
 
 export function isAgendaEventPast(ev, nowMs, todayIso) {
@@ -173,59 +177,6 @@ function todosOnDate(state, iso) {
     .sort((a, b) => todoTimeSortKey(a).localeCompare(todoTimeSortKey(b)));
 }
 
-function dayItemSortKey(item) {
-  return item.todo_id ? todoTimeSortKey(item) : item.start_hhmm;
-}
-
-function itemEndMins(item) {
-  if (item.todo_id) {
-    return item.time_hhmm ? toMinutes(item.time_hhmm) + 15 : 0;
-  }
-  return item.all_day ? 0 : toMinutes(item.end_hhmm);
-}
-
-function itemStartMins(item) {
-  if (item.todo_id) {
-    return item.time_hhmm ? toMinutes(item.time_hhmm) : 9999;
-  }
-  return item.all_day ? -1 : toMinutes(item.start_hhmm);
-}
-
-function formatGapLabel(gap) {
-  if (gap % 60 === 0) {
-    return `${gap / 60}h`;
-  }
-  return `${Math.floor(gap / 60)}h ${gap % 60}m`;
-}
-
-function buildGapRowHtml(prev, cur, leftLabel) {
-  if (leftLabel || !prev || prev.all_day || cur.all_day) {
-    return '';
-  }
-  const gap = itemStartMins(cur) - itemEndMins(prev);
-  if (gap < 90 || gap > 1200) {
-    return '';
-  }
-  return `<div class="row-gap" aria-hidden="true">空档 ${formatGapLabel(gap)}</div>`;
-}
-
-function buildNowLineHtml(prev, cur, renderCtx) {
-  const todayIso = renderCtx.ctx?.state?.todayIso;
-  if (renderCtx.leftLabel || renderCtx.iso !== todayIso) {
-    return '';
-  }
-  const now = new Date(renderCtx.nowMs);
-  const mins = now.getHours() * 60 + now.getMinutes();
-  const afterPrev = !prev || itemEndMins(prev) <= mins;
-  const beforeCur = cur && itemStartMins(cur) > mins;
-  if (!afterPrev || !beforeCur) {
-    return '';
-  }
-  const hhmm = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
-  return `<div class="now-line" aria-label="当前时间 ${hhmm}">` +
-    `<span>now ${hhmm}</span></div>`;
-}
-
 export function buildDayItemRowsHtml(items, renderCtx) {
   const sorted = [...items]
     .sort((a, b) => dayItemSortKey(a).localeCompare(dayItemSortKey(b)));
@@ -234,7 +185,7 @@ export function buildDayItemRowsHtml(items, renderCtx) {
     const row = item.todo_id
       ? buildTodoAgendaRowHtml(item, renderCtx)
       : buildEventRowHtml(item, renderCtx);
-    const gap = buildGapRowHtml(prev, item, renderCtx.leftLabel);
+    const gap = buildGapRowHtml(prev, item, renderCtx);
     return `${gap}${buildNowLineHtml(prev, item, renderCtx)}${row}`;
   }).join('');
 }
@@ -255,12 +206,12 @@ function buildTomorrowSectionHtml(state, now, ctx) {
   if (merged.length === 0) {
     return '';
   }
-  const renderCtx = { nowMs: now, ctx, iso: tomorrow, leftLabel: '明天' };
+  const renderCtx = { nowMs: now, ctx, iso: tomorrow, leftLabel: '' };
   const rows = buildDayItemRowsHtml(merged.slice(0, 3), renderCtx);
   const more = merged.length > 3
     ? `<button class="done-link" type="button" data-goto-date="${tomorrow}">` +
       `<span>查看明天全部 ${merged.length} 项</span>` +
-      `<span class="with-icon">›</span></button>`
+      `<span class="with-icon">${CHEVRON_RIGHT_ICON}</span></button>`
     : '';
   return `<div class="col-head"><span>明天 · ${formatChineseDate(tomorrow)}</span></div>` +
     `<div class="rows">${rows}${more}</div>`;
@@ -287,8 +238,10 @@ function buildHeroBoundaryHtml(merged, next, renderCtx) {
   if (startMs <= renderCtx.nowMs) {
     return '';
   }
-  const prev = merged.at(-1) || null;
-  const gap = buildGapRowHtml(prev, next, renderCtx.leftLabel);
+  const nextStart = itemStartMins(next);
+  const prev = merged.filter((it) => itemEndMins(it) <= nextStart).at(-1) ||
+    null;
+  const gap = buildGapRowHtml(prev, next, renderCtx);
   return `${buildNowLineHtml(prev, next, renderCtx)}${gap}`;
 }
 
@@ -327,7 +280,9 @@ export function renderAgendaView(state, nowMs, expandedKey, ui) {
   }
   const slot = resolveHeroSlot(state.todayEvents, now);
   const todayTodos = todosOnDate(state, state.todayIso);
-  const renderCtx = { nowMs: now, ctx, iso: state.todayIso, leftLabel: '' };
+  const renderCtx = {
+    nowMs: now, ctx, iso: state.todayIso, leftLabel: '', hero: slot.next
+  };
   const merged = [...slot.others, ...todayTodos].sort(
     (a, b) => dayItemSortKey(a).localeCompare(dayItemSortKey(b))
   );

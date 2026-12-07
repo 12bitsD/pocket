@@ -46,7 +46,7 @@ test('renders event and @me inline actions with hidden metadata', () => {
   const evHtml = buildItemDetailHtml('event', ev, st, {});
   assert.ok(evHtml.includes('Room 402'));
   assert.ok(evHtml.includes('data-detail-action="time"'));
-  assert.ok(evHtml.includes('data-detail-action="reminder"'));
+  assert.equal(evHtml.includes('data-detail-action="reminder"'), false);
   assert.ok(evHtml.includes('data-detail-action="edit"'));
   assert.ok(evHtml.includes('data-detail-action="delete"'));
 

@@ -122,6 +122,8 @@ function syncTopActions(ui, state, meta) {
     createBtn.dataset.qcOpen = String(qcOpen);
   }
   createBtn?.setAttribute('aria-keyshortcuts', 'n');
+  const btnLabel = ui.doc.querySelector('#create-button-label');
+  setTextCached(btnLabel, ui.chromeCache, 'createLabel', qcOpen ? '关闭' : '新建');
   syncBackButton(ui, state, isMain);
   createBtn.hidden = !meta.showCreate;
   ui.doc.querySelector('#more-button').hidden = !meta.showMore;

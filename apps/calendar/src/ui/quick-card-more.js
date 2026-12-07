@@ -72,14 +72,14 @@ function buildEventMoreHtml(draft) {
       `data-qc-reminder="${val}">${label}</button>`
     )).join('');
   return `<div class="qc-more">
-    <div class="seg-tray">${rem}</div>
-    ${buildNotifyOffsetsHtml(draft)}
-    ${buildRepeatTrayHtml(draft, EVENT_REPEATS)}
-    ${buildWeeklyDowHtml(draft, 'data-qc-dow')}
     <input class="composer-input" name="location" placeholder="地点（选填）"
       aria-label="地点" value="${escapeHtml(draft.location)}" autocomplete="off">
     <textarea class="composer-input qc-notes" name="notes" rows="2"
       aria-label="备注" placeholder="备注（选填，支持多行）">${escapeHtml(draft.notes || '')}</textarea>
+    <div class="seg-tray">${rem}</div>
+    ${buildNotifyOffsetsHtml(draft)}
+    ${buildRepeatTrayHtml(draft, EVENT_REPEATS)}
+    ${buildWeeklyDowHtml(draft, 'data-qc-dow')}
     <div class="inline-actions">
       <button class="ghost-chip" type="button" data-find-slot>查找当日空档</button>
     </div>
@@ -116,11 +116,11 @@ function buildTodoMoreHtml(draft, state) {
   }
   const tagVal = escapeHtml(normalizeTodoTags(draft.tags).join(' '));
   return `<div class="qc-more">
-    ${buildRepeatTrayHtml(draft, TODO_SCHEDULES)}
-    ${buildWeeklyDowHtml(draft, 'data-qc-dow')}
     <input class="composer-input" id="qc-tags" name="tags"
       aria-label="标签" placeholder="#标签（空格分隔，选填）"
       value="${tagVal}" autocomplete="off">
+    ${buildRepeatTrayHtml(draft, TODO_SCHEDULES)}
+    ${buildWeeklyDowHtml(draft, 'data-qc-dow')}
     ${buildLockRowHtml(draft, state)}
   </div>`;
 }

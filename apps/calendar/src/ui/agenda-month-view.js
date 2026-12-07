@@ -140,8 +140,16 @@ function buildCellAriaLabel(iso, dayEvents, lunar) {
   return escapeHtml(parts.join('，'));
 }
 
+function isWeekendIso(iso) {
+  const dow = isoWeekday(iso);
+  return dow === 0 || dow === 6;
+}
+
 function buildMonthCellHtml(cell, state, dayEvents, expanded) {
   const classes = ['cal-cell'];
+  if (isWeekendIso(cell.iso)) {
+    classes.push('weekend');
+  }
   if (cell.outside) {
     classes.push('outside');
   }
@@ -204,12 +212,28 @@ function buildCalToolbarHtml(state, monthExpanded, weekCells) {
   </div>`;
 }
 
+function sumUnionMinutes(windows) {
+  let total = 0;
+  let curStart = -1;
+  let curEnd = -1;
+  for (const [start, end] of windows) {
+    if (start > curEnd) {
+      total += Math.max(0, curEnd - curStart);
+      curStart = start;
+      curEnd = end;
+    } else if (end > curEnd) {
+      curEnd = end;
+    }
+  }
+  return total + Math.max(0, curEnd - curStart);
+}
+
 function formatDayTotalHours(items) {
-  const timed = items.filter((it) => !it.todo_id && !it.all_day);
-  const spanOf = (ev) => (
-    Math.max(0, toMinutes(ev.end_hhmm) - toMinutes(ev.start_hhmm))
-  );
-  const mins = timed.reduce((sum, ev) => sum + spanOf(ev), 0);
+  const windows = items
+    .filter((it) => !it.todo_id && !it.all_day)
+    .map((ev) => [toMinutes(ev.start_hhmm), toMinutes(ev.end_hhmm)])
+    .sort((a, b) => a[0] - b[0]);
+  const mins = sumUnionMinutes(windows);
   if (mins <= 0) {
     return '';
   }
@@ -245,10 +269,12 @@ function buildCalSurfaceHtml(state, surface) {
   const gridHtml = cells
     .map((c) => buildMonthCellHtml(c, state, byDay.get(c.iso) || [], expanded))
     .join('');
-  const labels = surface.weekStart === 0
-    ? [...WEEK_SHORT.slice(6), ...WEEK_SHORT.slice(0, 6)]
-    : WEEK_SHORT;
-  const weekHtml = labels.map((w) => `<span>${w}</span>`).join('');
+  const startIdx = surface.weekStart === 0 ? 6 : 0;
+  const weekHtml = WEEK_SHORT.map((_, idx) => {
+    const labelIdx = (startIdx + idx) % 7;
+    const cls = labelIdx >= 5 ? ' class="weekend"' : '';
+    return `<span${cls}>${WEEK_SHORT[labelIdx]}</span>`;
+  }).join('');
   const gridCls = expanded ? 'cal-grid' : 'week-strip';
   return `<div class="cal-surface">
     ${buildCalToolbarHtml(state, expanded, weekCells)}

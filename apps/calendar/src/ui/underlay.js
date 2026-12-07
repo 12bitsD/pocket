@@ -95,7 +95,7 @@ export function buildTopbarMeta(state) {
     ? formatChineseDate(state.selectedDate)
     : `${state.viewYear}年${state.viewMonth + 1}月`;
   const subMap = {
-    agenda: formatTopbarDateSub(state.todayIso),
+    agenda: formatTopbarDateSub(state.selectedDate || state.todayIso),
     month: monthSub,
     todo: `${summary.openCount} 待办 · ${summary.cycleCount} 唤醒`,
     settings: '',

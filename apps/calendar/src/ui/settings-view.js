@@ -59,7 +59,8 @@ function buildCloudLinkFormHtml(state) {
       <label for="cloud-url-input">服务器地址</label>
       <input id="cloud-url-input" name="baseUrl" type="text" inputmode="url"
         autocapitalize="off" spellcheck="false"
-        placeholder="https://pocket.example.com 或 192.168.1.10:8787"
+        placeholder="https://pocket.example.com"
+        title="支持 https 域名或 IP:端口，例如 192.168.1.10:8787"
         value="${urlVal}" required>
     </div>
     <div class="field">

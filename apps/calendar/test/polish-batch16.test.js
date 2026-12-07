@@ -53,14 +53,14 @@ test('browsing non-today dates keeps rows readable and shows offline', () => {
   assert.match(html, /offline-banner/);
 });
 
-test('done todos offer restore and detail explains dot legend', () => {
+test('done todos offer restore without repeated dot legend', () => {
   const td = {
     todo_id: 't1', text: '已办完', assignee: 'none',
     done: true, enabled: true, last_delivery_status: 'COMPLETED'
   };
   const html = buildItemDetailHtml('todo', td, makeState(), {});
   assert.match(html, /aria-pressed="true"/);
-  assert.match(html, /detail-legend/);
+  assert.equal(html.includes('detail-legend'), false);
   assert.match(
     css, /\.inline-detail \.inline-actions\s*\{[^}]*display:\s*grid/
   );

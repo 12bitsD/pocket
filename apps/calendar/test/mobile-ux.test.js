@@ -207,7 +207,8 @@ test('labels tomorrow preview rows and drops dangling underlay ruler', () => {
   const base = store.getState();
   const html = renderAgendaView(base, Date.parse('2026-11-24T09:00:00'));
   assert.ok(html.includes('明天 · 11月25日 周三'));
-  assert.match(html, /row-day-tag[^>]*>明天<\/span><small>10:30<\/small>/);
+  assert.match(html, /<span class="row-time">10:30<\/span>/);
+  assert.equal(html.includes('row-day-tag'), false);
 
   const underlayHtml = buildAsciiUnderlayHtml(base);
   assert.equal(underlayHtml.includes('01│'), false);

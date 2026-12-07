@@ -3,6 +3,7 @@ package com.pocket.calendar
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -31,7 +32,9 @@ class MainActivity : BridgeActivity() {
             val fallback = Runnable {
                 if (!settled) {
                     settled = true
-                    dispatchSystemBack()
+                    if (!isFinishing && !isDestroyed) {
+                        moveTaskToBack(true)
+                    }
                 }
             }
             uiHandler.postDelayed(fallback, BACK_EVAL_TIMEOUT_MS)
@@ -54,9 +57,32 @@ class MainActivity : BridgeActivity() {
         super.onCreate(savedInstanceState)
         bridge?.webView?.importantForAccessibility =
             View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        bridge?.webView?.let { SystemBarInsetBridge.attach(it) }
         captureCreateAction(intent)
-        applySystemBars(dark = false)
+        applySystemBars(dark = isSystemNightMode())
         onBackPressedDispatcher.addCallback(this, backCallback)
+    }
+
+    private fun isSystemNightMode(): Boolean {
+        val mask = resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK
+        return mask == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_NOTIF_PERMISSION) {
+            bridge?.webView?.post {
+                bridge?.webView?.evaluateJavascript(
+                    "window.dispatchEvent(new Event('focus'))",
+                    null
+                )
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

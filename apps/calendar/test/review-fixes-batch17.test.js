@@ -202,7 +202,10 @@ test('I13: Sunday week start rotates headers and prefs persist', () => {
     '',
     { prefs: { weekStart: 'sun' } }
   );
-  assert.match(html, /cal-weekdays[^>]*><span>日<\/span><span>一<\/span>/);
+  assert.match(
+    html,
+    /cal-weekdays[^>]*><span class="weekend">日<\/span><span>一<\/span>/
+  );
 
   const box = new Map();
   const storage = {

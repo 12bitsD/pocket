@@ -56,7 +56,7 @@ object WidgetPresenter {
         if (next == null) {
             return WidgetViewState(
                 hasAlarm = false,
-                eyebrow = "POCKET",
+                eyebrow = "时刻工单",
                 dayTag = "",
                 timeText = "",
                 title = "暂无待响提醒",

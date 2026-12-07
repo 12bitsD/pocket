@@ -41,7 +41,7 @@ class WidgetPresenterTest {
         val state = WidgetPresenter.present(null, nowMs, zone)
         assertFalse(state.hasAlarm)
         assertEquals("", state.timeText)
-        assertEquals("POCKET", state.eyebrow)
+        assertEquals("时刻工单", state.eyebrow)
         assertFalse(state.liveCountdown)
     }
 

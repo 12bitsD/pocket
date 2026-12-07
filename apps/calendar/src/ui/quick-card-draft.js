@@ -252,6 +252,38 @@ function shouldOpenMore(kind, draft, existing) {
   return Boolean(existing) && !['今天', '明天'].includes(draft.repeat);
 }
 
+export function snapshotQuickCardDraft(draft) {
+  return JSON.stringify({
+    title: draft.title || '',
+    route: draft.route,
+    date: draft.date || '',
+    start: draft.start || '',
+    end: draft.end || '',
+    allDay: Boolean(draft.allDay),
+    repeat: draft.repeat || '',
+    weeklyDow: draft.weeklyDow ?? null,
+    reminder: draft.reminder || '',
+    reminderOffset: draft.reminderOffset ?? null,
+    location: (draft.location || '').trim(),
+    notes: (draft.notes || '').trim(),
+    tags: normalizeTodoTags(draft.tags),
+    locked: Boolean(draft.locked)
+  });
+}
+
+export function withToggledQuickCardPanel(card, panel) {
+  const next = !card[panel];
+  const timeOpen = panel === 'timeOpen' ? next : false;
+  return {
+    ...card,
+    routeMenuOpen: panel === 'routeMenuOpen' ? next : false,
+    timeOpen,
+    calendarOpen: panel === 'calendarOpen' ? next : false,
+    moreOpen: panel === 'moreOpen' ? next : false,
+    timeTarget: timeOpen ? 'start' : card.timeTarget
+  };
+}
+
 export function buildQuickCardModel(state, kind, editId, presetRoute) {
   const existing = findExistingItem(state, kind, editId);
   const draft = kind === 'event'
@@ -265,6 +297,7 @@ export function buildQuickCardModel(state, kind, editId, presetRoute) {
     timeTarget: 'start',
     calendarOpen: false,
     moreOpen: shouldOpenMore(kind, draft, existing),
+    initialSnapshot: snapshotQuickCardDraft(draft),
     draft
   };
 }

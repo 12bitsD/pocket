@@ -150,7 +150,7 @@ test('detail shows source metadata and ready permissions collapse', () => {
     source: 'feishu',
     updated_at: '2026-12-07T08:30:00+08:00'
   };
-  assert.match(buildItemDetailHtml('event', ev, st, {}), /来源 feishu/);
+  assert.match(buildItemDetailHtml('event', ev, st, {}), /来源 飞书/);
 
   const readyPerms = buildPermissionsCardHtml({
     exactAlarm: true,

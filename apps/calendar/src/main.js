@@ -74,6 +74,9 @@ function navigateToPage(ui, page, navOpts) {
     closeMoreMenu(ui);
     ui.expandedItemKey = '';
     ui.inlineEdit = null;
+    if (page === 'agenda') {
+      ui.store.setViewState({ focusDate: ui.store.getState().todayIso });
+    }
     const content = ui.doc.querySelector('#content');
     content?.scrollTo?.({ top: 0, behavior: 'smooth' });
     renderContentPane(ui, '');
