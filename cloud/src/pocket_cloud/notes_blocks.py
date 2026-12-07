@@ -22,17 +22,24 @@ ACL_SCOPES = frozenset({"all", "collection", "tag", "note"})
 ACL_PERMS = frozenset({"read", "append", "propose", "write"})
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*(?:/[a-z0-9][a-z0-9_-]*)*$")
 BLOCK_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
-MAX_HTML_CANVAS_BYTES = 512 * 1024
 MAX_BLOB_CONTENT_BYTES = 512 * 1024
 MAX_TEXT_BYTES = 128 * 1024
 MAX_PROPS_BYTES = 256 * 1024
 MAX_BLOCKS_PER_NOTE = 2000
 INVALID_BLOCK = "INVALID_BLOCK"
+INVALID_REF = "INVALID_REF"
 BLOCK_TOO_LARGE = "BLOCK_TOO_LARGE"
 ANCHOR_RE = re.compile(r"^<!--\s*blk:([a-zA-Z0-9_-]{1,64})\s*-->$")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 FENCE_RE = re.compile(r"^(`{3,}|~{3,})([a-zA-Z0-9_:.-]*)(?:\s.*)?$")
 LIST_RE = re.compile(r"^(\s*[-*+]|\s*\d+\.)\s+")
+
+
+def safe_heading_level(props: dict | None) -> int:
+    try:
+        return max(1, min(6, int((props or dict()).get("level", 1))))
+    except (TypeError, ValueError):
+        return 1
 CALLOUT_RE = re.compile(r"^\[!([a-zA-Z]+)\]\s*(.*)$")
 
 BLOB_KIND_MAP = MappingProxyType(

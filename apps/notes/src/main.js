@@ -1,8 +1,5 @@
 import { THEME_LIST, escapeHtml } from './domain/blocks.js';
-import {
-  PocketNotesCloudClient,
-  syncCloudWorkspace
-} from './state/cloud-client.js';
+import { CloudSyncCoordinator } from './state/cloud-sync.js';
 import { NotesStore } from './state/store.js';
 import { bindCanvasHeightListener } from './ui/canvas-html.js';
 import { renderArticle, renderQuickRecordBar } from './ui/editor.js';
@@ -169,49 +166,19 @@ function mountToastHost(store) {
   });
 }
 
-function createSyncCoordinator(store) {
-  let socket = null;
-  let flushTimer = null;
-  const scheduleSync = () => {
-    if (!store.cloud.baseUrl || flushTimer) {
-      return;
-    }
-    flushTimer = setTimeout(() => {
-      flushTimer = null;
-      syncCloudWorkspace(store).catch(() => {});
-    }, 450);
-  };
-  store._onQueue = scheduleSync;
-  const reconnect = () => {
-    if (socket) {
-      socket.dispose();
-      socket = null;
-    }
-    if (!store.cloud.baseUrl) {
-      return;
-    }
-    const client = new PocketNotesCloudClient(store.cloud);
-    socket = client.openSyncSocket(scheduleSync);
-  };
-  return { reconnect, scheduleSync };
-}
-
 function mount() {
   const root = document.getElementById('app');
   if (!root) {
     return;
   }
   const store = new NotesStore();
-  const { reconnect, scheduleSync } = createSyncCoordinator(store);
+  const coordinator = new CloudSyncCoordinator(store);
   bindCanvasHeightListener();
   mountToastHost(store);
   store.subscribe(() => renderApp(root, store));
-  bindShellEvents(root, store, reconnect);
+  bindShellEvents(root, store, coordinator.reconnect);
   renderApp(root, store);
-  if (store.cloud.baseUrl) {
-    scheduleSync();
-    reconnect();
-  }
+  coordinator.start();
 }
 
 mount();

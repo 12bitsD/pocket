@@ -134,12 +134,7 @@ function handleEscapeKey(store) {
     store.ui.fullscreenBlockId = null;
     store.emitUi();
   } else if (store.ui.modal || store.ui.drawer || store.ui.sidebarOpen) {
-    store.ui.modal = null;
-    store.ui.drawer = null;
-    store.ui.sidebarOpen = false;
-    store.ui.commentBlockId = null;
-    store.ui.commentQuote = '';
-    store.emitUi();
+    store.closeOverlays();
   }
 }
 
@@ -170,9 +165,11 @@ function bindGlobalShortcuts(root, store) {
   window.addEventListener('keydown', (ev) => {
     if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
       ev.preventDefault();
-      store.ui.modal = store.ui.modal === 'search' ? null : 'search';
-      store.ui.searchIndex = 0;
-      store.emitUi();
+      if (store.ui.modal === 'search') {
+        store.closeOverlays();
+      } else {
+        store.openModal('search');
+      }
       return;
     }
     if (ev.key === 'Escape') {

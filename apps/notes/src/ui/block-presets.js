@@ -105,8 +105,7 @@ export function cleanGitExportNote(note) {
   return copy;
 }
 
-export function toggleTaskLine(bidAndIdx, store) {
-  const [bid, rawIdx] = String(bidAndIdx).split(':');
+export function toggleTaskLine(bid, rawIdx, store) {
   const lineIdx = Number(rawIdx);
   const note = store.activeNote();
   const blk = (note?.blocks || []).find((b) => b.id === bid);
@@ -171,6 +170,8 @@ const CANVAS_HANDLERS = Object.freeze({
     downloadText(name, blk.content || '{}', 'application/json');
   }
 });
+
+export const CANVAS_ACTION_KEYS = Object.freeze(Object.keys(CANVAS_HANDLERS));
 
 export function dispatchCanvasClick(d, store) {
   const note = store.activeNote();

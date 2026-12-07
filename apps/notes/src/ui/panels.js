@@ -293,33 +293,26 @@ function renderCommentsDrawerBody(note, store) {
 <div class="cmt-stack">${cards}</div>`;
 }
 
+const DRAWERS = Object.freeze({
+  history: { title: 'Git 版本历史与 Diff', render: renderHistoryBody },
+  proposals: { title: '待审提案 Diff', render: renderProposalsBody },
+  comments: { title: '文档批注', render: renderCommentsDrawerBody }
+});
+
 export function renderDrawer(store) {
   const kind = store.ui.drawer;
-  if (!kind) {
-    return '';
-  }
-  const note = store.activeNote();
+  const note = kind ? store.activeNote() : null;
   if (!note) {
     return '';
   }
-  const titles = {
-    history: 'Git 版本历史与 Diff',
-    proposals: '待审提案 Diff',
-    comments: '文档批注'
-  };
-  let body = renderCommentsDrawerBody(note, store);
-  if (kind === 'history') {
-    body = renderHistoryBody(note, store);
-  } else if (kind === 'proposals') {
-    body = renderProposalsBody(note, store);
-  }
+  const spec = DRAWERS[kind] || DRAWERS.comments;
   return `
 <div class="drawer-backdrop no-print" data-close-backdrop></div>
-<aside class="drawer-panel no-print" role="dialog" aria-modal="true" aria-label="${titles[kind] || '文档批注'}">
+<aside class="drawer-panel no-print" role="dialog" aria-modal="true" aria-label="${spec.title}">
   <div class="drawer-head">
-    <strong>${titles[kind] || '文档批注'}</strong>
+    <strong>${spec.title}</strong>
     <button type="button" class="icon-btn" data-close-overlay aria-label="关闭">${ICONS.close}</button>
   </div>
-  <div class="drawer-body">${body}</div>
+  <div class="drawer-body">${spec.render(note, store)}</div>
 </aside>`;
 }

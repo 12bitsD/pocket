@@ -40,42 +40,38 @@ function renderSearchModal(store) {
 <div class="cmd-list">${renderSearchResults(store)}</div>`;
 }
 
+function prefAttr(key, value) {
+  return `data-set-pref="${key}" data-pref-value="${value}"`;
+}
+
 function renderThemeModal(store) {
   const p = store.prefs;
   const themes = THEME_LIST.map((t) =>
     optChip(
       p.theme === t.id,
-      `data-set-pref="theme:${t.id}"`,
+      prefAttr('theme', t.id),
       `<span class="swatch-dot" style="background:${t.swatch}"></span>${t.label}`
     )
   ).join('');
   const presets = PRESET_LIST.map((x) =>
-    optChip(p.preset === x.id, `data-set-pref="preset:${x.id}"`, x.label)
+    optChip(p.preset === x.id, prefAttr('preset', x.id), x.label)
   ).join('');
   const fonts =
-    optChip(p.font === 'sans', 'data-set-pref="font:sans"', '无衬线 Sans') +
-    optChip(p.font === 'serif', 'data-set-pref="font:serif"', '论文衬线 Serif');
+    optChip(p.font === 'sans', prefAttr('font', 'sans'), '无衬线 Sans') +
+    optChip(p.font === 'serif', prefAttr('font', 'serif'), '论文衬线 Serif');
   const sizes =
-    optChip(p.size === 'sm', 'data-set-pref="size:sm"', '小字 15px') +
-    optChip(p.size === 'md', 'data-set-pref="size:md"', '标准 16.5px') +
-    optChip(p.size === 'lg', 'data-set-pref="size:lg"', '大字 17.5px');
+    optChip(p.size === 'sm', prefAttr('size', 'sm'), '小字 15px') +
+    optChip(p.size === 'md', prefAttr('size', 'md'), '标准 16.5px') +
+    optChip(p.size === 'lg', prefAttr('size', 'lg'), '大字 17.5px');
   const measures = [
-    optChip(
-      p.measure === 'narrow',
-      'data-set-pref="measure:narrow"',
-      '60ch 窄栏'
-    ),
-    optChip(
-      p.measure === 'paper',
-      'data-set-pref="measure:paper"',
-      '64ch 论文'
-    ),
+    optChip(p.measure === 'narrow', prefAttr('measure', 'narrow'), '60ch 窄栏'),
+    optChip(p.measure === 'paper', prefAttr('measure', 'paper'), '64ch 论文'),
     optChip(
       p.measure === 'balanced',
-      'data-set-pref="measure:balanced"',
+      prefAttr('measure', 'balanced'),
       '68ch 平衡'
     ),
-    optChip(p.measure === 'wide', 'data-set-pref="measure:wide"', '74ch 宽栏'),
+    optChip(p.measure === 'wide', prefAttr('measure', 'wide'), '74ch 宽栏'),
     optChip(p.numbered, 'data-toggle-numbered', '章节自动编号'),
     optChip(p.showComments, 'data-toggle-comments', '页边批注栏')
   ].join('');
@@ -91,7 +87,7 @@ function renderThemeModal(store) {
 function renderPdfModal(store) {
   const opts = PDF_TEMPLATES.map(
     (tpl) =>
-      `<button type="button" class="pdf-tpl-card${store.prefs.pdfTemplate === tpl.id ? ON_CLS : ''}" aria-pressed="${store.prefs.pdfTemplate === tpl.id}" data-set-pref="pdfTemplate:${tpl.id}"><strong>${tpl.label}</strong><span>${tpl.desc}</span></button>`
+      `<button type="button" class="pdf-tpl-card${store.prefs.pdfTemplate === tpl.id ? ON_CLS : ''}" aria-pressed="${store.prefs.pdfTemplate === tpl.id}" ${prefAttr('pdfTemplate', tpl.id)}><strong>${tpl.label}</strong><span>${tpl.desc}</span></button>`
   ).join('');
   return `
 <div class="modal-head"><strong>多模板 PDF / 文档导出</strong><button type="button" class="icon-btn" data-close-overlay aria-label="关闭">${ICONS.close}</button></div>

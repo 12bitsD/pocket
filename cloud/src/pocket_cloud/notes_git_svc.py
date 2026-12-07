@@ -2,17 +2,8 @@ from psycopg.rows import dict_row
 
 from .errors import RpcError
 from .notes_auth import parse_limit
+from .notes_blocks import INVALID_REF
 from .notes_diff import diff_blocks
-from .notes_links_svc import (
-    attach_delivery_note,
-    delete_note_acl,
-    get_today_context,
-    link_entities,
-    list_entity_links,
-    list_note_acl,
-    set_note_acl,
-    unlink_entities,
-)
 from .notes_read_svc import resolve_author, resolve_note_or_fail
 from .notes_store import (
     CommitRequest,
@@ -23,22 +14,6 @@ from .notes_store import (
     lock_note_for_update,
 )
 from .validators import require_text
-
-__all__ = [
-    "attach_delivery_note",
-    "delete_note_acl",
-    "diff_note_commits",
-    "get_today_context",
-    "link_entities",
-    "list_entity_links",
-    "list_note_acl",
-    "list_note_history",
-    "revert_note",
-    "set_note_acl",
-    "unlink_entities",
-]
-
-INVALID_REF = "INVALID_REF"
 
 
 async def list_note_history(ctx, conn, identity, params: dict) -> dict:

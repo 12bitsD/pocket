@@ -15,6 +15,7 @@ CLI_MODULES = (
     "cli.py",
     "cli_commands.py",
     "cli_defaults.py",
+    "cli_format.py",
     "cli_http.py",
     "cli_notes.py",
     "cli_notes_collab.py",

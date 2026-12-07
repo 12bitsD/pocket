@@ -1,17 +1,15 @@
+import { PocketNotesCloudClient, remapParams } from './cloud-client.js';
 import { mergeProposalsById, mergeSyncedNotes } from './collab-ops.js';
 
-function remapQueueParams(params, maps) {
-  if (!params || typeof params !== 'object') {
-    return params;
+const SYNC_LOCKS = new WeakMap();
+
+function locksFor(store) {
+  let state = SYNC_LOCKS.get(store);
+  if (!state) {
+    state = { syncing: false, resyncRequested: false, reverting: false };
+    SYNC_LOCKS.set(store, state);
   }
-  let next = params;
-  if (next.ref && maps.notes.has(next.ref)) {
-    next = { ...next, ref: maps.notes.get(next.ref) };
-  }
-  if (next.comment_id && maps.comments.has(next.comment_id)) {
-    next = { ...next, comment_id: maps.comments.get(next.comment_id) };
-  }
-  return next;
+  return state;
 }
 
 function remapNoteIds(store, noteMap) {
@@ -48,17 +46,17 @@ function remapCommentIds(store, cmtMap) {
 export function applyFlushResult(store, { doneIds, maps }) {
   store.state.offlineQueue = (store.state.offlineQueue || [])
     .filter((q) => !doneIds.has(q.requestId))
-    .map((q) => ({ ...q, params: remapQueueParams(q.params, maps) }));
+    .map((q) => ({ ...q, params: remapParams(q.params, maps) }));
   remapNoteIds(store, maps.notes);
   remapCommentIds(store, maps.comments);
 }
 
-export async function hydrateStubNoteWith(ClientClass, note, store) {
+export async function hydrateStubNote(note, store) {
   if (!note?._stub || !store.cloud.baseUrl) {
     return;
   }
   try {
-    const client = new ClientClass(store.cloud);
+    const client = new PocketNotesCloudClient(store.cloud);
     const fresh = await client.hydrateNote(note);
     Object.assign(note, fresh.note);
     delete note._stub;
@@ -72,18 +70,13 @@ export async function hydrateStubNoteWith(ClientClass, note, store) {
   }
 }
 
-export async function fetchCommitDiffWith(
-  ClientClass,
-  noteId,
-  commitId,
-  store
-) {
+export async function fetchCommitDiff(noteId, commitId, store) {
   const cacheKey = `${noteId}:${commitId}`;
   if (!store.cloud.baseUrl || store.ui.cloudDiffCache.has(cacheKey)) {
     return;
   }
   try {
-    const client = new ClientClass(store.cloud);
+    const client = new PocketNotesCloudClient(store.cloud);
     const data = await client.rpc('note.diff', {
       ref: noteId,
       to_commit_id: commitId
@@ -95,17 +88,18 @@ export async function fetchCommitDiffWith(
   }
 }
 
-export async function revertNoteViaCloudWith(ClientClass, commitId, store) {
+export async function revertNoteViaCloud(commitId, store) {
+  const locks = locksFor(store);
   const note = store.activeNote();
-  if (!note || !store.cloud.baseUrl || store._reverting) {
-    if (!store._reverting) {
+  if (!note || !store.cloud.baseUrl || locks.reverting) {
+    if (!locks.reverting) {
       store.flash('该版本缺少本地快照，请先连接云端');
     }
     return;
   }
-  store._reverting = true;
+  locks.reverting = true;
   try {
-    const client = new ClientClass(store.cloud);
+    const client = new PocketNotesCloudClient(store.cloud);
     await client.rpc(
       'note.revert',
       { ref: note.note_id, commit_id: commitId },
@@ -121,7 +115,7 @@ export async function revertNoteViaCloudWith(ClientClass, commitId, store) {
   } catch (err) {
     store.flash(`回滚失败: ${err.message}`);
   } finally {
-    store._reverting = false;
+    locks.reverting = false;
   }
 }
 
@@ -139,22 +133,28 @@ function applyPulledWorkspace(store, synced) {
   store.updateCloud({ status: 'online' });
 }
 
-export async function syncCloudWorkspaceWith(
-  ClientClass,
-  store,
-  cfg = store.cloud
-) {
+export async function switchCloudTarget(store, cfg) {
+  const client = new PocketNotesCloudClient(cfg);
+  const synced = await client.pullWorkspace();
+  store.resetLocalForCloudSwitch();
+  store.updateCloud({ ...cfg, status: 'online' });
+  applyPulledWorkspace(store, synced);
+  return synced;
+}
+
+export async function syncCloudWorkspace(store, cfg = store.cloud) {
   if (!cfg.baseUrl) {
     return false;
   }
-  if (store._syncing) {
-    store._resyncRequested = true;
+  const locks = locksFor(store);
+  if (locks.syncing) {
+    locks.resyncRequested = true;
     return false;
   }
-  store._syncing = true;
-  store._resyncRequested = false;
+  locks.syncing = true;
+  locks.resyncRequested = false;
   try {
-    const client = new ClientClass(cfg);
+    const client = new PocketNotesCloudClient(cfg);
     const flushed = await client.flushQueue(store.state.offlineQueue);
     applyFlushResult(store, flushed);
     if (flushed.blocked || store.state.offlineQueue.length > 0) {
@@ -166,7 +166,7 @@ export async function syncCloudWorkspaceWith(
     }
     const synced = await client.pullWorkspace();
     if (store.state.offlineQueue.length > 0) {
-      store._resyncRequested = true;
+      locks.resyncRequested = true;
       return false;
     }
     applyPulledWorkspace(store, synced);
@@ -175,10 +175,48 @@ export async function syncCloudWorkspaceWith(
     store.updateCloud({ status: 'error' });
     throw err;
   } finally {
-    store._syncing = false;
-    if (store._resyncRequested) {
-      store._resyncRequested = false;
-      syncCloudWorkspaceWith(ClientClass, store, store.cloud).catch(() => {});
+    locks.syncing = false;
+    if (locks.resyncRequested) {
+      locks.resyncRequested = false;
+      syncCloudWorkspace(store, store.cloud).catch(() => {});
+    }
+  }
+}
+
+export class CloudSyncCoordinator {
+  constructor(store) {
+    this.store = store;
+    this.socket = null;
+    this.flushTimer = null;
+  }
+
+  scheduleSync = () => {
+    if (!this.store.cloud.baseUrl || this.flushTimer) {
+      return;
+    }
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      syncCloudWorkspace(this.store).catch(() => {});
+    }, 450);
+  };
+
+  reconnect = () => {
+    if (this.socket) {
+      this.socket.dispose();
+      this.socket = null;
+    }
+    if (!this.store.cloud.baseUrl) {
+      return;
+    }
+    const client = new PocketNotesCloudClient(this.store.cloud);
+    this.socket = client.openSyncSocket(this.scheduleSync);
+  };
+
+  start() {
+    this.store.setQueueHandler(this.scheduleSync);
+    if (this.store.cloud.baseUrl) {
+      this.scheduleSync();
+      this.reconnect();
     }
   }
 }

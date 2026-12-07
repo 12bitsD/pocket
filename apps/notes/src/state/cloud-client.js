@@ -1,10 +1,4 @@
 import { uid } from '../domain/blocks.js';
-import {
-  fetchCommitDiffWith,
-  hydrateStubNoteWith,
-  revertNoteViaCloudWith,
-  syncCloudWorkspaceWith
-} from './cloud-sync.js';
 import { groupFlatComments } from './collab-ops.js';
 import { NotesSyncSocket, buildWsUrl } from './sync-socket.js';
 
@@ -56,7 +50,7 @@ function recordCreatedMapping(item, res, maps) {
   }
 }
 
-function remapParams(params, maps) {
+export function remapParams(params, maps) {
   if (!params || typeof params !== 'object') {
     return params;
   }
@@ -208,20 +202,4 @@ export class PocketNotesCloudClient {
     sock.connect();
     return sock;
   }
-}
-
-export function hydrateStubNote(note, store) {
-  return hydrateStubNoteWith(PocketNotesCloudClient, note, store);
-}
-
-export function fetchCommitDiff(noteId, commitId, store) {
-  return fetchCommitDiffWith(PocketNotesCloudClient, noteId, commitId, store);
-}
-
-export function revertNoteViaCloud(commitId, store) {
-  return revertNoteViaCloudWith(PocketNotesCloudClient, commitId, store);
-}
-
-export function syncCloudWorkspace(store, cfg = store.cloud) {
-  return syncCloudWorkspaceWith(PocketNotesCloudClient, store, cfg);
 }

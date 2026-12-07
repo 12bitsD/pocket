@@ -3,9 +3,11 @@ import {
   fetchCommitDiff,
   hydrateStubNote,
   revertNoteViaCloud,
+  switchCloudTarget,
   syncCloudWorkspace
-} from '../state/cloud-client.js';
+} from '../state/cloud-sync.js';
 import {
+  CANVAS_ACTION_KEYS,
   buildPresetBlock,
   cleanGitExportNote,
   dispatchCanvasClick,
@@ -14,26 +16,13 @@ import {
   toggleTaskLine
 } from './block-presets.js';
 
-export { downloadText };
-
 const ALLOWED_PREF_KEYS = new Set([
   'theme', 'preset', 'font', 'size', 'measure', 'pdfTemplate'
 ]);
-const ACTION_SELECTOR = [
-  '[data-set-space]', '[data-open-note]', '[data-new-event-note]',
-  '[data-open-modal]', '[data-open-drawer]', '[data-close-overlay]',
-  '[data-close-backdrop]', '[data-toggle-sidebar]', '[data-new-doc]',
-  '[data-focus-block]', '[data-insert-kind]', '[data-cycle-width]',
-  '[data-toggle-raw]', '[data-toggle-full]', '[data-toggle-isolated]',
-  '[data-download-html]', '[data-wb-add]', '[data-wb-del]',
-  '[data-wb-cancel-rename]', '[data-wb-export]', '[data-delete-block]',
-  '[data-extract-block]', '[data-set-pref]', '[data-toggle-numbered]',
-  '[data-toggle-comments]', '[data-select-commit]', '[data-revert-commit]',
-  '[data-merge-proposal]', '[data-discard-proposal]', '[data-proposal-filter]',
-  '[data-resolve-comment]', '[data-reopen-comment]', '[data-comment-block]',
-  '[data-trigger-print]', '[data-export-md]', '[data-export-git]',
-  '[data-toggle-task]', '[data-jump-block]'
-].join(',');
+
+function toDataAttr(camelKey) {
+  return `[data-${camelKey.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}]`;
+}
 
 function captureSelectionQuote() {
   const sel = globalThis.getSelection?.();
@@ -54,8 +43,8 @@ const CLICK_HANDLERS = Object.freeze({
     }
   },
   newEventNote: (d, s) => {
-    const [evtId, ...rest] = String(d.newEventNote || '').split(':');
-    const title = rest.join(':') || evtId || '会议纪要';
+    const evtId = String(d.newEventNote || '');
+    const title = String(d.eventTitle || '').trim() || evtId || '会议纪要';
     const created = s.createDoc(`${title} · 纪要`, '会议');
     const ev = (s.state.calendarEvents || []).find((e) => e.event_id === evtId);
     if (ev && created) {
@@ -63,21 +52,9 @@ const CLICK_HANDLERS = Object.freeze({
       s.emit();
     }
   },
-  openModal: (d, s) => {
-    s.ui.fullscreenBlockId = null;
-    s.ui.drawer = null;
-    s.ui.sidebarOpen = false;
-    s.ui.searchIndex = 0;
-    s.ui.modal = d.openModal;
-    s.emitUi();
-  },
+  openModal: (d, s) => s.openModal(d.openModal),
   openDrawer: (d, s) => {
-    s.ui.fullscreenBlockId = null;
-    s.ui.modal = null;
-    s.ui.sidebarOpen = false;
-    s.ui.pendingRevertId = null;
-    s.ui.drawer = d.openDrawer;
-    s.emitUi();
+    s.openDrawer(d.openDrawer);
     if (d.openDrawer === 'history') {
       const note = s.activeNote();
       const first = (note?.commits || [])[0];
@@ -86,15 +63,7 @@ const CLICK_HANDLERS = Object.freeze({
       }
     }
   },
-  closeOverlay: (_, s) => {
-    s.ui.modal = null;
-    s.ui.drawer = null;
-    s.ui.sidebarOpen = false;
-    s.ui.commentBlockId = null;
-    s.ui.commentQuote = '';
-    s.ui.pendingRevertId = null;
-    s.emitUi();
-  },
+  closeOverlay: (_, s) => s.closeOverlays(),
   newDoc: (_, s) => s.createDoc('新研究笔记', '随笔'),
   focusBlock: (d, s) => {
     if (s.activeNote()?.write_policy === 'locked') {
@@ -111,7 +80,7 @@ const CLICK_HANDLERS = Object.freeze({
   },
   deleteBlock: (d, s) => s.deleteBlock(d.deleteBlock),
   extractBlock: (d, s) => s.extractBlockToDoc(d.extractBlock),
-  toggleTask: (d, s) => toggleTaskLine(d.toggleTask, s),
+  toggleTask: (d, s) => toggleTaskLine(d.toggleTask, d.taskLine, s),
   jumpBlock: (d) => {
     const sel = `[data-block-wrap="${CSS.escape(d.jumpBlock)}"]`;
     document.querySelector(sel)?.scrollIntoView?.({
@@ -155,21 +124,20 @@ const CLICK_HANDLERS = Object.freeze({
     }),
   reopenComment: (d, s) =>
     s.resolveComment(d.reopenComment, { status: 'open' }),
-  commentBlock: (d, s) => {
-    s.ui.commentBlockId = d.commentBlock || null;
-    s.ui.commentQuote = captureSelectionQuote();
-    s.ui.modal = null;
-    s.ui.drawer = 'comments';
-    s.emitUi();
-  },
+  commentBlock: (d, s) =>
+    s.openDrawer('comments', {
+      commentBlockId: d.commentBlock || null,
+      commentQuote: captureSelectionQuote()
+    }),
   wbCancelRename: (_, s) => {
     s.ui.wbRenameTarget = null;
     s.emitUi();
   },
   setPref: (d, s) => {
-    const [k, v] = String(d.setPref || '').split(':');
-    if (ALLOWED_PREF_KEYS.has(k) && v) {
-      s.updatePrefs({ [k]: v });
+    const key = String(d.setPref || '');
+    const val = String(d.prefValue || '');
+    if (ALLOWED_PREF_KEYS.has(key) && val) {
+      s.updatePrefs({ [key]: val });
     }
   },
   toggleNumbered: (_, s) => s.updatePrefs({ numbered: !s.prefs.numbered }),
@@ -210,6 +178,14 @@ const CLICK_HANDLERS = Object.freeze({
   }
 });
 
+const ACTION_SELECTOR = [
+  ...Object.keys(CLICK_HANDLERS),
+  ...CANVAS_ACTION_KEYS,
+  'closeBackdrop'
+]
+  .map(toDataAttr)
+  .join(',');
+
 export function handleActionClick(target, store) {
   if (target.closest('a.inline-link, audio, video')) {
     return;
@@ -221,7 +197,7 @@ export function handleActionClick(target, store) {
   const d = el.dataset;
   if ('closeBackdrop' in d) {
     if (target === el) {
-      CLICK_HANDLERS.closeOverlay(d, store);
+      store.closeOverlays();
     }
     return;
   }
@@ -234,36 +210,35 @@ export function handleActionClick(target, store) {
   dispatchCanvasClick(d, store);
 }
 
-export async function handleCloudSubmit(form, store, onSynced = null) {
+export async function handleCloudSubmit(form, store, onReconnect = null) {
   const fd = new FormData(form);
   const cfg = {
     baseUrl: String(fd.get('baseUrl') || '').trim(),
     namespace: String(fd.get('namespace') || 'default').trim().toLowerCase(),
     token: String(fd.get('token') || '').trim()
   };
+  if (!cfg.baseUrl) {
+    store.updateCloud({ ...cfg, status: 'local' });
+    onReconnect?.();
+    store.closeOverlays();
+    return;
+  }
   const switched =
     cfg.baseUrl !== store.cloud.baseUrl ||
     cfg.namespace !== store.cloud.namespace;
-  if (switched) {
-    store.resetLocalForCloudSwitch();
-  }
-  store.updateCloud(cfg);
-  if (!cfg.baseUrl) {
-    store.updateCloud({ status: 'local' });
-    store.ui.modal = null;
-    store.emitUi();
-    return;
-  }
   try {
-    const synced = await syncCloudWorkspace(store, cfg);
+    const synced = switched
+      ? await switchCloudTarget(store, cfg)
+      : await syncCloudWorkspace(store, { ...cfg });
     if (synced) {
+      if (!switched) {
+        store.updateCloud({ ...cfg, status: 'online' });
+      }
       store.flash(`已同步 ${cfg.namespace} (${synced.notes.length} 篇)`);
-      onSynced?.();
-      store.ui.modal = null;
-      store.emitUi();
+      onReconnect?.();
+      store.closeOverlays();
     }
   } catch (err) {
-    store.updateCloud({ status: 'error' });
     store.flash(`连接失败: ${err.message}`);
   }
 }

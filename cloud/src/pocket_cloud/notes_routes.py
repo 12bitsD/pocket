@@ -6,14 +6,16 @@ from .notes_comments import (
     resolve_comment,
 )
 from .notes_git_svc import (
-    delete_note_acl,
     diff_note_commits,
+    list_note_history,
+    revert_note,
+)
+from .notes_links_svc import (
+    delete_note_acl,
     get_today_context,
     link_entities,
     list_entity_links,
     list_note_acl,
-    list_note_history,
-    revert_note,
     set_note_acl,
     unlink_entities,
 )

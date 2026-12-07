@@ -1,7 +1,7 @@
 import json
 import re
 
-from .notes_blocks import BLOB_BLOCK_KINDS
+from .notes_blocks import BLOB_BLOCK_KINDS, safe_heading_level
 
 BACKTICK_RUN_RE = re.compile(r"`+")
 
@@ -27,20 +27,13 @@ def _format_canvas_block(block: dict, *, include_raw: bool) -> str:
     return f"{fence}{tag}\n{raw}\n{fence}"
 
 
-def _safe_heading_level(props: dict) -> int:
-    try:
-        return max(1, min(6, int(props.get("level", 1))))
-    except (TypeError, ValueError):
-        return 1
-
-
 def _quote_lines(text: str) -> list[str]:
     return [f"> {ln}" if ln else ">" for ln in (text.splitlines() or [""])]
 
 
 def _format_structured_block(kind: str, block: dict, props: dict) -> str | None:
     if kind == "heading":
-        return f"{'#' * _safe_heading_level(props)} {block.get('text', '')}"
+        return f"{'#' * safe_heading_level(props)} {block.get('text', '')}"
     if kind == "divider":
         return "---"
     if kind == "quote":
@@ -127,7 +120,7 @@ def render_outline(note: dict, blocks: list[dict]) -> dict:
             preview=_outline_preview(blk),
         )
         if blk["kind"] == "heading":
-            entry["level"] = _safe_heading_level(blk.get("props") or dict())
+            entry["level"] = safe_heading_level(blk.get("props"))
         items.append(entry)
     return dict(
         note_id=note["note_id"],

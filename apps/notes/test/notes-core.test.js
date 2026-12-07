@@ -243,7 +243,21 @@ test('Audit-1000 collab: whiteboard, comments, undo, export, search', () => {
 
   store.renameNoteTitle(note.note_id, 'Renamed Exact');
   assert.equal(store.noteById(note.note_id).title, 'Renamed Exact');
+  store.appendBlock({
+    kind: 'media',
+    caption: 'Diagram Shot',
+    props: { kind: 'image', src: 'https://example.com/a.png' }
+  });
   const md = exportNoteMarkdown(store.activeNote());
   assert.match(md, /^---\ntitle: "Renamed Exact"/);
+  assert.match(md, /!\[Diagram Shot\]\(https:\/\/example\.com\/a\.png\)/);
   assert.equal(searchNotes(store.state.notes, 'Renamed Exact').length, 1);
+
+  store.openModal('search');
+  assert.equal(store.ui.modal, 'search');
+  store.openDrawer('history');
+  assert.equal(store.ui.modal, null);
+  assert.equal(store.ui.drawer, 'history');
+  store.closeOverlays();
+  assert.equal(store.ui.drawer, null);
 });

@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 
 from .crypto import decrypt_secret, encrypt_secret, hash_secret
 from .errors import RpcError
-from .notes_git_svc import attach_delivery_note
+from .notes_links_svc import attach_delivery_note
 from .todo_svc import bump_todo_sync
 from .validators import require_text
 

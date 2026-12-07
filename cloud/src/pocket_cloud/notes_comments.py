@@ -8,6 +8,7 @@ from .notes_auth import (
     is_agent_caller, load_agent_acl_rules, normalize_agent_id,
     note_allowed_by_rules, parse_limit, require_owner_auth,
 )
+from .notes_blocks import INVALID_REF
 from .notes_diff import resolve_comment_anchor
 from .notes_proposals import create_proposal, merge_proposal
 from .notes_read_svc import resolve_author, resolve_note_or_fail
@@ -95,22 +96,24 @@ async def _fetch_comment(tx, *, namespace: str, comment_id: str) -> dict:
     return row
 
 
-async def _insert_comment_row(tx, values: tuple) -> dict:
+async def _insert_comment_row(tx, row: dict) -> dict:
     async with tx.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             """
             INSERT INTO note_comments (
-                namespace, comment_id, note_id, parent_comment_id,
-                anchor_kind, block_id, commit_id,
-                quote_exact, quote_prefix, quote_suffix,
-                author, body, mentions, proposal_id,
-                status, created_at, updated_at
+                namespace, comment_id, note_id, parent_comment_id, anchor_kind,
+                block_id, commit_id, quote_exact, quote_prefix, quote_suffix,
+                author, body, mentions, proposal_id, status,
+                created_at, updated_at
             ) VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s, %s, %s, %s, 'open', %s, %s
+                %(namespace)s, %(comment_id)s, %(note_id)s,
+                %(parent_comment_id)s, %(anchor_kind)s, %(block_id)s,
+                %(commit_id)s, %(quote_exact)s, %(quote_prefix)s,
+                %(quote_suffix)s, %(author)s, %(body)s, %(mentions)s,
+                %(proposal_id)s, 'open', %(now)s, %(now)s
             ) RETURNING *
             """,
-            values,
+            row,
         )
         return await cur.fetchone()
 
@@ -120,10 +123,8 @@ def _filter_visible_comments(rows: list[dict], rules, blocks) -> list[dict]:
     for row in rows:
         if rules:
             meta = dict(
-                note_id=row["note_id"],
-                slug=row["_slug"],
-                collection=row["_col"],
-                tags=list(row["_tags"] or []),
+                note_id=row["note_id"], slug=row["_slug"],
+                collection=row["_col"], tags=list(row["_tags"] or []),
             )
             if not note_allowed_by_rules(rules, meta, "read"):
                 continue
@@ -198,31 +199,29 @@ async def _verify_parent_same_note(
 
 
 async def add_comment(ctx, tx, identity, params: dict) -> dict:
-    ref = require_text(params.get("ref"), "INVALID_REF", "ref is required")
+    ref = require_text(params.get("ref"), INVALID_REF, "ref is required")
     body = _require_body(params)
     note = await resolve_note_or_fail(ctx, tx, identity, ref)
     await check_note_acl(tx, identity, note, "read")
     root_parent = await _verify_parent_same_note(
-        tx,
-        namespace=identity.namespace,
-        note_id=note["note_id"],
+        tx, namespace=identity.namespace, note_id=note["note_id"],
         parent_id=params.get("parent_comment_id"),
     )
-    quote = str(params.get("quote_exact") or params.get("quote") or "")[
-        :MAX_QUOTE_LEN
-    ]
-    now = ctx.clock()
+    quote = str(params.get("quote_exact") or params.get("quote") or "")
+    quote = quote[:MAX_QUOTE_LEN]
     cid = f"cmt_{uuid4().hex[:10]}"
     row = await _insert_comment_row(
         tx,
-        (
-            identity.namespace, cid, note["note_id"], root_parent,
-            _resolve_anchor_kind(params, quote), params.get("block_id"),
-            note["head_commit_id"], quote,
-            str(params.get("quote_prefix") or "")[:200],
-            str(params.get("quote_suffix") or "")[:200],
-            resolve_author(identity, params), body,
-            _extract_mentions(body), None, now, now,
+        dict(
+            namespace=identity.namespace, comment_id=cid,
+            note_id=note["note_id"], parent_comment_id=root_parent,
+            anchor_kind=_resolve_anchor_kind(params, quote),
+            block_id=params.get("block_id"), commit_id=note["head_commit_id"],
+            quote_exact=quote,
+            quote_prefix=str(params.get("quote_prefix") or "")[:200],
+            quote_suffix=str(params.get("quote_suffix") or "")[:200],
+            author=resolve_author(identity, params), body=body,
+            mentions=_extract_mentions(body), proposal_id=None, now=ctx.clock(),
         ),
     )
     await _log_comment_sync(
@@ -271,12 +270,15 @@ async def reply_comment(ctx, tx, identity, params: dict) -> dict:
     cid = f"cmt_{uuid4().hex[:10]}"
     row = await _insert_comment_row(
         tx,
-        (
-            identity.namespace, cid, parent["note_id"], root_id,
-            parent["anchor_kind"], parent["block_id"], parent["commit_id"],
-            parent["quote_exact"], parent["quote_prefix"],
-            parent["quote_suffix"], author, body, _extract_mentions(body),
-            proposal["proposal_id"] if proposal else None, now, now,
+        dict(
+            namespace=identity.namespace, comment_id=cid,
+            note_id=parent["note_id"], parent_comment_id=root_id,
+            anchor_kind=parent["anchor_kind"], block_id=parent["block_id"],
+            commit_id=parent["commit_id"], quote_exact=parent["quote_exact"],
+            quote_prefix=parent["quote_prefix"],
+            quote_suffix=parent["quote_suffix"], author=author, body=body,
+            mentions=_extract_mentions(body),
+            proposal_id=proposal["proposal_id"] if proposal else None, now=now,
         ),
     )
     if parent["status"] == "resolved":

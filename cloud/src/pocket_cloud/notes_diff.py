@@ -9,19 +9,12 @@ from .notes_blocks import (
     content_hash,
     normalize_block,
     normalize_blocks,
+    safe_heading_level,
 )
 
 INVALID_PATCH = "INVALID_PATCH"
 MAX_PATCH_OPS = 200
 DIFF_TOKEN_RE = re.compile(r"[\u4e00-\u9fff]|[A-Za-z0-9_]+|\s+|[^\s]")
-
-
-def _safe_heading_level(blk: dict) -> int:
-    raw = (blk.get("props") or dict()).get("level", 1)
-    try:
-        return max(1, min(6, int(raw)))
-    except (TypeError, ValueError):
-        return 1
 
 
 def _find_block_index(blocks: list[dict], target_id: str) -> int:
@@ -61,11 +54,14 @@ def _find_section_end(blocks: list[dict], section_title: str) -> int:
             f"Section not found: {section_title}",
             hint="Use view=outline to inspect exact heading titles.",
         )
-    start_level = _safe_heading_level(blocks[start])
+    start_level = safe_heading_level(blocks[start].get("props"))
     cursor = start + 1
     while cursor < len(blocks):
         blk = blocks[cursor]
-        if blk["kind"] == "heading" and _safe_heading_level(blk) <= start_level:
+        if (
+            blk["kind"] == "heading"
+            and safe_heading_level(blk.get("props")) <= start_level
+        ):
             break
         cursor += 1
     return cursor
@@ -282,14 +278,29 @@ def _searchable_block_body(blk: dict) -> str:
 
 
 def _quote_matches(
-    blk: dict, *, quote: str, prefix: str, suffix: str
+    blk: dict, *, quote: str, prefix: str, suffix: str, exact_ctx: bool
 ) -> bool:
     hay = _searchable_block_body(blk)
     if quote not in hay:
         return False
-    if prefix or suffix:
-        return f"{prefix}{quote}{suffix}" in hay or quote in hay
+    if exact_ctx and (prefix or suffix):
+        return f"{prefix}{quote}{suffix}" in hay
     return True
+
+
+def _relocate_quote_block(
+    blocks: list[dict], *, quote: str, prefix: str, suffix: str
+) -> str | None:
+    if prefix or suffix:
+        for blk in blocks:
+            if _quote_matches(
+                blk, quote=quote, prefix=prefix, suffix=suffix, exact_ctx=True
+            ):
+                return blk["id"]
+    for blk in blocks:
+        if quote in _searchable_block_body(blk):
+            return blk["id"]
+    return None
 
 
 def resolve_comment_anchor(comment: dict, current_blocks: list[dict]) -> dict:
@@ -303,7 +314,7 @@ def resolve_comment_anchor(comment: dict, current_blocks: list[dict]) -> dict:
     if target_id in by_id:
         blk = by_id[target_id]
         if not quote or _quote_matches(
-            blk, quote=quote, prefix=prefix, suffix=suffix
+            blk, quote=quote, prefix=prefix, suffix=suffix, exact_ctx=False
         ):
             return dict(state="attached", block_id=target_id)
         return dict(
@@ -312,9 +323,11 @@ def resolve_comment_anchor(comment: dict, current_blocks: list[dict]) -> dict:
             quote_snapshot=quote,
         )
     if quote:
-        for blk in current_blocks:
-            if _quote_matches(blk, quote=quote, prefix=prefix, suffix=suffix):
-                return dict(state="relocated", block_id=blk["id"])
+        found = _relocate_quote_block(
+            current_blocks, quote=quote, prefix=prefix, suffix=suffix
+        )
+        if found is not None:
+            return dict(state="relocated", block_id=found)
     return dict(
         state="orphaned",
         block_id=None,

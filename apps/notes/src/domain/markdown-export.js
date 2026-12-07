@@ -41,8 +41,9 @@ const MD_FORMATTERS = Object.freeze({
     return `${f}mermaid\n${b.content || ''}\n${f}`;
   },
   media: (b) => {
-    if (b.props?.media_kind === 'image') {
-      const alt = b.caption || b.props?.title || 'image';
+    const kind = b.props?.kind || b.props?.media_kind;
+    if (kind === 'image') {
+      const alt = b.caption || b.props?.title || b.text || 'image';
       return `![${alt}](${b.props?.src || ''})`;
     }
     return `> 语音纪要：${b.props?.transcript || b.text || ''}`;

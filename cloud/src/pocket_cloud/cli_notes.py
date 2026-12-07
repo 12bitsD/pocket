@@ -4,6 +4,8 @@ from .cli_notes_collab import (
     _author,
     _load_json_or_yaml,
     add_collab_note_parsers,
+)
+from .cli_notes_sync import (
     read_push_dir,
     read_text_file,
     update_pull_meta,
@@ -201,67 +203,66 @@ def _resolve_append_source(args) -> tuple[str, object]:
     return chosen[0]
 
 
-def _append_blocks_for_proposal(args) -> list[dict]:
+def _read_append_payload(args) -> dict:
     kind, value = _resolve_append_source(args)
+    payload: dict = dict(width=args.width, summary=args.summary)
+    if args.title:
+        payload["title"] = args.title
     if kind == "html":
+        payload["html"] = read_text_file(str(value))
+    elif kind == "board_dsl":
+        payload["whiteboard_dsl"] = _load_json_or_yaml(str(value))
+    elif kind == "text_file":
+        payload["markdown"] = read_text_file(str(value))
+    else:
+        payload["markdown"] = str(value)
+    return payload
+
+
+def _payload_to_proposal_blocks(payload: dict) -> list[dict]:
+    if "html" in payload:
         return [
             dict(
                 kind="html_canvas",
-                width=args.width,
-                summary=args.summary,
-                content=read_text_file(str(value)),
-                props=dict(title=args.title or "HTML 画板"),
+                width=payload["width"],
+                summary=payload["summary"],
+                content=payload["html"],
+                props=dict(title=payload.get("title") or "HTML 画板"),
             )
         ]
-    if kind == "board_dsl":
-        scene = compile_whiteboard_dsl(_load_json_or_yaml(str(value)))
+    if "whiteboard_dsl" in payload:
         return [
             dict(
                 kind="whiteboard",
-                width=args.width,
-                summary=args.summary or "Whiteboard diagram",
-                content=scene,
-                props=dict(title=args.title or "白板"),
+                width=payload["width"],
+                summary=payload["summary"] or "Whiteboard diagram",
+                content=compile_whiteboard_dsl(payload["whiteboard_dsl"]),
+                props=dict(title=payload.get("title") or "白板"),
             )
         ]
-    raw_md = read_text_file(str(value)) if kind == "text_file" else str(value)
-    return markdown_to_blocks(raw_md)
+    return markdown_to_blocks(payload["markdown"])
 
 
 async def handle_note_append(args, rt) -> dict:
-    if args.propose:
-        op: dict = dict(op="append", blocks=_append_blocks_for_proposal(args))
-        if args.section:
-            op["section"] = args.section
-        params = dict(
-            ref=args.ref,
-            ops=[op],
-            message=args.message,
-            author=_author(rt, args.author),
-        )
-        return await rt.rpc.call(
-            RPC_PROPOSAL_CREATE, params, rt.new_request_id()
-        )
-    kind, value = _resolve_append_source(args)
-    params = dict(
+    payload = _read_append_payload(args)
+    common = dict(
         ref=args.ref,
         message=args.message,
         author=_author(rt, args.author),
-        width=args.width,
-        summary=args.summary,
     )
-    if args.title:
-        params["title"] = args.title
+    if args.propose:
+        blocks = _payload_to_proposal_blocks(payload)
+        op: dict = dict(op="append", blocks=blocks)
+        if args.section:
+            op["section"] = args.section
+        return await rt.rpc.call(
+            RPC_PROPOSAL_CREATE,
+            dict(common, ops=[op]),
+            rt.new_request_id(),
+        )
+    params = dict(common, **payload)
     if args.section:
         params["section"] = args.section
-    payload_map = {
-        "html": lambda v: ("html", read_text_file(str(v))),
-        "board_dsl": lambda v: ("whiteboard_dsl", _load_json_or_yaml(str(v))),
-        "text_file": lambda v: ("markdown", read_text_file(str(v))),
-        "text": lambda v: ("markdown", str(v)),
-    }
-    key, content = payload_map[kind](value)
-    params[key] = content
     return await rt.rpc.call("note.append", params, rt.new_request_id())
 
 

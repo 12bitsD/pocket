@@ -1,3 +1,4 @@
+import json
 import re
 from types import MappingProxyType
 from uuid import uuid4
@@ -9,12 +10,12 @@ from .app_releases import require_bearer_or_namespace
 from .errors import RpcError
 from .namespace import normalize_namespace
 from .notes_assets import resolve_safe_asset_path, safe_download_mime
+from .notes_blocks import INVALID_REF
 from .notes_dsl import AGENT_GUIDE_MARKDOWN
 from .rpc import dispatch
 
 MD_MIME = "text/markdown; charset=utf-8"
 COMMENTS_SUFFIX = "/comments"
-INVALID_REF = "INVALID_REF"
 MAX_HTTP_BODY_BYTES = 1024 * 1024
 REQ_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 ASSET_SECURITY_HEADERS = MappingProxyType(
@@ -103,8 +104,6 @@ async def _read_bounded_body(request: Request) -> bytes:
 
 
 async def _parse_json_dict(request: Request) -> dict:
-    import json
-
     raw = await _read_bounded_body(request)
     try:
         parsed = json.loads(raw.decode("utf-8"))
@@ -168,41 +167,47 @@ def _one_line(text: object) -> str:
     return " ".join(str(text or "").splitlines()).strip()
 
 
-def _format_context_markdown(ctx_data: dict) -> str:
-    lines = [f"# Pocket Context · {ctx_data['date']}", "", "## Events"]
-    for ev in ctx_data.get("events", []):
-        lines.append(
-            f"- {ev.get('start_hhmm', '')}-{ev.get('end_hhmm', '')}"
-            f" {_one_line(ev.get('title'))} (`{ev.get('event_id', '')}`)"
-        )
-    if not ctx_data.get("events"):
-        lines.append("- (none)")
-    lines.extend(["", "## Open Todos"])
-    for td in ctx_data.get("todos", []):
-        lines.append(
-            f"- [{td.get('assignee', 'none')}] {_one_line(td.get('text'))}"
-            f" (`{td.get('todo_id', '')}`)"
-        )
-    if not ctx_data.get("todos"):
-        lines.append("- (none)")
-    outline = ctx_data.get("record_outline", {})
-    rec_id = outline.get("note_id") or ""
-    head = outline.get("head_commit_id") or "empty"
-    count = outline.get("block_count", 0)
-    hdr = f"## Daily Record ({count} blocks"
+def _format_outline_section(outline: dict | None) -> list[str]:
+    data = outline or dict()
+    rec_id = data.get("note_id") or ""
+    head = data.get("head_commit_id") or "empty"
+    hdr = f"## Daily Record ({data.get('block_count', 0)} blocks"
     if rec_id:
         hdr += f", `{rec_id}` @ `{head}`"
-    lines.extend(["", hdr + ")"])
-    for blk in outline.get("blocks", []):
+    lines = ["", hdr + ")"]
+    for blk in data.get("blocks", []):
         lines.append(
             f"- `{blk['id']}` ({blk['kind']}): {_one_line(blk['preview'])}"
         )
+    return lines
+
+
+def _format_context_markdown(ctx_data: dict) -> str:
+    lines = [f"# Pocket Context · {ctx_data['date']}", "", "## Events"]
+    events = ctx_data.get("events") or []
+    lines.extend(
+        f"- {ev.get('start_hhmm', '')}-{ev.get('end_hhmm', '')}"
+        f" {_one_line(ev.get('title'))} (`{ev.get('event_id', '')}`)"
+        for ev in events
+    )
+    if not events:
+        lines.append("- (none)")
+    lines.extend(["", "## Open Todos"])
+    todos = ctx_data.get("todos") or []
+    lines.extend(
+        f"- [{td.get('assignee', 'none')}] {_one_line(td.get('text'))}"
+        f" (`{td.get('todo_id', '')}`)"
+        for td in todos
+    )
+    if not todos:
+        lines.append("- (none)")
+    lines.extend(_format_outline_section(ctx_data.get("record_outline")))
     lines.extend(["", "## Open Comments"])
-    for cmt in ctx_data.get("open_comments", []):
-        lines.append(
-            f"- `{cmt['comment_id']}` on `{cmt['note_id']}` "
-            f"{cmt['author']}: {_one_line(cmt['body'])}"
-        )
+    lines.extend(
+        f"- `{cmt['comment_id']}` on `{cmt['note_id']}` "
+        f"{cmt['author']}: {_one_line(cmt['body'])}"
+        for cmt in ctx_data.get("open_comments", [])
+    )
     return "\n".join(lines) + "\n"
 
 
@@ -298,11 +303,6 @@ def _register_note_post_route(app: FastAPI) -> None:
         )
 
 
-def _register_note_doc_routes(app: FastAPI) -> None:
-    _register_note_get_route(app)
-    _register_note_post_route(app)
-
-
 def _register_collab_asset_routes(app: FastAPI) -> None:
     @app.post("/v1/comments/{comment_id}/reply")
     async def http_reply_comment(comment_id: str, request: Request):
@@ -354,5 +354,6 @@ def _register_collab_asset_routes(app: FastAPI) -> None:
 
 def register_notes_http_routes(app: FastAPI) -> None:
     _register_agent_read_routes(app)
-    _register_note_doc_routes(app)
+    _register_note_get_route(app)
+    _register_note_post_route(app)
     _register_collab_asset_routes(app)

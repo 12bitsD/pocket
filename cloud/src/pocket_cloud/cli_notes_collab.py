@@ -1,34 +1,18 @@
 import json
 import sys
 
-from .cli_notes_sync import (
-    read_push_dir,
-    read_text_file,
-    update_pull_meta,
-    write_pull_dir,
-)
-from .cli_profile import active_profile
 from .errors import CliError
 
 FLAG_AUTHOR = "--author"
-
-__all__ = [
-    "_author",
-    "_load_json_or_yaml",
-    "add_collab_note_parsers",
-    "read_push_dir",
-    "read_text_file",
-    "update_pull_meta",
-    "write_pull_dir",
-]
 
 
 def _author(rt, explicit: str | None = None) -> str:
     if explicit:
         return explicit
     return (
-        rt.env.get("POCKET_AUTHOR")
-        or active_profile(rt.env).get("author", "me")
+        getattr(rt.target, "author", "")
+        or rt.env.get("POCKET_AUTHOR")
+        or "me"
     )
 
 

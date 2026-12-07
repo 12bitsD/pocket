@@ -14,6 +14,46 @@ export const DEFAULT_PREFS = Object.freeze({
   pdfTemplate: 'paper'
 });
 
+export const PRESET_DEFAULTS = Object.freeze({
+  paper: { font: 'serif', size: 'md', measure: 'paper' },
+  editorial: { font: 'sans', size: 'lg', measure: 'balanced' },
+  compact: { font: 'sans', size: 'sm', measure: 'wide' }
+});
+
+export function createInitialUiState() {
+  return {
+    editingBlockId: null,
+    commentBlockId: null,
+    commentQuote: '',
+    drawer: null,
+    modal: null,
+    sidebarOpen: false,
+    isRecording: false,
+    searchQuery: '',
+    searchIndex: 0,
+    diffCommitId: null,
+    pendingRevertId: null,
+    proposalFilter: 'open',
+    selectedWbNode: null,
+    wbRenameTarget: null,
+    cloudDiffCache: new Map(),
+    rawBlockIds: new Set(),
+    fullscreenBlockId: null,
+    toast: null,
+    lastUndo: null
+  };
+}
+
+export function createInitialCloudState(saved = {}) {
+  return {
+    baseUrl: '',
+    namespace: 'default',
+    token: '',
+    status: 'local',
+    ...saved
+  };
+}
+
 export function safeReadJson(key, fallback) {
   try {
     const raw = globalThis.localStorage?.getItem(key);

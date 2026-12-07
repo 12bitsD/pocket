@@ -39,9 +39,12 @@ export function highlightInline(rawText, quotes) {
   return html;
 }
 
-function renderTaskList(lines, bid, locked) {
-  const rows = lines
+function renderTaskList(rawLines, bid, locked) {
+  const rows = rawLines
     .map((ln, idx) => {
+      if (!ln.trim()) {
+        return '';
+      }
       const m = /^\s*[-*+]\s+\[([ xX])\]\s*(.*)$/.exec(ln);
       const done = m ? m[1].toLowerCase() === 'x' : false;
       const body = m ? m[2] : ln.replace(/^\s*[-*+]\s*/, '');
@@ -49,7 +52,8 @@ function renderTaskList(lines, bid, locked) {
       return (
         `<li class="task-row${done ? ' is-done' : ''}">` +
         `<input type="checkbox" class="task-check" ` +
-        `data-toggle-task="${bid}:${idx}"${done ? ' checked' : ''}${dis} ` +
+        `data-toggle-task="${bid}" data-task-line="${idx}"` +
+        `${done ? ' checked' : ''}${dis} ` +
         `aria-label="切换任务状态"><span data-focus-block="${bid}">` +
         `${renderInlineMarkdown(body)}</span></li>`
       );
@@ -60,9 +64,10 @@ function renderTaskList(lines, bid, locked) {
 
 function renderListBlock(blk, locked) {
   const bid = escapeHtml(blk.id);
-  const lines = String(blk.text || '').split('\n').filter(Boolean);
+  const rawLines = String(blk.text || '').split('\n');
+  const lines = rawLines.filter((ln) => ln.trim());
   if (lines.some((ln) => /^\s*[-*+]\s+\[[ xX]\]\s+/.test(ln))) {
-    return renderTaskList(lines, bid, locked);
+    return renderTaskList(rawLines, bid, locked);
   }
   const ordered =
     lines.length > 0 && lines.every((ln) => /^\s*\d+\.\s+/.test(ln));

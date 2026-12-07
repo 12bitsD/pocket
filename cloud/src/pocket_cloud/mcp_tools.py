@@ -2,6 +2,8 @@
 
 from types import MappingProxyType
 
+from .notes_blocks import BLOCK_WIDTHS, NOTE_KINDS, WRITE_POLICIES
+
 
 def _str(extra: dict | None = None) -> dict:
     return {"type": "string", **(extra or {})}
@@ -16,7 +18,7 @@ def _schema(props: dict, required: list[str] | None = None) -> dict:
 
 def _read_tools() -> tuple:
     view_p = _str({"enum": ["outline", "read", "raw"], "default": "read"})
-    kind_p = _str({"enum": ["record", "doc"]})
+    kind_p = _str({"enum": sorted(NOTE_KINDS)})
     int_p = {"type": "integer"}
     return (
         (
@@ -49,8 +51,8 @@ def _read_tools() -> tuple:
 
 
 def _write_tools() -> tuple:
-    width_p = _str({"enum": ["body", "wide", "full"]})
-    policy_p = _str({"enum": ["direct", "review", "locked"]})
+    width_p = _str({"enum": sorted(BLOCK_WIDTHS)})
+    policy_p = _str({"enum": sorted(WRITE_POLICIES)})
     ops_p = {"type": "array", "items": {"type": "object"}}
     common = {"message": _str(), "author": _str(), "request_id": _str()}
     return (

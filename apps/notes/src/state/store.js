@@ -1,235 +1,22 @@
 import { parseQuickInput, uid } from '../domain/blocks.js';
-import { createSeedState } from '../domain/seed.js';
 import {
-  PRESET_DEFAULTS,
+  RPC_NOTE_PATCH,
+  applyProposalToState,
+  buildCommentAddPayload,
+  buildCommentRecord,
+  buildExtractedDocPlan,
+  buildExtractedRef,
   buildNewDoc,
-  buildQueueEntry,
-  createInitialCloudState,
-  createInitialUiState,
-  withAppendedCommit
+  buildReplyRecord
 } from './collab-ops.js';
-import {
-  CLOUD_KEY,
-  DEFAULT_PREFS,
-  PREFS_KEY,
-  QUEUE_KEY,
-  STORAGE_KEY,
-  isValidSavedState,
-  persistWorkspaceState,
-  safeReadJson,
-  safeWriteJson
-} from './persistence.js';
-import {
-  addStoreComment,
-  deleteStoreBlock,
-  discardStoreProposal,
-  extractStoreBlockToDoc,
-  mergeStoreProposal,
-  replyStoreComment,
-  resolveStoreComment,
-  revertStoreToCommit
-} from './store-collab.js';
+import { DEFAULT_PREFS } from './persistence.js';
+import { NotesStoreBase } from './store-base.js';
 
 export { DEFAULT_PREFS };
 
-const MAX_LOCAL_COMMITS = 30;
-const RPC_NOTE_PATCH = 'note.patch';
 const RPC_NOTE_APPEND = 'note.append';
 
-function loadInitialState(initialState) {
-  if (isValidSavedState(initialState)) {
-    return initialState;
-  }
-  const saved = safeReadJson(STORAGE_KEY, null);
-  const state = isValidSavedState(saved) ? saved : createSeedState();
-  const savedQueue = safeReadJson(QUEUE_KEY, null);
-  state.offlineQueue = Array.isArray(savedQueue)
-    ? savedQueue
-    : state.offlineQueue || [];
-  state.lastNoteIdBySpace = state.lastNoteIdBySpace || {};
-  return state;
-}
-
-export class NotesStore {
-  constructor(initialState = null) {
-    this.state = loadInitialState(initialState);
-    this.prefs = { ...DEFAULT_PREFS, ...safeReadJson(PREFS_KEY, {}) };
-    this.cloud = createInitialCloudState(safeReadJson(CLOUD_KEY, {}));
-    this.ui = createInitialUiState();
-    this._syncing = false;
-    this._resyncRequested = false;
-    this._reverting = false;
-    this._toastTimer = null;
-    this._onQueue = null;
-    this._listeners = new Set();
-    this._toastListeners = new Set();
-  }
-
-  subscribe(fn) {
-    this._listeners.add(fn);
-    return () => this._listeners.delete(fn);
-  }
-
-  subscribeToast(fn) {
-    this._toastListeners.add(fn);
-    return () => this._toastListeners.delete(fn);
-  }
-
-  emitUi() {
-    this._listeners.forEach((fn) => fn(this));
-  }
-
-  emitToast() {
-    this._toastListeners.forEach((fn) => fn(this.ui.toast));
-  }
-
-  emit() {
-    const ok = persistWorkspaceState(this.state);
-    safeWriteJson(PREFS_KEY, this.prefs);
-    safeWriteJson(CLOUD_KEY, this.cloud);
-    if (!ok && !this.ui.toast) {
-      this.flash('本地存储空间不足，已精简旧版本缓存');
-    }
-    this.emitUi();
-  }
-
-  noteById(noteId) {
-    return this.state.notes.find((n) => n.note_id === noteId) || null;
-  }
-
-  activeNote() {
-    const exact = this.noteById(this.state.activeNoteId);
-    if (exact && exact.kind === this.state.space) {
-      return exact;
-    }
-    return (
-      this.state.notes.find((n) => n.kind === this.state.space) ||
-      exact ||
-      this.state.notes[0] ||
-      null
-    );
-  }
-
-  setSpace(space) {
-    this.state.space = space;
-    const remembered = this.state.lastNoteIdBySpace?.[space];
-    const target =
-      (remembered && this.noteById(remembered)) ||
-      this.state.notes.find((n) => n.kind === space);
-    this.state.activeNoteId = target ? target.note_id : null;
-    this.resetNoteUi();
-    this.emit();
-  }
-
-  resetNoteUi() {
-    this.ui.editingBlockId = null;
-    this.ui.diffCommitId = null;
-    this.ui.pendingRevertId = null;
-    this.ui.commentBlockId = null;
-    this.ui.commentQuote = '';
-    this.ui.selectedWbNode = null;
-    this.ui.wbRenameTarget = null;
-  }
-
-  openNote(noteId) {
-    const found = this.noteById(noteId);
-    if (!found) {
-      return null;
-    }
-    this.state.activeNoteId = found.note_id;
-    this.state.space = found.kind;
-    this.state.lastNoteIdBySpace = {
-      ...(this.state.lastNoteIdBySpace || {}),
-      [found.kind]: found.note_id
-    };
-    this.ui.modal = null;
-    this.ui.sidebarOpen = false;
-    this.resetNoteUi();
-    this.emit();
-    return found;
-  }
-
-  updatePrefs(patch) {
-    const extra =
-      patch.preset && PRESET_DEFAULTS[patch.preset]
-        ? PRESET_DEFAULTS[patch.preset]
-        : {};
-    this.prefs = { ...this.prefs, ...extra, ...patch };
-    this.emit();
-  }
-
-  updateCloud(patch) {
-    this.cloud = { ...this.cloud, ...patch };
-    this.emit();
-  }
-
-  resetLocalForCloudSwitch() {
-    this.state.offlineQueue = [];
-    this.state.notes = this.state.notes.filter((n) => !n._remote);
-    this.ui.cloudDiffCache.clear();
-    this.emit();
-  }
-
-  flash(message, { undo = null } = {}) {
-    if (this._toastTimer) {
-      globalThis.clearTimeout(this._toastTimer);
-      this._toastTimer = null;
-    }
-    this.ui.lastUndo = undo;
-    this.ui.toast = undo ? { text: message, canUndo: true } : message;
-    this.emitToast();
-    if (typeof globalThis.setTimeout === 'function') {
-      this._toastTimer = globalThis.setTimeout(() => {
-        this._toastTimer = null;
-        this.ui.toast = null;
-        this.ui.lastUndo = null;
-        this.emitToast();
-      }, undo ? 5000 : 2800);
-    }
-  }
-
-  undoLast() {
-    const action = this.ui.lastUndo;
-    if (!action) {
-      return false;
-    }
-    this.ui.lastUndo = null;
-    this.ui.toast = null;
-    action();
-    this.emitToast();
-    return true;
-  }
-
-  queueIfCloud(method, params, meta = null) {
-    if (!this.cloud.baseUrl) {
-      return;
-    }
-    this.enqueueMutation(method, params, meta);
-    safeWriteJson(QUEUE_KEY, this.state.offlineQueue);
-    this._onQueue?.();
-  }
-
-  commitNote(noteId, message, author = 'me') {
-    const idx = this.state.notes.findIndex((n) => n.note_id === noteId);
-    if (idx < 0) {
-      return null;
-    }
-    const res = withAppendedCommit(
-      this.state.notes[idx],
-      message,
-      author,
-      MAX_LOCAL_COMMITS
-    );
-    this.state.notes[idx] = res.note;
-    this.emit();
-    return res.commit;
-  }
-
-  commitActive(message, author = 'me') {
-    const note = this.activeNote();
-    return note ? this.commitNote(note.note_id, message, author) : null;
-  }
-
+export class NotesStore extends NotesStoreBase {
   appendQuickRecord(rawText) {
     const note = this.activeNote();
     const blk = parseQuickInput(rawText, note?.kind || 'record');
@@ -286,7 +73,43 @@ export class NotesStore {
   }
 
   deleteBlock(blockId) {
-    return deleteStoreBlock(this, blockId);
+    const note = this.activeNote();
+    const idx = note ? note.blocks.findIndex((b) => b.id === blockId) : -1;
+    if (idx < 0) {
+      return;
+    }
+    const removed = structuredClone(note.blocks[idx]);
+    note.blocks.splice(idx, 1);
+    if (this.ui.editingBlockId === blockId) {
+      this.ui.editingBlockId = null;
+    }
+    if (this.ui.fullscreenBlockId === blockId) {
+      this.ui.fullscreenBlockId = null;
+    }
+    this.ui.rawBlockIds.delete(blockId);
+    this.commitNote(note.note_id, '删除内容块');
+    this.queueIfCloud(RPC_NOTE_PATCH, {
+      ref: note.note_id,
+      ops: [{ op: 'delete', block_id: blockId }],
+      message: '删除内容块'
+    });
+    this.flash('已删除内容块', {
+      undo: () => this.restoreDeletedBlock(note.note_id, idx, removed)
+    });
+  }
+
+  restoreDeletedBlock(noteId, idx, removed) {
+    const target = this.noteById(noteId);
+    if (!target) {
+      return;
+    }
+    target.blocks.splice(Math.min(idx, target.blocks.length), 0, removed);
+    this.commitNote(target.note_id, '撤销删除内容块');
+    this.queueIfCloud(RPC_NOTE_PATCH, {
+      ref: target.note_id,
+      blocks: target.blocks,
+      message: '撤销删除内容块'
+    });
   }
 
   createDoc(title, collection = '', initialBlocks = null) {
@@ -326,36 +149,126 @@ export class NotesStore {
     }
   }
 
-  enqueueMutation(method, params, meta = null) {
-    const prev = this.state.offlineQueue || [];
-    this.state.offlineQueue = [...prev, buildQueueEntry(method, params, meta)];
-  }
-
   revertToCommit(commitId) {
-    return revertStoreToCommit(this, commitId);
+    const note = this.activeNote();
+    const target = (note?.commits || []).find((c) => c.commit_id === commitId);
+    if (!note || !target || !Array.isArray(target.blocks)) {
+      return false;
+    }
+    note.blocks = structuredClone(target.blocks);
+    const msg = `回滚至 ${commitId.slice(0, 10)}`;
+    this.commitNote(note.note_id, msg);
+    const method = target._remote ? 'note.revert' : RPC_NOTE_PATCH;
+    const params = target._remote
+      ? { ref: note.note_id, commit_id: commitId }
+      : { ref: note.note_id, blocks: note.blocks, message: msg };
+    this.queueIfCloud(method, params);
+    this.flash(`已回滚至版本 ${commitId.slice(0, 10)}`);
+    return true;
   }
 
-  mergeProposal(proposalId, opts) {
-    return mergeStoreProposal(this, proposalId, opts);
+  mergeProposal(proposalId, { queue = true } = {}) {
+    const merged = applyProposalToState(this.state, proposalId);
+    if (!merged) {
+      return false;
+    }
+    this.commitNote(
+      merged.note.note_id,
+      `采纳提案: ${merged.prop.message}`,
+      merged.prop.author
+    );
+    if (queue) {
+      this.queueIfCloud('proposal.merge', { proposal_id: proposalId });
+    }
+    this.flash('已采纳提案并生成新版本');
+    return true;
   }
 
   discardProposal(proposalId) {
-    return discardStoreProposal(this, proposalId);
+    const prop = (this.state.proposals || []).find(
+      (p) => p.proposal_id === proposalId && p.status === 'open'
+    );
+    if (prop) {
+      prop.status = 'discarded';
+      this.emit();
+      this.queueIfCloud('proposal.discard', { proposal_id: proposalId });
+      this.flash('已忽略该提案');
+    }
   }
 
   addComment(spec) {
-    return addStoreComment(this, spec);
+    const cmt = buildCommentRecord(spec);
+    if (!cmt) {
+      return null;
+    }
+    this.state.comments = [...(this.state.comments || []), cmt];
+    this.emit();
+    this.queueIfCloud('comment.add', buildCommentAddPayload(cmt), {
+      localCommentId: cmt.comment_id
+    });
+    return cmt;
   }
 
   replyComment(commentId, body, author = 'me') {
-    return replyStoreComment(this, commentId, body, author);
+    const target = (this.state.comments || []).find(
+      (c) => c.comment_id === commentId
+    );
+    const rep = buildReplyRecord(body, author);
+    if (target && rep) {
+      target.replies = [...(target.replies || []), rep];
+      if (target.status === 'resolved') {
+        target.status = 'open';
+      }
+      this.emit();
+      this.queueIfCloud('comment.reply', {
+        comment_id: commentId,
+        body: rep.body
+      });
+    }
   }
 
-  resolveComment(commentId, opts) {
-    return resolveStoreComment(this, commentId, opts);
+  resolveComment(
+    commentId,
+    { mergeProposalId = null, status = 'resolved' } = {}
+  ) {
+    const target = (this.state.comments || []).find(
+      (c) => c.comment_id === commentId
+    );
+    if (!target) {
+      return;
+    }
+    if (
+      mergeProposalId &&
+      status === 'resolved' &&
+      !this.mergeProposal(mergeProposalId, { queue: false })
+    ) {
+      return;
+    }
+    target.status = status;
+    this.emit();
+    this.queueIfCloud('comment.resolve', {
+      comment_id: commentId,
+      status,
+      merge_proposal_id: status === 'resolved' ? mergeProposalId : null
+    });
+    this.flash(status === 'open' ? '批注已重新打开' : '批注已解决');
   }
 
   extractBlockToDoc(blockId) {
-    return extractStoreBlockToDoc(this, blockId);
+    const src = this.activeNote();
+    const blk = (src?.blocks || []).find((b) => b.id === blockId);
+    if (!src || !blk) {
+      return null;
+    }
+    const plan = buildExtractedDocPlan(blk);
+    const created = this.createDoc(plan.title, plan.collection, plan.init);
+    this.appendBlockToNote(
+      src.note_id,
+      buildExtractedRef(created),
+      `提炼块至 ${created.note_id}`
+    );
+    this.openNote(created.note_id);
+    this.flash(`已提炼为文库文档「${created.title}」`);
+    return created;
   }
 }

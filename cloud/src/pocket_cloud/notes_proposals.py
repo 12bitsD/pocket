@@ -5,7 +5,7 @@ from psycopg.types.json import Jsonb
 
 from .errors import RpcError
 from .notes_auth import parse_limit, require_owner_auth
-from .notes_blocks import normalize_blocks
+from .notes_blocks import INVALID_REF, normalize_blocks
 from .notes_diff import apply_patch_ops, diff_blocks
 from .notes_read_svc import resolve_author, resolve_note_or_fail
 from .notes_store import (
@@ -123,7 +123,7 @@ def _resolve_proposal_ops(params: dict):
     return params.get("ops")
 
 
-async def _insert_proposal_row(tx, values: tuple) -> dict:
+async def _insert_proposal_row(tx, row: dict) -> dict:
     async with tx.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             """
@@ -131,16 +131,20 @@ async def _insert_proposal_row(tx, values: tuple) -> dict:
                 namespace, proposal_id, note_id, base_commit_id,
                 author, message, ops, preview_tree, status,
                 comment_id, created_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'open', %s, %s)
+            ) VALUES (
+                %(namespace)s, %(proposal_id)s, %(note_id)s, %(base_commit_id)s,
+                %(author)s, %(message)s, %(ops)s, %(preview_tree)s, 'open',
+                %(comment_id)s, %(created_at)s
+            )
             RETURNING *
             """,
-            values,
+            row,
         )
         return await cur.fetchone()
 
 
 async def create_proposal(ctx, tx, identity, params: dict) -> dict:
-    ref = require_text(params.get("ref"), "INVALID_REF", "ref is required")
+    ref = require_text(params.get("ref"), INVALID_REF, "ref is required")
     note = await resolve_note_or_fail(ctx, tx, identity, ref)
     await check_note_acl(tx, identity, note, "propose")
     req_base = params.get("base_commit_id")
@@ -165,11 +169,17 @@ async def create_proposal(ctx, tx, identity, params: dict) -> dict:
     pid = f"prp_{uuid4().hex[:10]}"
     row = await _insert_proposal_row(
         tx,
-        (
-            identity.namespace, pid, note["note_id"], note["head_commit_id"],
-            resolve_author(identity, params),
-            str(params.get("message") or "Proposed edits"),
-            Jsonb(ops), Jsonb(stored), comment_id, ctx.clock(),
+        dict(
+            namespace=identity.namespace,
+            proposal_id=pid,
+            note_id=note["note_id"],
+            base_commit_id=note["head_commit_id"],
+            author=resolve_author(identity, params),
+            message=str(params.get("message") or "Proposed edits"),
+            ops=Jsonb(ops),
+            preview_tree=Jsonb(stored),
+            comment_id=comment_id,
+            created_at=ctx.clock(),
         ),
     )
     prop = _serialize_proposal(row)

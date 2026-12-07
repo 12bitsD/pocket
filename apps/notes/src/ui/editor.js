@@ -44,7 +44,8 @@ function renderCalendarStrip(store) {
     .map((ev) => {
       const targetAttr = ev.note_id
         ? `data-open-note="${escapeHtml(ev.note_id)}"`
-        : `data-new-event-note="${escapeHtml(ev.event_id || '')}:${escapeHtml(ev.title || '会议纪要')}"`;
+        : `data-new-event-note="${escapeHtml(ev.event_id || '')}" ` +
+          `data-event-title="${escapeHtml(ev.title || '会议纪要')}"`;
       return `<button type="button" class="cal-pulse-chip" ${targetAttr}><span class="mono-num">${escapeHtml(ev.start_hhmm || '')}</span> ${escapeHtml(ev.title || '')}</button>`;
     })
     .join('');

@@ -12,11 +12,11 @@ from .cli_commands import (
     rpc_read,
     rpc_write,
 )
+from .cli_format import format_notes_output
 from .cli_http import (
     HTTP_ERRORS,
     RpcClient,
     format_http_error,
-    format_notes_output,
     open_http_client,
     parse_rpc_data,
 )
@@ -40,6 +40,7 @@ class Target:
     token: str | None
     namespace: str = DEFAULT_NAMESPACE
     ws_connect: object = None
+    author: str = ""
 
 
 @dataclass(frozen=True)
@@ -176,12 +177,10 @@ async def run_with_args(args, target: Target, client, env=None):
     if args.is_serve:
         raise CliError("serve is available only from the process entry point")
     safe_env = env if env is not None else {}
-    env_author = str(
-        safe_env.get("POCKET_AUTHOR")
-        or active_profile(safe_env).get("author")
-        or ""
+    resolved_author = str(
+        target.author or safe_env.get("POCKET_AUTHOR") or ""
     ).strip()
-    default_src = "agent" if env_author.startswith("@") else None
+    default_src = "agent" if resolved_author.startswith("@") else None
     rpc = (
         RpcClient(client, target, default_source=default_src)
         if client is not None
@@ -223,11 +222,15 @@ def build_target(env, args=None, ws_connect=None) -> Target:
         else str(raw_url).rstrip("/")
     )
     token = env.get("POCKET_TOKEN") or prof.get("token")
+    author = str(
+        env.get("POCKET_AUTHOR") or prof.get("author") or ""
+    ).strip()
     return Target(
         base_url=base_url,
         token=token,
         namespace=namespace,
         ws_connect=ws_connect,
+        author=author,
     )
 
 
@@ -250,8 +253,8 @@ async def run(argv, env, client=None, ws_connect=None):
 async def handle_mcp(args, rt: CliRuntime):
     _ = args
     author = (
-        rt.env.get("POCKET_AUTHOR")
-        or active_profile(rt.env).get("author")
+        rt.target.author
+        or rt.env.get("POCKET_AUTHOR")
         or "@mcp-agent"
     )
     if not str(author).startswith("@"):

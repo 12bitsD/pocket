@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import redirect_stdout
+import inspect
 import json
 import sys
 from types import MappingProxyType
@@ -107,11 +108,19 @@ def _format_tool_error(exc: Exception) -> str:
     return str(exc) or exc.__class__.__name__
 
 
+def _accepts_source_kwarg(fn) -> bool:
+    params = inspect.signature(fn).parameters
+    if "source" in params:
+        return True
+    return any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+
+
 async def _invoke_rpc(rpc, method: str, arguments: dict, req_id: str | None):
-    try:
+    if _accepts_source_kwarg(rpc.call):
         return await rpc.call(method, arguments, req_id, source="agent")
-    except TypeError:
-        return await rpc.call(method, arguments, req_id)
+    return await rpc.call(method, arguments, req_id)
 
 
 def _prepare_tool_args(

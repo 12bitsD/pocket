@@ -11,6 +11,7 @@ from .notes_auth import (
     parse_limit,
 )
 from .notes_blocks import (
+    INVALID_REF,
     SLUG_RE,
     markdown_to_blocks,
     normalize_block,
@@ -31,7 +32,6 @@ from .validators import require_text
 ENTITY_KINDS = frozenset({"note", "event", "todo", "delivery"})
 RESERVED_SLUG_TAILS = frozenset({"comments", "append", "patch", "proposals"})
 RESERVED_SLUGS = frozenset({"today", "yesterday"})
-INVALID_REF = "INVALID_REF"
 NOTE_NOT_FOUND = "NOTE_NOT_FOUND"
 MAX_SLUG_LEN = 80
 

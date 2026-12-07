@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from pocket_cloud import cli, cli_notes_sync
-from pocket_cloud.cli_notes_collab import read_push_dir, write_pull_dir
+from pocket_cloud.cli_notes_sync import read_push_dir, write_pull_dir
 from pocket_cloud.cli_profile import (
     active_profile,
     connect_profile,
@@ -39,7 +39,10 @@ from pocket_cloud.notes_dsl import (
     compile_whiteboard_dsl,
     validate_html_canvas,
 )
-from pocket_cloud.notes_http import _prefers_markdown
+from pocket_cloud.notes_http import (
+    _format_context_markdown,
+    _prefers_markdown,
+)
 
 
 def test_markdown_blocks_roundtrip_and_progressive_views():
@@ -425,3 +428,29 @@ def test_audit_1000_http_mcp_and_cli_sync(tmp_path):
     _, restored = cli_notes_sync.read_push_dir(pull_dir)
     assert restored[0]["kind"] == "heading" and restored[0]["text"] == "Real H1"
     assert len(list_mcp_tools()) == 12
+
+
+def test_l2_critic_regressions():
+    tools = {t["name"]: t for t in list_mcp_tools()}
+    append_widths = tools["pocket_note_append"]["inputSchema"]["properties"][
+        "width"
+    ]["enum"]
+    assert append_widths == ["body", "outset", "wide"]
+    ctx_md = _format_context_markdown(
+        dict(date="2026-12-07", events=[], todos=[], record_outline=None)
+    )
+    assert "## Daily Record (0 blocks)" in ctx_md
+    disambig = resolve_comment_anchor(
+        dict(
+            anchor_kind="range",
+            block_id="old",
+            quote_exact="latency",
+            quote_prefix="P99 ",
+            quote_suffix=" fell",
+        ),
+        [
+            dict(id="b1", kind="paragraph", text="P50 latency rose"),
+            dict(id="b2", kind="paragraph", text="P99 latency fell"),
+        ],
+    )
+    assert disambig["state"] == "relocated" and disambig["block_id"] == "b2"
