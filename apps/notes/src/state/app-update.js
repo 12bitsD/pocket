@@ -1,0 +1,134 @@
+import { escapeHtml } from '../domain/blocks.js';
+
+const DARK_THEMES = new Set(['charcoal', 'sepia-dark']);
+
+export function getNotesNativePlugin() {
+  const cap = globalThis.Capacitor;
+  if (!cap || typeof cap.isNativePlatform !== 'function') {
+    return null;
+  }
+  if (!cap.isNativePlatform()) {
+    return null;
+  }
+  return cap.Plugins?.PocketNotes || null;
+}
+
+export function isNewerNotesRelease(installed, release) {
+  if (!release || !Number.isFinite(Number(release.version_code))) {
+    return false;
+  }
+  return Number(release.version_code) > Number(installed?.versionCode || 0);
+}
+
+export function syncNativeSystemBars(themeId) {
+  const plugin = getNotesNativePlugin();
+  if (plugin && typeof plugin.setSystemBars === 'function') {
+    plugin.setSystemBars({ dark: DARK_THEMES.has(themeId) }).catch(() => {});
+  }
+}
+
+export async function ensureInstalledNotesApp(store) {
+  if (store.ui.installedApp) {
+    return store.ui.installedApp;
+  }
+  const plugin = getNotesNativePlugin();
+  if (!plugin || typeof plugin.getAppInfo !== 'function') {
+    return null;
+  }
+  const raw = await plugin.getAppInfo();
+  const info = {
+    versionName: String(raw?.versionName || '0.1.0'),
+    versionCode: Number(raw?.versionCode || 0),
+    canInstallUpdates: Boolean(raw?.canInstallUpdates)
+  };
+  store.ui.installedApp = info;
+  store.emitUi();
+  return info;
+}
+
+export async function applyIncomingNotesRelease(store, release) {
+  const plugin = getNotesNativePlugin();
+  if (!plugin || !release) {
+    return null;
+  }
+  const installed = await ensureInstalledNotesApp(store);
+  if (!installed) {
+    return null;
+  }
+  const next = isNewerNotesRelease(installed, release) ? release : null;
+  const changed =
+    store.ui.appUpdate?.version_code !== next?.version_code ||
+    store.ui.appUpdate?.sha256 !== next?.sha256;
+  store.ui.appUpdate = next;
+  if (changed) {
+    store.ui.appUpdateDismissed = false;
+  }
+  store.emitUi();
+  return next;
+}
+
+export async function checkNotesAppUpdate(store) {
+  if (!store.cloud.baseUrl) {
+    store.flash('请先连接 Pocket Cloud 后再检查更新');
+    return null;
+  }
+  const headers = { 'X-Pocket-Namespace': store.cloud.namespace || 'default' };
+  if (store.cloud.token) {
+    headers.Authorization = `Bearer ${store.cloud.token}`;
+  }
+  const base = store.cloud.baseUrl.replace(/\/+$/, '');
+  const resp = await fetch(`${base}/v1/app/latest?app=notes`, { headers });
+  if (!resp.ok) {
+    throw new Error(`HTTP ${resp.status}`);
+  }
+  const json = await resp.json();
+  const newer = await applyIncomingNotesRelease(store, json?.data || null);
+  store.flash(
+    newer ? `发现新版 v${newer.version_name}` : '当前已是最新版本'
+  );
+  return newer;
+}
+
+export async function installNotesAppUpdate(store) {
+  const plugin = getNotesNativePlugin();
+  const release = store.ui.appUpdate;
+  if (!plugin || typeof plugin.installAppUpdate !== 'function') {
+    store.flash('当前环境不支持应用内安装 APK');
+    return null;
+  }
+  if (!release?.download_path || !store.cloud.baseUrl) {
+    store.flash('暂无可安装的新版本');
+    return null;
+  }
+  const base = store.cloud.baseUrl.replace(/\/+$/, '');
+  store.flash(`正在下载 v${release.version_name}…`);
+  const res = await plugin.installAppUpdate({
+    url: `${base}${release.download_path}`,
+    namespace: store.cloud.namespace || 'default',
+    sha256: release.sha256 || '',
+    versionName: release.version_name || ''
+  });
+  if (res?.status === 'PERMISSION_REQUIRED') {
+    store.flash('请先允许安装未知来源应用，再重试更新');
+  } else {
+    store.flash('已调起系统安装器');
+  }
+  return res;
+}
+
+export function renderUpdateBanner(store) {
+  const upd = store.ui.appUpdate;
+  if (!upd || store.ui.appUpdateDismissed) {
+    return '';
+  }
+  const ver = escapeHtml(upd.version_name || '');
+  const notes = upd.notes ? ` · ${escapeHtml(upd.notes)}` : '';
+  return `
+<div class="notes-update-bar no-print" role="status">
+  <span>发现 Pocket Notes 新版 v${ver}${notes}</span>
+  <div class="notes-update-actions">
+    <button type="button" class="primary-btn" data-install-app-update>立即更新</button>
+    <button type="button" class="mini-btn" data-dismiss-app-update>稍后</button>
+  </div>
+</div>`;
+}

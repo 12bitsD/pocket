@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from .crypto import decrypt_secret, encrypt_secret, hash_secret
 from .errors import RpcError
+from .notes_links_svc import attach_delivery_note
 from .todo_svc import bump_todo_sync
 from .validators import require_text
 
@@ -96,7 +97,7 @@ def classify_failure(
 
 
 async def apply_delivery_outcome(
-    conn, delivery_id: str, outcome: tuple[str, datetime], now: datetime
+    conn, claim: ClaimedDelivery, outcome: tuple[str, datetime], now: datetime
 ) -> bool:
     new_status, next_at = outcome
     if new_status == STATUS_COMPLETED:
@@ -106,22 +107,30 @@ async def apply_delivery_outcome(
             SET status = 'COMPLETED',
                 lease_until = NULL,
                 completed_at = COALESCE(completed_at, %s)
-            WHERE delivery_id = %s
+            WHERE namespace = %s AND delivery_id = %s
+              AND attempt_count = %s
               AND status NOT IN ('COMPLETED', 'CANCELLED', 'EXPIRED', 'FAILED')
             RETURNING delivery_id
             """,
-            (now, delivery_id),
+            (now, claim.namespace, claim.delivery_id, claim.attempt_count),
         )
         return (await cursor.fetchone()) is not None
     cursor = await conn.execute(
         """
         UPDATE deliveries
         SET status = %s, next_attempt_at = %s, lease_until = NULL
-        WHERE delivery_id = %s
+        WHERE namespace = %s AND delivery_id = %s
+          AND attempt_count = %s
           AND status NOT IN ('COMPLETED', 'CANCELLED', 'EXPIRED', 'FAILED')
         RETURNING delivery_id
         """,
-        (new_status, next_at, delivery_id),
+        (
+            new_status,
+            next_at,
+            claim.namespace,
+            claim.delivery_id,
+            claim.attempt_count,
+        ),
     )
     return (await cursor.fetchone()) is not None
 
@@ -138,9 +147,7 @@ async def finalize_delivery(
     )
     new_status = outcome[0]
     async with ctx.write_tx() as tx:
-        changed = await apply_delivery_outcome(
-            tx, claim.delivery_id, outcome, now
-        )
+        changed = await apply_delivery_outcome(tx, claim, outcome, now)
         if changed:
             await bump_todo_sync(
                 tx,
@@ -166,8 +173,8 @@ async def dispatch_claimed_delivery(ctx, claim: ClaimedDelivery) -> dict:
 
 def extract_callback_token(body: dict, authorization: str | None) -> str:
     raw = None
-    if authorization and authorization.startswith("Bearer "):
-        raw = authorization.removeprefix("Bearer ").strip()
+    if authorization and authorization[:7].lower() == "bearer ":
+        raw = authorization[7:].strip()
     elif "callback_token" in body:
         raw = body.get("callback_token")
     if not isinstance(raw, str) or not raw.startswith("cbk_"):
@@ -233,7 +240,7 @@ async def _expire_delivery(tx, row, delivery_id, now) -> None:
 class DeliveryCompletion:
     delivery_id: str
     summary: str
-    payload_json: str
+    payload_json: Jsonb | None
     now: datetime
 
 
@@ -243,7 +250,7 @@ async def _complete_delivery(tx, row, completion: DeliveryCompletion) -> None:
         UPDATE deliveries SET
             status = 'COMPLETED', lease_until = NULL,
             result_summary = %s, result_payload = %s, completed_at = %s
-        WHERE delivery_id = %s
+        WHERE delivery_id = %s AND result_summary IS NULL
         """,
         (
             completion.summary,
@@ -260,43 +267,58 @@ async def _complete_delivery(tx, row, completion: DeliveryCompletion) -> None:
     )
 
 
+def _merge_note_into_payload(payload_json, note_id: str | None):
+    if note_id is None:
+        return payload_json
+    if payload_json is None:
+        return Jsonb(dict(note_id=note_id))
+    if isinstance(payload_json.obj, dict):
+        return Jsonb({**payload_json.obj, "note_id": note_id})
+    return Jsonb(dict(value=payload_json.obj, note_id=note_id))
+
+
+async def _fetch_delivery_row(tx, delivery_id: str) -> dict | None:
+    async with tx.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            SELECT status, expires_at, callback_token_hash, todo_id,
+                   agent_id, namespace, result_summary
+            FROM deliveries WHERE delivery_id = %s FOR UPDATE
+            """,
+            (delivery_id,),
+        )
+        return await cur.fetchone()
+
+
 async def record_delivery_result(
     ctx, delivery_id: str, body: dict, authorization: str | None
 ) -> dict:
-    raw_token = extract_callback_token(body, authorization)
+    supplied_hash = hash_secret(extract_callback_token(body, authorization))
     summary, payload_json = extract_result_fields(body)
-    supplied_hash = hash_secret(raw_token)
     now = ctx.clock()
     error_to_raise = None
     todo_id = ""
+    linked_note_id = None
     async with ctx.write_tx() as tx:
-        async with tx.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                SELECT status, expires_at, callback_token_hash, todo_id,
-                       namespace, result_summary
-                FROM deliveries WHERE delivery_id = %s
-                """,
-                (delivery_id,),
-            )
-            row = await cur.fetchone()
+        row = await _fetch_delivery_row(tx, delivery_id)
         error_to_raise = check_callback_preconditions(row, supplied_hash, now)
-        should_expire = (
+        if (
             row is not None
             and error_to_raise is not None
             and error_to_raise.code == "DELIVERY_EXPIRED"
             and row["status"] != STATUS_COMPLETED
-        )
-        if should_expire:
+        ):
             await _expire_delivery(tx, row, delivery_id, now)
         elif error_to_raise is None:
             todo_id = row["todo_id"]
+            linked_note_id = await attach_delivery_note(ctx, tx, row, body)
+            final_payload = _merge_note_into_payload(
+                payload_json, linked_note_id
+            )
             await _complete_delivery(
                 tx,
                 row,
-                DeliveryCompletion(
-                    delivery_id, summary, payload_json, now
-                ),
+                DeliveryCompletion(delivery_id, summary, final_payload, now),
             )
     if error_to_raise is not None:
         raise error_to_raise
@@ -306,4 +328,6 @@ async def record_delivery_result(
         status=STATUS_COMPLETED,
         result_summary=summary,
     )
+    if linked_note_id is not None:
+        info["note_id"] = linked_note_id
     return dict(data=info)

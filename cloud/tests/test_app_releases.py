@@ -153,3 +153,40 @@ def test_app_release_ws_hello_ack_and_live_push(settings, tmp_path):
             # Close explicitly: teardown of an already-closed session is
             # racy in TestClient and can surface a spurious CancelledError.
             ws.close()
+
+
+@pytest.mark.asyncio
+async def test_notes_app_and_cli_release_isolation(settings, tmp_path):
+    app = create_app(replace(settings, releases_dir=str(tmp_path)))
+    ns_hdr = {"X-Pocket-Namespace": "work"}
+    async with app.router.lifespan_context(app):
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://t"
+        ) as cli:
+            up = await cli.post(
+                "/v1/app/releases?app=notes&version=0.1.0&notes=Notes+v1",
+                headers=AUTH_HDR,
+                content=FAKE_APK + b"-notes",
+            )
+            assert up.status_code == 200
+            meta = up.json()["data"]
+            assert meta["app"] == "notes"
+            assert meta["download_path"] == "/v1/app/download/0.1.0?app=notes"
+            assert (
+                await cli.get("/v1/app/latest", headers=AUTH_HDR)
+            ).json()["data"] is None
+            latest = await cli.get("/v1/app/latest?app=notes", headers=ns_hdr)
+            assert latest.json()["data"]["version_name"] == "0.1.0"
+            dl = await cli.get(meta["download_path"], headers=ns_hdr)
+            assert dl.status_code == 200 and dl.content == FAKE_APK + b"-notes"
+
+            pyz = b"#!/usr/bin/env python3\n" + FAKE_APK
+            cli_up = await cli.post(
+                "/v1/cli/releases?version=0.1.0",
+                headers=AUTH_HDR,
+                content=pyz,
+            )
+            assert cli_up.status_code == 200
+            cli_dl = await cli.get("/v1/cli/pocket.pyz", headers=ns_hdr)
+            assert cli_dl.status_code == 200 and cli_dl.content == pyz
+            assert cli_dl.headers["x-pocket-version"] == "0.1.0"

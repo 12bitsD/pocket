@@ -4,10 +4,16 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-DEFAULT_VER="$(node -p "require('./apps/calendar/package.json').version")"
+APP_NAME="${2:-calendar}"
+if [[ "$APP_NAME" != "calendar" && "$APP_NAME" != "notes" ]]; then
+  echo "Unsupported app: $APP_NAME (expected calendar or notes)" >&2
+  exit 2
+fi
+
+DEFAULT_VER="$(node -p "require('./apps/${APP_NAME}/package.json').version")"
 VERSION="${1:-$DEFAULT_VER}"
-OUT_APK="dist/pocket-calendar-${VERSION}.apk"
-OUT_ARM64_APK="dist/pocket-calendar-${VERSION}-arm64-v8a.apk"
+OUT_APK="dist/pocket-${APP_NAME}-${VERSION}.apk"
+OUT_ARM64_APK="dist/pocket-${APP_NAME}-${VERSION}-arm64-v8a.apk"
 MAX_APK_BYTES=5000000
 GRADLE_FLAGS=(
   --no-daemon
@@ -31,9 +37,9 @@ if [[ -z "${POCKET_KEYSTORE_PATH:-}" && -n "${POCKET_KEYSTORE_BASE64:-}" ]]; the
   export POCKET_KEYSTORE_PATH="$TEMP_KEYSTORE"
 fi
 
-npm --workspace @pocket/calendar run build >/dev/null
+npm --workspace "@pocket/${APP_NAME}" run build >/dev/null
 (
-  cd apps/calendar
+  cd "apps/${APP_NAME}"
   npx cap sync android >/dev/null
 )
 
@@ -53,13 +59,13 @@ if has_host_android_sdk; then
     "$SDKM" "platform-tools" "platforms;android-36" "build-tools;36.0.0" >/dev/null
   fi
   (
-    cd apps/calendar/android
+    cd "apps/${APP_NAME}/android"
     chmod +x gradlew
     ./gradlew "${GRADLE_FLAGS[@]}" \
       -PpocketVersionName="$VERSION" \
       testReleaseUnitTest assembleRelease
   )
-  APK_DIR="apps/calendar/android/app/build/outputs/apk/release"
+  APK_DIR="apps/${APP_NAME}/android/app/build/outputs/apk/release"
   cp "$APK_DIR/app-universal-release.apk" "$OUT_APK"
   cp "$APK_DIR/app-arm64-v8a-release.apk" "$OUT_ARM64_APK"
 else
@@ -148,6 +154,7 @@ EOF
     -v "${HOST_CACHE_DIR}/tmp:/tmp" \
     -e GRADLE_USER_HOME="/root/.gradle" \
     -e GRADLE_OPTS="-Xmx1536m -XX:MaxMetaspaceSize=512m -Djava.io.tmpdir=/tmp" \
+    -e APP_NAME="$APP_NAME" \
     -e VERSION="$VERSION" \
     -e HOST_UID="$HOST_UID" \
     -e HOST_GID="$HOST_GID" \
@@ -155,14 +162,14 @@ EOF
     bash -euo pipefail -c '
       WORK_ROOT="/tmp/pocket-android-build/src"
       BUILD_OUT="/tmp/pocket-android-build/out"
-      mkdir -p "$WORK_ROOT/apps/calendar" "$WORK_ROOT/node_modules/@capacitor" "$BUILD_OUT"
+      mkdir -p "$WORK_ROOT/apps/${APP_NAME}" "$WORK_ROOT/node_modules/@capacitor" "$BUILD_OUT"
       cp /workspace/package.json "$WORK_ROOT/package.json"
-      cp /workspace/apps/calendar/package.json "$WORK_ROOT/apps/calendar/package.json"
-      cp /workspace/apps/calendar/capacitor.config.json "$WORK_ROOT/apps/calendar/capacitor.config.json"
-      rsync -a --delete /workspace/apps/calendar/android/ "$WORK_ROOT/apps/calendar/android/"
+      cp "/workspace/apps/${APP_NAME}/package.json" "$WORK_ROOT/apps/${APP_NAME}/package.json"
+      cp "/workspace/apps/${APP_NAME}/capacitor.config.json" "$WORK_ROOT/apps/${APP_NAME}/capacitor.config.json"
+      rsync -a --delete "/workspace/apps/${APP_NAME}/android/" "$WORK_ROOT/apps/${APP_NAME}/android/"
       rsync -a --delete /workspace/node_modules/@capacitor/android/ "$WORK_ROOT/node_modules/@capacitor/android/"
       rsync -a --delete /workspace/node_modules/@capacitor/core/ "$WORK_ROOT/node_modules/@capacitor/core/"
-      cd "$WORK_ROOT/apps/calendar/android"
+      cd "$WORK_ROOT/apps/${APP_NAME}/android"
       chmod +x gradlew
       ./gradlew --no-daemon --max-workers=2 \
         -Dkotlin.compiler.execution.strategy=in-process \
@@ -170,9 +177,9 @@ EOF
         -PpocketVersionName="$VERSION" \
         testReleaseUnitTest assembleRelease
       APK_OUT="$BUILD_OUT/app/outputs/apk/release"
-      cp "$APK_OUT/app-universal-release.apk" "/out/pocket-calendar-${VERSION}.apk"
-      cp "$APK_OUT/app-arm64-v8a-release.apk" "/out/pocket-calendar-${VERSION}-arm64-v8a.apk"
-      chown "${HOST_UID}:${HOST_GID}" /out/pocket-calendar-"${VERSION}"*.apk 2>/dev/null || true
+      cp "$APK_OUT/app-universal-release.apk" "/out/pocket-${APP_NAME}-${VERSION}.apk"
+      cp "$APK_OUT/app-arm64-v8a-release.apk" "/out/pocket-${APP_NAME}-${VERSION}-arm64-v8a.apk"
+      chown "${HOST_UID}:${HOST_GID}" "/out/pocket-${APP_NAME}-${VERSION}"*.apk 2>/dev/null || true
     '
 fi
 

@@ -9,13 +9,16 @@ import httpx
 
 from .app_releases import (
     APK_MIME,
-    APK_PREFIX,
     APK_SUFFIX,
+    CLI_MIME,
+    apk_prefix,
     require_bearer_auth,
     require_bearer_or_namespace,
+    resolve_latest_cli,
     resolve_local_apk,
     scan_local_latest,
     store_uploaded_apk,
+    store_uploaded_cli,
 )
 from .auth import sync_bootstrap
 from .config import Settings
@@ -25,6 +28,7 @@ from .deliveries import record_delivery_result
 from .errors import RpcError
 from .feishu_sync import complete_feishu_callback
 from .namespace import normalize_namespace
+from .notes_http import register_notes_http_routes
 from .rpc import dispatch
 from .scheduler import scheduler_loop
 from .sync_log import WS_CLOSE_INVALID_REQUEST
@@ -75,14 +79,15 @@ def build_lifespan(settings: Settings):
 
 def register_app_release_routes(app: FastAPI) -> None:
     @app.get("/v1/app/latest")
-    async def app_latest(request: Request):
+    async def app_latest(request: Request, app_name: str = "calendar"):
         ctx = app.state.ctx
         await require_bearer_or_namespace(
             ctx,
             request.headers.get("authorization"),
             request.headers.get("x-pocket-namespace"),
         )
-        return dict(data=scan_local_latest(ctx.settings.releases_dir))
+        target = request.query_params.get("app") or app_name
+        return dict(data=scan_local_latest(ctx.settings.releases_dir, target))
 
     @app.get("/v1/app/download/{version}")
     async def app_download(version: str, request: Request):
@@ -92,13 +97,14 @@ def register_app_release_routes(app: FastAPI) -> None:
             request.headers.get("authorization"),
             request.headers.get("x-pocket-namespace"),
         )
+        target = request.query_params.get("app") or "calendar"
         apk_path, hex_hash = resolve_local_apk(
-            ctx.settings.releases_dir, version
+            ctx.settings.releases_dir, raw_ver=version, app=target
         )
         return FileResponse(
             path=apk_path,
             media_type=APK_MIME,
-            filename=f"{APK_PREFIX}{version}{APK_SUFFIX}",
+            filename=f"{apk_prefix(target)}{version}{APK_SUFFIX}",
             headers={"X-Pocket-Sha256": hex_hash},
         )
 
@@ -108,18 +114,50 @@ def register_app_release_routes(app: FastAPI) -> None:
         await require_bearer_auth(
             ctx, request.headers.get("authorization"), require_admin=True
         )
-        raw_bytes = await request.body()
+        target = request.query_params.get("app") or "calendar"
         meta = store_uploaded_apk(
             ctx.settings.releases_dir,
             raw_ver=version,
-            raw_bytes=raw_bytes,
+            raw_bytes=await request.body(),
             notes=notes,
+            app=target,
         )
-        # APP_UPDATE is intentionally global: the frame carries no
-        # "namespace" key, which publish_many treats as an explicit
-        # broadcast to every namespace subscriber.
-        ctx.hub.publish_many([dict(type="APP_UPDATE", release=meta)])
+        event = (
+            "APP_UPDATE" if meta["app"] == "calendar" else "NOTES_APP_UPDATE"
+        )
+        ctx.hub.publish_many([dict(type=event, app=meta["app"], release=meta)])
         return dict(data=meta)
+
+
+def register_cli_release_routes(app: FastAPI) -> None:
+    @app.post("/v1/cli/releases")
+    async def cli_upload(request: Request, version: str):
+        ctx = app.state.ctx
+        await require_bearer_auth(
+            ctx, request.headers.get("authorization"), require_admin=True
+        )
+        meta = store_uploaded_cli(
+            ctx.settings.releases_dir,
+            raw_ver=version,
+            raw_bytes=await request.body(),
+        )
+        return dict(data=meta)
+
+    @app.get("/v1/cli/pocket.pyz")
+    async def cli_download(request: Request):
+        ctx = app.state.ctx
+        await require_bearer_or_namespace(
+            ctx,
+            request.headers.get("authorization"),
+            request.headers.get("x-pocket-namespace"),
+        )
+        cli_path, ver, hex_hash = resolve_latest_cli(ctx.settings.releases_dir)
+        return FileResponse(
+            path=cli_path,
+            media_type=CLI_MIME,
+            filename="pocket.pyz",
+            headers={"X-Pocket-Sha256": hex_hash, "X-Pocket-Version": ver},
+        )
 
 
 def register_feishu_routes(app: FastAPI) -> None:
@@ -164,6 +202,8 @@ def register_core_routes(app: FastAPI) -> None:
     @app.exception_handler(RpcError)
     async def rpc_error_handler(request, error):
         err = dict(code=error.code, message=error.message)
+        if error.hint:
+            err["hint"] = error.hint
         return JSONResponse(dict(error=err), status_code=error.status)
 
     @app.get("/healthz")
@@ -212,10 +252,19 @@ def create_app(settings: Settings) -> FastAPI:
         allow_origins=list(settings.cors_origins),
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Pocket-Namespace"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Pocket-Namespace",
+            "X-Pocket-Author",
+            "X-Pocket-Message",
+            "X-Request-Id",
+        ],
     )
     register_core_routes(app)
     register_app_release_routes(app)
+    register_cli_release_routes(app)
     register_feishu_routes(app)
     register_data_routes(app)
+    register_notes_http_routes(app)
     return app
