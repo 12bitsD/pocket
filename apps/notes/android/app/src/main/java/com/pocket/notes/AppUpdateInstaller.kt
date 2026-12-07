@@ -76,7 +76,10 @@ object AppUpdateInstaller {
     }
 
     fun sanitizeVersion(raw: String): String {
-        val cleaned = raw.replace(Regex("[^A-Za-z0-9._-]"), "")
+        val cleaned = raw
+            .replace(Regex("[^A-Za-z0-9._-]"), "")
+            .replace(Regex("\\.{2,}"), ".")
+            .trimStart('.')
         return cleaned.ifEmpty { "latest" }
     }
 
