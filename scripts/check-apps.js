@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const APPS = Object.freeze(['calendar']);
+const APPS = Object.freeze(['calendar', 'notes']);
 const INLINE_SCRIPT_RE = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g;
 const MODULE_TAG = '<script type="module" src="./src/main.js"></script>';
 

@@ -8,9 +8,9 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm --workspace @pocket/calendar run build",
+    "build": "npm --workspace @pocket/calendar run build && npm --workspace @pocket/notes run build",
     "check": "node scripts/check-apps.js",
-    "test": "node --test packages/agent-core/test/*.test.js apps/calendar/test/*.test.js apps/calendar/test/properties/*.test.js",
+    "test": "node --test packages/agent-core/test/*.test.js apps/calendar/test/*.test.js apps/calendar/test/properties/*.test.js apps/notes/test/*.test.js",
     "style": "bits style check . --config bits.toml --baseline bits-baseline.json --format compact",
     "style:diff": "bits style check --diff --commit origin/main --config bits.toml --format compact",
     "style:fix": "bits style fix --diff --commit origin/main --config bits.toml",

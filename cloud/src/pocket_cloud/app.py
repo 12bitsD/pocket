@@ -25,6 +25,7 @@ from .deliveries import record_delivery_result
 from .errors import RpcError
 from .feishu_sync import complete_feishu_callback
 from .namespace import normalize_namespace
+from .notes_http import register_notes_http_routes
 from .rpc import dispatch
 from .scheduler import scheduler_loop
 from .sync_log import WS_CLOSE_INVALID_REQUEST
@@ -164,6 +165,8 @@ def register_core_routes(app: FastAPI) -> None:
     @app.exception_handler(RpcError)
     async def rpc_error_handler(request, error):
         err = dict(code=error.code, message=error.message)
+        if error.hint:
+            err["hint"] = error.hint
         return JSONResponse(dict(error=err), status_code=error.status)
 
     @app.get("/healthz")
@@ -218,4 +221,5 @@ def create_app(settings: Settings) -> FastAPI:
     register_app_release_routes(app)
     register_feishu_routes(app)
     register_data_routes(app)
+    register_notes_http_routes(app)
     return app

@@ -7,18 +7,17 @@ import sys
 from uuid import uuid4
 
 import httpx
-import uvicorn
 
-from .app import create_app
 from .cli_commands import (
     add_domain_parsers,
     format_table,
     rpc_read,
     rpc_write,
 )
+from .cli_notes import add_notes_parsers
+from .cli_profile import active_profile, add_profile_parsers, default_base_url
+from .cli_skill import add_skill_parsers
 from .cli_sync import add_sync_parsers
-from .config import Settings
-from .crypto import encryption_key
 from .errors import CliError
 from .namespace import DEFAULT_NAMESPACE, NAMESPACE_PATTERN
 
@@ -36,6 +35,7 @@ class CliRuntime:
     target: Target
     rpc: object
     new_request_id: object
+    env: dict = None
 
 
 def format_http_error(response: httpx.Response) -> str:
@@ -45,8 +45,10 @@ def format_http_error(response: httpx.Response) -> str:
         error = dict()
     code = error.get("code", "")
     message = error.get("message", response.text)
+    hint = error.get("hint")
     prefix = f"{response.status_code} {code}".strip()
-    return f"{prefix}: {message}"
+    line = f"{prefix}: {message}"
+    return f"{line}\nHint: {hint}" if hint else line
 
 
 class RpcClient:
@@ -95,10 +97,13 @@ def build_parser():
     groups.add_parser("status", parents=[json_parent]).set_defaults(
         handler=handle_status
     )
+    add_profile_parsers(groups, json_parent)
+    add_skill_parsers(groups, json_parent)
     add_pair_parsers(groups, json_parent)
     add_token_parsers(groups, json_parent)
     add_agent_parsers(groups, json_parent)
     add_domain_parsers(groups, json_parent)
+    add_notes_parsers(groups, json_parent)
     add_sync_parsers(groups, json_parent)
     return parser
 
@@ -159,29 +164,43 @@ def add_agent_parsers(groups, json_parent):
     revoke.set_defaults(handler=rpc_write("agent.revoke", "agent_id"))
 
 
-async def run_with_args(args, target: Target, client):
+def _print_cli_result(data, args) -> None:
+    json_mode = getattr(args, "json_output", False)
+    if args.is_watch:
+        if not json_mode and getattr(args, "limit", None) == 0:
+            print(
+                "latest_seq=%d replayed=%d"
+                % (data["latest_seq"], data["replayed"])
+            )
+        return
+    if json_mode:
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return
+    if isinstance(data, dict) and "markdown" in data:
+        print(data["markdown"], end="")
+        return
+    if isinstance(data, dict) and "skill_markdown" in data:
+        print(data["skill_markdown"], end="")
+        return
+    print(format_table(data))
+
+
+async def run_with_args(args, target: Target, client, env=None):
     if args.is_serve:
         raise CliError("serve is available only from the process entry point")
     rpc = RpcClient(client, target) if client is not None else None
-    data = await args.handler(args, CliRuntime(target, rpc, new_request_id))
-    json_mode = getattr(args, "json_output", False)
-    if not args.is_watch:
-        if json_mode:
-            print(json.dumps(data, ensure_ascii=False, indent=2))
-        else:
-            print(format_table(data))
-    elif not json_mode and getattr(args, "limit", None) == 0:
-        print(
-            "latest_seq=%d replayed=%d"
-            % (data["latest_seq"], data["replayed"])
-        )
+    rt = CliRuntime(target, rpc, new_request_id, env if env is not None else {})
+    data = await args.handler(args, rt)
+    _print_cli_result(data, args)
     return data
 
 
 def build_target(env, args=None, ws_connect=None) -> Target:
+    prof = active_profile(env)
     raw_ns = (
         getattr(args, "namespace", None)
         or env.get("POCKET_NAMESPACE")
+        or prof.get("namespace")
         or DEFAULT_NAMESPACE
     )
     namespace = str(raw_ns).strip().lower()
@@ -189,28 +208,27 @@ def build_target(env, args=None, ws_connect=None) -> Target:
         raise CliError(
             "Invalid namespace: must match [a-z0-9][a-z0-9_-]{0,31}"
         )
-    raw_url = getattr(args, "base_url", None) or env.get(
-        "POCKET_URL", "http://127.0.0.1:8787"
-    )
+    raw_url = getattr(args, "base_url", None) or default_base_url(env, prof)
+    token = env.get("POCKET_TOKEN") or prof.get("token")
     return Target(
         base_url=str(raw_url).rstrip("/"),
-        token=env.get("POCKET_TOKEN"),
+        token=token,
         namespace=namespace,
         ws_connect=ws_connect,
     )
 
 
-async def run_with_client(args, target: Target, client=None):
+async def run_with_client(args, target: Target, client=None, env=None):
     if client is not None or not args.uses_http:
-        return await run_with_args(args, target, client)
+        return await run_with_args(args, target, client, env=env)
     async with httpx.AsyncClient(timeout=10) as owned_client:
-        return await run_with_args(args, target, owned_client)
+        return await run_with_args(args, target, owned_client, env=env)
 
 
 async def run(argv, env, client=None, ws_connect=None):
     args = parse_cli_args(argv)
     target = build_target(env, args, ws_connect)
-    return await run_with_client(args, target, client)
+    return await run_with_client(args, target, client, env=env)
 
 
 async def handle_status(args, rt: CliRuntime):
@@ -251,6 +269,9 @@ def new_request_id():
 
 
 def load_config(env):
+    from .config import Settings
+    from .crypto import encryption_key
+
     try:
         settings = Settings(
             database_url=env["DATABASE_URL"],
@@ -259,6 +280,7 @@ def load_config(env):
             public_url=env.get("POCKET_PUBLIC_URL", "http://127.0.0.1:8787"),
             allow_http_loopback=env.get("POCKET_ALLOW_HTTP_LOOPBACK") == "true",
             releases_dir=env.get("POCKET_RELEASES_DIR", "").strip(),
+            assets_dir=env.get("POCKET_ASSETS_DIR", "").strip(),
             feishu_app_id=env.get("POCKET_FEISHU_APP_ID", "").strip(),
             feishu_app_secret=env.get("POCKET_FEISHU_APP_SECRET", "").strip(),
         )
@@ -280,6 +302,9 @@ def main():
     args = parse_cli_args(sys.argv[1:])
     try:
         if args.is_serve:
+            import uvicorn
+            from .app import create_app
+
             settings = load_config(env)
             port = int(env.get("POCKET_PORT", "8787"))
             uvicorn.run(
@@ -289,7 +314,7 @@ def main():
                 ws_max_size=65536,
             )
         else:
-            asyncio.run(run_with_client(args, build_target(env, args)))
+            asyncio.run(run_with_client(args, build_target(env, args), env=env))
     except CliError as error:
         print("pocket-cloud: %s" % str(error), file=sys.stderr)
         raise SystemExit(1)

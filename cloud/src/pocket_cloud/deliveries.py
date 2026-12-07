@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from .crypto import decrypt_secret, encrypt_secret, hash_secret
 from .errors import RpcError
+from .notes_git_svc import attach_delivery_note
 from .todo_svc import bump_todo_sync
 from .validators import require_text
 
@@ -260,43 +261,60 @@ async def _complete_delivery(tx, row, completion: DeliveryCompletion) -> None:
     )
 
 
+def _merge_note_into_payload(payload_json, note_id: str | None):
+    if note_id is None:
+        return payload_json
+    merged = (
+        dict(payload_json.obj)
+        if payload_json is not None and isinstance(payload_json.obj, dict)
+        else dict()
+    )
+    merged["note_id"] = note_id
+    return Jsonb(merged)
+
+
+async def _fetch_delivery_row(tx, delivery_id: str) -> dict | None:
+    async with tx.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            SELECT status, expires_at, callback_token_hash, todo_id,
+                   agent_id, namespace, result_summary
+            FROM deliveries WHERE delivery_id = %s
+            """,
+            (delivery_id,),
+        )
+        return await cur.fetchone()
+
+
 async def record_delivery_result(
     ctx, delivery_id: str, body: dict, authorization: str | None
 ) -> dict:
-    raw_token = extract_callback_token(body, authorization)
+    supplied_hash = hash_secret(extract_callback_token(body, authorization))
     summary, payload_json = extract_result_fields(body)
-    supplied_hash = hash_secret(raw_token)
     now = ctx.clock()
     error_to_raise = None
     todo_id = ""
+    linked_note_id = None
     async with ctx.write_tx() as tx:
-        async with tx.cursor(row_factory=dict_row) as cur:
-            await cur.execute(
-                """
-                SELECT status, expires_at, callback_token_hash, todo_id,
-                       namespace, result_summary
-                FROM deliveries WHERE delivery_id = %s
-                """,
-                (delivery_id,),
-            )
-            row = await cur.fetchone()
+        row = await _fetch_delivery_row(tx, delivery_id)
         error_to_raise = check_callback_preconditions(row, supplied_hash, now)
-        should_expire = (
+        if (
             row is not None
             and error_to_raise is not None
             and error_to_raise.code == "DELIVERY_EXPIRED"
             and row["status"] != STATUS_COMPLETED
-        )
-        if should_expire:
+        ):
             await _expire_delivery(tx, row, delivery_id, now)
         elif error_to_raise is None:
             todo_id = row["todo_id"]
+            linked_note_id = await attach_delivery_note(ctx, tx, row, body)
+            final_payload = _merge_note_into_payload(
+                payload_json, linked_note_id
+            )
             await _complete_delivery(
                 tx,
                 row,
-                DeliveryCompletion(
-                    delivery_id, summary, payload_json, now
-                ),
+                DeliveryCompletion(delivery_id, summary, final_payload, now),
             )
     if error_to_raise is not None:
         raise error_to_raise
@@ -306,4 +324,6 @@ async def record_delivery_result(
         status=STATUS_COMPLETED,
         result_summary=summary,
     )
+    if linked_note_id is not None:
+        info["note_id"] = linked_note_id
     return dict(data=info)

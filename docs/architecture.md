@@ -2,7 +2,7 @@
 
 状态：**已定稿，2026-11-23。**
 
-Pocket 面向个人自托管优先场景，按真实使用场景拆分为**两个完全独立的客户端应用**（**时间与日程 `calendar`**、**笔记 `notes`**），共用一套轻量私有云端 **`cloud/`** 与外部 Agent HTTP 接入契约。详细云端协议见 [Cloud 架构](cloud/architecture.md)，时间与日程领域规则见 [Calendar 领域架构](cloud/calendar.md)，界面规范见 [Pocket 设计标准](design-standard.md)。
+Pocket 面向个人自托管优先场景，按真实使用场景拆分为**两个完全独立的客户端应用**（**时间与日程 `calendar`**、**笔记 `notes`**），共用一套轻量私有云端 **`cloud/`** 与外部 Agent HTTP/CLI 接入契约。详细云端协议见 [Cloud 架构](cloud/architecture.md)，时间与日程领域规则见 [Calendar 领域架构](cloud/calendar.md)，笔记产品与系统设计见 [Notes 设计规格](notes/design.md) 与 [Notes 架构与 AI 协议](notes/architecture.md)，界面规范见 [Pocket 设计标准](design-standard.md)。
 
 ## 1. 产品形态与边界
 
@@ -27,7 +27,7 @@ Pocket 面向个人自托管优先场景，按真实使用场景拆分为**两�
 
 - **按场景彻底拆成两个独立软件（不做臃肿全家桶）**：
   1. **Pocket Calendar（时间与日程，当前主线）**：把日常日程、月历、个人闹钟和 Agent 定时任务收进干净的三栏（`今日日程 / 月历 / Todo`），使用同一套 `@me`（手机响铃）与 `@agent`（云端投递 Prompt）指派交互。
-  2. **Pocket Notes（笔记，下一阶段专项打磨）**：完全独立的第二个应用，安装包与界面入口均与时间管理分离，专注写作沉淀与按篇授权给 Agent 读取。
+  2. **Pocket Notes（日常 Record 与人机共编文档，规格已定稿）**：完全独立的第二个应用，安装包与界面入口均与时间管理分离，共用 `pocket-cloud` 与统一 `entity_links` / Deep Link 深度联动 Calendar；涵盖碎记流与日文档合一、Typora 实时渲染、论文级多色 Theme 阅读、HTML 交互画板与自由白板、页边 Comment 批注、Git 风格版本与 Proposal 审阅，以及面向 Agent 的独立 `pocket` CLI + Skill + HTTP 兜底接口。
 - **一套私有云端共用**：两个独立客户端连接同一个个人部署的 `pocket-cloud` 服务，无需维护两套服务器与数据库。
 - **客户端发布与实现**：客户端安装包统一通过 **GitHub Releases** 分发；一套模块化前端界面同时输出网页端与 Android 安装包（Capacitor 7 + Kotlin 薄原生插件：设备加密区原生 SQLite、未解锁开机恢复、`setAlarmClock` 精确响铃、全屏锁屏唤醒与权限一键自检卡）。
 

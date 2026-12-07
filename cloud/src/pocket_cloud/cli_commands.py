@@ -1,19 +1,17 @@
 from datetime import date, timedelta
 import re
 
-from .agents import AGENT_ID_PATTERN
-from .calendar_svc import REMINDER_POLICIES, REPEAT_RULES
 from .errors import CliError
 from .qr_util import qr_to_terminal
-from .todo_cron import SCHEDULE_KINDS
 from .validators import HHMM_PATTERN
 
+AGENT_ID_RE = r"@[a-z0-9][a-z0-9_-]{1,30}"
+REPEAT_RULES = ("none", "daily", "weekdays", "weekly")
+REMINDER_POLICIES = ("none", "notify", "alarm")
+SCHEDULE_KINDS = ("once", "daily", "weekdays", "weekly")
+
 INLINE_ASSIGNEE_RE = re.compile(
-    r"(?<!\S)("
-    + AGENT_ID_PATTERN.pattern
-    + r")\s+("
-    + HHMM_PATTERN.pattern
-    + r")(?!\S)"
+    r"(?<!\S)(" + AGENT_ID_RE + r")\s+(" + HHMM_PATTERN.pattern + r")(?!\S)"
 )
 
 CURATED_COLUMNS = (

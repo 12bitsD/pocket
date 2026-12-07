@@ -2,5 +2,11 @@
   "name": "@pocket/notes",
   "version": "0.0.0",
   "private": true,
-  "description": "Pocket Notes app (planned)"
+  "type": "module",
+  "description": "Pocket Notes modular web client",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  }
 }
