@@ -179,3 +179,12 @@ CREATE TABLE entity_links (
 
 CREATE INDEX idx_entity_links_ns_dst
     ON entity_links (namespace, dst_kind, dst_id);
+
+ALTER TABLE sync_log
+    DROP CONSTRAINT IF EXISTS sync_log_entity_type_check;
+
+ALTER TABLE sync_log
+    ADD CONSTRAINT sync_log_entity_type_check
+    CHECK (entity_type IN (
+        'event', 'todo', 'note', 'note_proposal', 'note_comment'
+    ));
