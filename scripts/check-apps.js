@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const APPS = Object.freeze(['calendar']);
+const APPS = Object.freeze(['calendar', 'notes']);
 const INLINE_SCRIPT_RE = /<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g;
 const MODULE_TAG = '<script type="module" src="./src/main.js"></script>';
 
@@ -65,7 +65,7 @@ const FORBIDDEN_EN_LABELS = Object.freeze([
   'SYSTEM ALARMCLOCK'
 ]);
 
-function checkCssStructure(css) {
+function checkCssStructure(css, label = 'terminal.css') {
   let depth = 0;
   for (const ch of css) {
     if (ch === '{') {
@@ -75,17 +75,17 @@ function checkCssStructure(css) {
       depth -= 1;
     }
     if (depth < 0) {
-      throw new Error('terminal.css has unbalanced braces');
+      throw new Error(`${label} has unbalanced braces`);
     }
   }
   if (depth !== 0) {
-    throw new Error('terminal.css has unclosed rule block');
+    throw new Error(`${label} has unclosed rule block`);
   }
   if (/@media[^{]+\{\s*\}/.test(css)) {
-    throw new Error('terminal.css contains an empty @media shell');
+    throw new Error(`${label} contains an empty @media shell`);
   }
   if (/content:\s*["'][^"']*[▸▾▴✓✕›←→]/.test(css)) {
-    throw new Error('terminal.css must use SVG icons, not Unicode glyphs');
+    throw new Error(`${label} must use SVG icons, not Unicode glyphs`);
   }
 }
 
@@ -177,11 +177,43 @@ function checkDesignStandard(rootDir) {
   console.log('design-standard OK (tokens, motion, toast, a11y, color, icons)');
 }
 
-if (require.main === module) {
-  main();
-}
+const BANNED_NOTES_HEX = Object.freeze([
+  '#7c3aed',
+  '#6366f1',
+  '#8b5cf6',
+  '#a855f7',
+  '#4f46e5',
+  '#9333ea'
+]);
 
-module.exports = { checkCssStructure, checkForbiddenHsl, checkA11yContrast };
+function checkNotesDesignStandard(rootDir) {
+  const cssFiles = [
+    path.join(rootDir, 'packages', 'design-system', 'notes-themes.css'),
+    path.join(rootDir, 'apps', 'notes', 'src', 'styles', 'notes.css')
+  ];
+  for (const file of cssFiles) {
+    const name = path.basename(file);
+    const raw = fs.readFileSync(file, 'utf8');
+    const lower = raw.toLowerCase();
+    if (lower.includes('transition: all')) {
+      throw new Error(`${name} must not use transition: all`);
+    }
+    checkCssStructure(raw, name);
+    checkForbiddenHsl(raw);
+    for (const hex of BANNED_NOTES_HEX) {
+      if (lower.includes(hex)) {
+        throw new Error(`${name} uses banned purple hue ${hex}`);
+      }
+    }
+  }
+  const notesSrc = path.join(rootDir, 'apps', 'notes', 'src');
+  for (const file of collectJsFiles(notesSrc)) {
+    const raw = fs.readFileSync(file, 'utf8');
+    if (/\b(?:globalThis|window)\.(?:prompt|alert)\s*\??\(/.test(raw)) {
+      throw new Error(`${path.basename(file)} uses banned native prompt/alert`);
+    }
+  }
+}
 
 function main() {
   const rootDir = path.resolve(__dirname, '..');
@@ -189,4 +221,16 @@ function main() {
     checkApp(rootDir, appName);
   }
   checkDesignStandard(rootDir);
+  checkNotesDesignStandard(rootDir);
 }
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  checkCssStructure,
+  checkForbiddenHsl,
+  checkA11yContrast,
+  checkNotesDesignStandard
+};

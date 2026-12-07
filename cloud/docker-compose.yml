@@ -26,8 +26,10 @@ services:
       - .env
     environment:
       POCKET_RELEASES_DIR: ${POCKET_RELEASES_DIR:-/data/releases}
+      POCKET_ASSETS_DIR: ${POCKET_ASSETS_DIR:-/data/assets}
     volumes:
       - pocket_releases:/data/releases
+      - pocket_assets:/data/assets
     ports:
       - "127.0.0.1:${POCKET_PORT:-8787}:8787"
     healthcheck:
@@ -40,3 +42,4 @@ services:
 volumes:
   pocket_pgdata:
   pocket_releases:
+  pocket_assets:

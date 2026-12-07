@@ -19,6 +19,7 @@ from .feishu_sync import (
     unbind_feishu,
 )
 from .namespace import VALID_SOURCES
+from .notes_routes import build_notes_routes
 from .pairing import (
     PairingAttemptFailed,
     claim_pairing,
@@ -83,6 +84,7 @@ ROUTES = MappingProxyType(
         "todo.delete": _route(delete_todo, scope="todo.write"),
         "todo.trigger": _route(trigger_todo, tx="standalone",
                                scope="todo.write"),
+        **build_notes_routes(_route),
     }
 )
 

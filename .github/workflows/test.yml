@@ -45,9 +45,19 @@ jobs:
           cache: gradle
       - name: Build & test Pocket Calendar Android APK
         run: bash scripts/build-android-apk.sh
+      - name: Build & test Pocket Notes Android APK
+        run: bash scripts/build-android-apk.sh "" notes
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Build & smoke-test zero-dep pocket.pyz CLI
+        run: |
+          python3 scripts/build-pocket-cli.py \
+            --url https://pocket.example.com \
+            --out /tmp/pocket-ci.pyz
+          python3 -I /tmp/pocket-ci.pyz --help >/dev/null
+          python3 -I /tmp/pocket-ci.pyz skill print >/dev/null
+          rm -f /tmp/pocket-ci.pyz
       - uses: astral-sh/setup-uv@v4
         with:
           enable-cache: true

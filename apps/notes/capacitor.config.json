@@ -1,0 +1,9 @@
+{
+  "appId": "com.pocket.notes",
+  "appName": "Pocket Notes",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  }
+}

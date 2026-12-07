@@ -53,6 +53,12 @@ function handleHelloAck(ctx, frame, handshake) {
   handshake.resolve(ackInfo);
 }
 
+function handleCalendarUpdate(ctx, frame) {
+  if ((frame.app || frame.release?.app || 'calendar') === 'calendar') {
+    ctx.onAppUpdate?.(frame.release || null);
+  }
+}
+
 export function handleIncomingFrame(ctx, frame, deps) {
   if (!frame || typeof frame !== 'object') {
     return;
@@ -66,7 +72,7 @@ export function handleIncomingFrame(ctx, frame, deps) {
     return;
   }
   if (frame.type === 'APP_UPDATE') {
-    ctx.onAppUpdate?.(frame.release || null);
+    handleCalendarUpdate(ctx, frame);
     return;
   }
   if (frame.type === 'HELLO_ACK') {

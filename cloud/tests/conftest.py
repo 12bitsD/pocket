@@ -41,6 +41,14 @@ async def app(settings):
                 await conn.execute(
                     "ALTER SEQUENCE sync_log_seq_seq RESTART WITH 1"
                 )
+                await conn.execute("DELETE FROM entity_links")
+                await conn.execute("DELETE FROM note_assets")
+                await conn.execute("DELETE FROM note_acl")
+                await conn.execute("DELETE FROM note_comments")
+                await conn.execute("DELETE FROM note_proposals")
+                await conn.execute("DELETE FROM note_commits")
+                await conn.execute("DELETE FROM note_blobs")
+                await conn.execute("DELETE FROM notes")
                 await conn.execute("DELETE FROM deliveries")
                 await conn.execute("DELETE FROM todos")
                 await conn.execute("DELETE FROM events")

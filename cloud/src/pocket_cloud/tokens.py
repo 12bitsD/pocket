@@ -2,7 +2,17 @@ from .auth import issue_token
 from .errors import RpcError
 from .validators import require_text
 
-AGENT_SCOPES = ("event.read", "event.write", "todo.read", "todo.write")
+AGENT_SCOPES = (
+    "event.read",
+    "event.write",
+    "todo.read",
+    "todo.write",
+    "note.read",
+    "note.write",
+    "note.propose",
+    "note.comment",
+    "asset.write",
+)
 TOKEN_KINDS = ("web", "agent")
 
 

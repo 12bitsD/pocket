@@ -8,7 +8,7 @@ test -f "apps/$app/index.html"
 rm -rf "dist/$app" "dist/$app-$version.zip"
 mkdir -p "dist"
 
-if [[ "$app" == "calendar" ]]; then
+if [[ "$app" == "calendar" || "$app" == "notes" ]]; then
   npm --workspace "@pocket/$app" run build >/dev/null
   test -f "apps/$app/dist/index.html"
   (

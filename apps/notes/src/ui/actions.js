@@ -1,0 +1,262 @@
+import { exportNoteMarkdown } from '../domain/blocks.js';
+import {
+  checkNotesAppUpdate,
+  installNotesAppUpdate
+} from '../state/app-update.js';
+import {
+  fetchCommitDiff,
+  hydrateStubNote,
+  revertNoteViaCloud,
+  switchCloudTarget,
+  syncCloudWorkspace
+} from '../state/cloud-sync.js';
+import {
+  CANVAS_ACTION_KEYS,
+  buildPresetBlock,
+  cleanGitExportNote,
+  dispatchCanvasClick,
+  downloadText,
+  safeFileSlug,
+  toggleTaskLine
+} from './block-presets.js';
+
+const ALLOWED_PREF_KEYS = new Set([
+  'theme', 'preset', 'font', 'size', 'measure', 'pdfTemplate'
+]);
+
+function toDataAttr(camelKey) {
+  return `[data-${camelKey.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}]`;
+}
+
+function captureSelectionQuote() {
+  const sel = globalThis.getSelection?.();
+  const raw = sel ? String(sel.toString() || '').trim() : '';
+  return raw.length >= 2 && raw.length <= 240 ? raw : '';
+}
+
+const CLICK_HANDLERS = Object.freeze({
+  setSpace: (d, s) => s.setSpace(d.setSpace),
+  toggleSidebar: (_, s) => {
+    s.ui.sidebarOpen = !s.ui.sidebarOpen;
+    s.emitUi();
+  },
+  openNote: (d, s) => {
+    const opened = s.openNote(d.openNote);
+    if (opened?._stub) {
+      hydrateStubNote(opened, s);
+    }
+  },
+  newEventNote: (d, s) => {
+    const evtId = String(d.newEventNote || '');
+    const title = String(d.eventTitle || '').trim() || evtId || '会议纪要';
+    const created = s.createDoc(`${title} · 纪要`, '会议');
+    const ev = (s.state.calendarEvents || []).find((e) => e.event_id === evtId);
+    if (ev && created) {
+      ev.note_id = created.note_id;
+      s.emit();
+    }
+  },
+  openModal: (d, s) => s.openModal(d.openModal),
+  openDrawer: (d, s) => {
+    s.openDrawer(d.openDrawer);
+    if (d.openDrawer === 'history') {
+      const note = s.activeNote();
+      const first = (note?.commits || [])[0];
+      if (note && first && !Array.isArray(first.blocks)) {
+        fetchCommitDiff(note.note_id, first.commit_id, s);
+      }
+    }
+  },
+  closeOverlay: (_, s) => s.closeOverlays(),
+  newDoc: (_, s) => s.createDoc('新研究笔记', '随笔'),
+  focusBlock: (d, s) => {
+    if (s.activeNote()?.write_policy === 'locked') {
+      return;
+    }
+    s.ui.editingBlockId = d.focusBlock;
+    s.emitUi();
+  },
+  insertKind: (d, s) => {
+    const blk = buildPresetBlock(d.insertKind);
+    if (blk) {
+      s.appendBlock(blk, `插入 ${d.insertKind}`);
+    }
+  },
+  deleteBlock: (d, s) => s.deleteBlock(d.deleteBlock),
+  extractBlock: (d, s) => s.extractBlockToDoc(d.extractBlock),
+  toggleTask: (d, s) => toggleTaskLine(d.toggleTask, d.taskLine, s),
+  jumpBlock: (d) => {
+    const sel = `[data-block-wrap="${CSS.escape(d.jumpBlock)}"]`;
+    document.querySelector(sel)?.scrollIntoView?.({
+      behavior: 'smooth',
+      block: 'center'
+    });
+  },
+  selectCommit: (d, s) => {
+    s.ui.diffCommitId = d.selectCommit;
+    s.ui.pendingRevertId = null;
+    s.emitUi();
+    const note = s.activeNote();
+    const cmt = (note?.commits || []).find(
+      (c) => c.commit_id === d.selectCommit
+    );
+    if (note && cmt && !Array.isArray(cmt.blocks)) {
+      fetchCommitDiff(note.note_id, cmt.commit_id, s);
+    }
+  },
+  revertCommit: (d, s) => {
+    if (s.ui.pendingRevertId !== d.revertCommit) {
+      s.ui.pendingRevertId = d.revertCommit;
+      s.emitUi();
+      return;
+    }
+    s.ui.pendingRevertId = null;
+    if (!s.revertToCommit(d.revertCommit)) {
+      revertNoteViaCloud(d.revertCommit, s);
+    }
+  },
+  mergeProposal: (d, s) => s.mergeProposal(d.mergeProposal),
+  discardProposal: (d, s) => s.discardProposal(d.discardProposal),
+  proposalFilter: (d, s) => {
+    s.ui.proposalFilter = d.proposalFilter;
+    s.emitUi();
+  },
+  resolveComment: (d, s) =>
+    s.resolveComment(d.resolveComment, {
+      mergeProposalId: d.mergeProp || null,
+      status: 'resolved'
+    }),
+  reopenComment: (d, s) =>
+    s.resolveComment(d.reopenComment, { status: 'open' }),
+  commentBlock: (d, s) =>
+    s.openDrawer('comments', {
+      commentBlockId: d.commentBlock || null,
+      commentQuote: captureSelectionQuote()
+    }),
+  wbCancelRename: (_, s) => {
+    s.ui.wbRenameTarget = null;
+    s.emitUi();
+  },
+  setPref: (d, s) => {
+    const key = String(d.setPref || '');
+    const val = String(d.prefValue || '');
+    if (ALLOWED_PREF_KEYS.has(key) && val) {
+      s.updatePrefs({ [key]: val });
+    }
+  },
+  toggleNumbered: (_, s) => s.updatePrefs({ numbered: !s.prefs.numbered }),
+  toggleComments: (_, s) =>
+    s.updatePrefs({ showComments: !s.prefs.showComments }),
+  triggerPrint: (_, s) => {
+    const note = s.activeNote();
+    const prevTitle = document.title;
+    if (note?.title) {
+      document.title = note.title;
+    }
+    s.ui.modal = null;
+    s.emitUi();
+    setTimeout(() => {
+      window.print();
+      document.title = prevTitle;
+    }, 60);
+  },
+  exportMd: (_, s) => {
+    const note = s.activeNote();
+    if (note) {
+      downloadText(
+        `${safeFileSlug(note.title, note.note_id)}.md`,
+        exportNoteMarkdown(note),
+        'text/markdown'
+      );
+    }
+  },
+  exportGit: (_, s) => {
+    const note = s.activeNote();
+    if (note) {
+      downloadText(
+        `${safeFileSlug(note.title, note.note_id)}.git-bundle.json`,
+        JSON.stringify(cleanGitExportNote(note), null, 2),
+        'application/json'
+      );
+    }
+  },
+  checkAppUpdate: (_, s) => {
+    checkNotesAppUpdate(s).catch((err) =>
+      s.flash(`检查更新失败: ${err.message}`)
+    );
+  },
+  installAppUpdate: (_, s) => {
+    installNotesAppUpdate(s).catch((err) =>
+      s.flash(`更新失败: ${err.message}`)
+    );
+  },
+  dismissAppUpdate: (_, s) => {
+    s.ui.appUpdateDismissed = true;
+    s.emitUi();
+  }
+});
+
+const ACTION_SELECTOR = [
+  ...Object.keys(CLICK_HANDLERS),
+  ...CANVAS_ACTION_KEYS,
+  'closeBackdrop'
+]
+  .map(toDataAttr)
+  .join(',');
+
+export function handleActionClick(target, store) {
+  if (target.closest('a.inline-link, audio, video')) {
+    return;
+  }
+  const el = target.closest(ACTION_SELECTOR);
+  if (!el) {
+    return;
+  }
+  const d = el.dataset;
+  if ('closeBackdrop' in d) {
+    if (target === el) {
+      store.closeOverlays();
+    }
+    return;
+  }
+  for (const [key, fn] of Object.entries(CLICK_HANDLERS)) {
+    if (key in d) {
+      fn(d, store);
+      return;
+    }
+  }
+  dispatchCanvasClick(d, store);
+}
+
+export async function handleCloudSubmit(form, store, onReconnect = null) {
+  const fd = new FormData(form);
+  const cfg = {
+    baseUrl: String(fd.get('baseUrl') || '').trim(),
+    namespace: String(fd.get('namespace') || 'default').trim().toLowerCase(),
+    token: String(fd.get('token') || '').trim()
+  };
+  if (!cfg.baseUrl) {
+    store.updateCloud({ ...cfg, status: 'local' });
+    onReconnect?.();
+    store.closeOverlays();
+    return;
+  }
+  const switched =
+    cfg.baseUrl !== store.cloud.baseUrl ||
+    cfg.namespace !== store.cloud.namespace;
+  try {
+    const synced = switched
+      ? await switchCloudTarget(store, cfg)
+      : await syncCloudWorkspace(store, { ...cfg });
+    if (synced) {
+      if (!switched) {
+        store.updateCloud({ ...cfg, status: 'online' });
+      }
+      store.flash(`已同步 ${cfg.namespace} (${synced.notes.length} 篇)`);
+      onReconnect?.();
+      store.closeOverlays();
+    }
+  } catch (err) {
+    store.flash(`连接失败: ${err.message}`);
+  }
+}
