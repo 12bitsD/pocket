@@ -288,11 +288,11 @@ export function attachNativeAlarmBridge(ctx, storeApi, options) {
       return plugin.openPermissionSettings({ target });
     },
     drainRingingEvents: ctrl.drainRingingEvents,
-    testRing: async () => {
+    testRing: async (delaySeconds = 0) => {
       if (ctrl.rt.disposed || typeof plugin.testRing !== 'function') {
         return null;
       }
-      return plugin.testRing();
+      return plugin.testRing({ delaySeconds });
     },
     destroy: () => {
       ctrl.rt.disposed = true;

@@ -113,8 +113,8 @@ function buildLocationLineHtml(location) {
   if (/^https?:\/\/\S+$/.test(raw)) {
     const href = escapeHtml(raw);
     return '<div class="detail-line">地点：<a class="detail-link" ' +
-      `href="${href}" target="_blank" rel="noopener noreferrer">` +
-      `${href}</a></div>`;
+      `href="${href}" data-external-url="${href}" ` +
+      `target="_blank" rel="noopener noreferrer">${href}</a></div>`;
   }
   return `<div class="detail-line">地点：${escapeHtml(raw)}</div>`;
 }

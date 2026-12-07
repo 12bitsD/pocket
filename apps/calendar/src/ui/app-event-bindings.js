@@ -274,6 +274,20 @@ function bindContentScroll(ui, content) {
   });
 }
 
+function bindContentClick(ui, content) {
+  content.addEventListener('click', (ev) => {
+    const link = ev.target.closest?.('[data-external-url]');
+    const plugin = globalThis?.Capacitor?.Plugins?.PocketAlarm;
+    if (link && typeof plugin?.openExternalUrl === 'function') {
+      ev.preventDefault();
+      const url = link.dataset.externalUrl || link.getAttribute('href');
+      plugin.openExternalUrl({ url }).catch?.(() => null);
+      return;
+    }
+    handleContentClick(ui, ev);
+  });
+}
+
 function bindPaneAndFormEvents(ui) {
   const doc = ui.doc;
   const content = doc.querySelector('#content');
@@ -300,7 +314,7 @@ function bindPaneAndFormEvents(ui) {
   });
   content.addEventListener('keydown', (ev) => bindContentKeys(ui, content, ev));
   content.addEventListener('submit', (ev) => handleContentSubmit(ui, ev));
-  content.addEventListener('click', (ev) => handleContentClick(ui, ev));
+  bindContentClick(ui, content);
   content.addEventListener('toggle', (ev) => handleFoldToggle(ui, ev), true);
   const form = doc.querySelector('#active-form');
   const syncDom = (ev) => {

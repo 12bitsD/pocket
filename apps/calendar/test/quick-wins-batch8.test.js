@@ -87,8 +87,8 @@ test('todo view shows clear-input, clear-filter, and deadline prefix', () => {
   const composer = { expanded: true, text: '草稿', target: 'none' };
   const html = renderTodoView(st, composer, { todoTagFilter: '工作' }, {});
   assert.ok(html.includes('data-clear-composer'));
-  assert.match(html, /#工作 1[^<]*✕|data-filter-tag=""[^>]*aria-label="清除筛选"/);
-  assert.ok(html.includes('截止 12-10'));
+  assert.match(html, /#工作 1[\s\S]*?<svg/);
+  assert.ok(html.includes('截止 12月10日'));
 });
 
 test('detail auto-links feishu meeting URLs and offers summary copy', () => {

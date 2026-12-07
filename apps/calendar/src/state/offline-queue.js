@@ -47,6 +47,26 @@ export function canUseOfflineQueue(ctx) {
   return resolveLocalDeviceFlag(st, ctx.isNative);
 }
 
+export function dropQueuedMutation(queue, entityType, entityId) {
+  const mutations = (queue?.mutations || []).filter(
+    (m) => !(m.entityType === entityType && m.entityId === entityId)
+  );
+  return {
+    mutations,
+    receipts: dropEntityReceipts(queue?.receipts || [], entityType, entityId)
+  };
+}
+
+export function dropQueuedItemAction(ctx, entityType, entityId) {
+  ctx.state = {
+    ...ctx.state,
+    offlineQueue: dropQueuedMutation(
+      ctx.state.offlineQueue, entityType, entityId
+    )
+  };
+  ctx.notify();
+}
+
 export function findQueuedMutation(queue, entityType, entityId) {
   if (!entityId) {
     return null;

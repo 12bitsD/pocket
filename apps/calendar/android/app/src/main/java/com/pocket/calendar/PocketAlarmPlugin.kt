@@ -237,6 +237,8 @@ class PocketAlarmPlugin : Plugin() {
 
     @PluginMethod
     fun testRing(call: PluginCall) {
+        val delaySeconds = (call.getInt("delaySeconds") ?: 0)
+            .coerceIn(0, 120)
         val testRec = AlarmRecord(
             alarmKey = "test:preview",
             entityType = "todo",
@@ -247,6 +249,24 @@ class PocketAlarmPlugin : Plugin() {
             timeHhmm = "00:00",
             timezone = "Asia/Shanghai"
         )
+        if (delaySeconds > 0) {
+            val triggerMs = System.currentTimeMillis() + delaySeconds * 1_000L
+            DirectBootAlarmStore.getInstance(context).upsertAlarm(testRec)
+            val armed = ExactAlarmScheduler.scheduleAlarm(
+                context, testRec, triggerMs
+            )
+            if (armed == ArmedStatus.FAILED) {
+                call.reject("缺少精确闹钟权限，无法预约锁屏测试")
+                return
+            }
+            call.resolve(
+                JSObject().apply {
+                    put("started", true)
+                    put("scheduled", true)
+                }
+            )
+            return
+        }
         val svcIntent = AlarmRingingService.buildServiceIntent(
             context,
             AlarmRingingService.ACTION_START_RINGING,
