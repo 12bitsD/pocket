@@ -183,8 +183,16 @@ object AlarmTimeCalculator {
             .atZone(zone)
             .toLocalDate()
         val scanBase = maxOf(anchorDate, nowDate.minusDays(1))
+        val until = parseIsoDate(record.repeatUntil)
+        val excluded = record.excludedDates.toSet()
         for (offset in 0L..16L) {
             val candidate = scanBase.plusDays(offset)
+            if (until != null && candidate.isAfter(until)) {
+                return null
+            }
+            if (candidate.toString() in excluded) {
+                continue
+            }
             if (!matchesEventRule(rule, anchorDate, candidate)) {
                 continue
             }

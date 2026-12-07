@@ -13,30 +13,48 @@ function formatSyncShortTime(iso) {
   return `上次同步 ${hh}:${mm}`;
 }
 
+export function isFeishuAuthExpired(feishu) {
+  return !feishu?.connected &&
+    /expired|401|invalid_grant|token/i.test(String(feishu?.last_error || ''));
+}
+
 function feishuStatusView(feishu) {
   if (feishu?.connected) {
     const when = formatSyncShortTime(feishu.last_synced_at);
     const count = feishu.event_count || 0;
-    return { dotCls: 'ok', metaText: `${when} · ${count} 条日程` };
+    return {
+      dotCls: 'ok',
+      metaText: `${when} · ${count} 条日程 · 每 5 分钟双向同步`
+    };
+  }
+  if (isFeishuAuthExpired(feishu)) {
+    return { dotCls: 'mark', metaText: '飞书授权已过期，请重新授权' };
   }
   if (feishu?.last_error) {
     return { dotCls: 'mark', metaText: feishu.last_error };
   }
-  const fallback = '由服务端 OAuth 双向同步，客户端免维护';
+  const fallback = '需先连接云端，由服务端 OAuth 双向同步';
   return { dotCls: 'off', metaText: fallback };
 }
 
 function buildFeishuRowHtml(feishu, connectedCloud) {
   const bound = Boolean(feishu?.connected);
   const { dotCls, metaText } = feishuStatusView(feishu);
+  let bindLabel = '配置并绑定';
+  if (feishu?.configured) {
+    bindLabel = '一键授权飞书';
+  }
+  if (isFeishuAuthExpired(feishu)) {
+    bindLabel = '重新授权';
+  }
   const actions = bound
     ? '<button class="cmd-quiet outlined mini" type="button" ' +
         'data-feishu-sync>立即同步</button>' +
       '<button class="cmd-quiet mini" type="button" ' +
         'data-feishu-unbind>解绑</button>'
     : `<button class="cmd-quiet outlined mini" type="button" ` +
-      `${connectedCloud ? '' : 'disabled'} data-feishu-connect>` +
-      `${feishu?.configured ? '一键授权飞书' : '配置并绑定'}</button>`;
+      `${connectedCloud ? '' : 'disabled title="需先连接云端"'} ` +
+      `data-feishu-connect>${bindLabel}</button>`;
   return `<div class="row compact">
     <span>
       <span class="row-title">
@@ -57,19 +75,14 @@ export function buildExternalCalendarsFoldHtml(state, openFolds) {
     ? '<span class="fold-badge"><i class="dot ok"></i>飞书已连接</span>'
     : '<span class="fold-badge">未绑定</span>';
   const openAttr = openFolds?.has('sync') ? 'open' : '';
-  const localRow = `<div class="row compact">
-    <span>
-      <span class="row-title">关联手机本地日历</span>
-      <span class="row-meta">系统日历读写桥接 · 规划中</span>
-    </span>
-    <span class="mark-tag neutral">即将支持</span>
-  </div>`;
+  const note = '<p class="row-meta fold-note">' +
+    '关联手机本地日历与 CalDAV 订阅在路线图中，上线后在此开启。</p>';
   return `<details class="fold" data-fold-id="sync" ${openAttr}>
-    <summary><span>外部日历同步（飞书 / 本地）</span>${badge}</summary>
+    <summary><span>外部日历同步</span>${badge}</summary>
     <div class="rows fold-body">
       ${buildFeishuRowHtml(feishu, connectedCloud)}
-      ${localRow}
     </div>
+    ${note}
   </details>`;
 }
 
@@ -85,6 +98,14 @@ export function buildFeishuDialogHtml(state) {
     <p class="row-meta">
       配置飞书开放平台自建应用凭据后，将由 Pocket Cloud 后端加密保管并定时双向同步。
     </p>
+    <details class="fold guide-fold">
+      <summary>配置指引</summary>
+      <ol class="guide-steps">
+        <li>在飞书开放平台创建「企业自建应用」，获取 App ID 与 App Secret。</li>
+        <li>在权限管理中开通「日历读写」相关权限并发布版本。</li>
+        <li>将安全设置中的重定向 URL 填为你的云端地址 /v1/integrations/feishu/callback。</li>
+      </ol>
+    </details>
     <div class="field">
       <label for="fsh-app-id">飞书 App ID</label>
       <input id="fsh-app-id" name="appId" placeholder="cli_xxxxxxxx"

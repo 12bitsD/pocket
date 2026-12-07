@@ -12,6 +12,13 @@ const DURATION_STEPS = Object.freeze([30, 60, 90, 120]);
 const MAX_END_MINS = 23 * 60 + 45;
 const ONCE_REPEATS = Object.freeze(['今天', '明天', '指定日期']);
 
+export function describeEventEndClampHint(start, end) {
+  if (end !== '23:45' || start < '23:00') {
+    return '';
+  }
+  return '当日最晚结束 23:45；跨午夜日程请拆分为次日新建';
+}
+
 export function activeQuickCardTime(card) {
   return card.timeTarget === 'end' && card.draft.end
     ? card.draft.end

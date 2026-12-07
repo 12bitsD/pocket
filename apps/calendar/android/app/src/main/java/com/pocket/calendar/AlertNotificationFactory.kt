@@ -222,6 +222,8 @@ object AlertNotificationFactory {
         title: String,
         subtitle: String
     ): Intent {
+        val locked = DirectBootAlarmStore.getInstance(context)
+            .getAlarm(alarmKey)?.locked == true
         return Intent(context, RingingActivity::class.java).apply {
             data = Uri.parse("pocket://ring/$alarmKey")
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -230,6 +232,7 @@ object AlertNotificationFactory {
             putExtra(ExactAlarmScheduler.EXTRA_ALARM_KEY, alarmKey)
             putExtra(AlarmRingingService.EXTRA_TITLE, title)
             putExtra(AlarmRingingService.EXTRA_SUBTITLE, subtitle)
+            putExtra(RingingActivity.EXTRA_LOCKED, locked)
         }
     }
 }

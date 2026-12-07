@@ -2,6 +2,7 @@ package com.pocket.calendar
 
 import android.content.Intent
 import android.net.Uri
+import android.view.HapticFeedbackConstants
 import androidx.core.content.ContextCompat
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -13,16 +14,32 @@ import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 import org.json.JSONObject
 
 @CapacitorPlugin(name = "PocketAlarm")
 class PocketAlarmPlugin : Plugin() {
-    private val updateExecutor = Executors.newSingleThreadExecutor()
+    private val syncExecutor = Executors.newSingleThreadExecutor()
+    private val updateExecutor = ThreadPoolExecutor(
+        0,
+        1,
+        30L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue()
+    ).apply { allowCoreThreadTimeOut(true) }
 
     @PluginMethod
     fun syncAlarms(call: PluginCall) {
         val rawAlarms = call.getArray("alarms") ?: JSArray()
+        syncExecutor.execute {
+            runSyncAlarms(call, rawAlarms)
+        }
+    }
+
+    private fun runSyncAlarms(call: PluginCall, rawAlarms: JSArray) {
         val store = DirectBootAlarmStore.getInstance(context)
         val existingByKey = store.listAllAlarms().associateBy { it.alarmKey }
         val nowMs = System.currentTimeMillis()
@@ -58,6 +75,35 @@ class PocketAlarmPlugin : Plugin() {
         val host = activity as? MainActivity
         val action = host?.consumePendingCreateAction().orEmpty()
         call.resolve(JSObject().apply { put("action", action) })
+    }
+
+    @PluginMethod
+    fun consumeLaunchExtras(call: PluginCall) {
+        val host = activity as? MainActivity
+        val shared = host?.consumePendingSharedText().orEmpty()
+        val target = host?.consumePendingOpenItem()
+        call.resolve(
+            JSObject().apply {
+                put("sharedText", shared)
+                put("kind", target?.first.orEmpty())
+                put("id", target?.second.orEmpty())
+            }
+        )
+    }
+
+    @PluginMethod
+    fun tickHaptic(call: PluginCall) {
+        val view = bridge?.webView
+        if (view == null) {
+            call.resolve(JSObject().apply { put("ticked", false) })
+            return
+        }
+        activity?.runOnUiThread {
+            val ticked = view.performHapticFeedback(
+                HapticFeedbackConstants.CLOCK_TICK
+            )
+            call.resolve(JSObject().apply { put("ticked", ticked) })
+        } ?: call.resolve(JSObject().apply { put("ticked", false) })
     }
 
     @PluginMethod
@@ -158,7 +204,15 @@ class PocketAlarmPlugin : Plugin() {
         )
         updateExecutor.execute {
             try {
-                val res = AppUpdateInstaller.downloadAndInstall(context, spec)
+                val res = AppUpdateInstaller.downloadAndInstall(
+                    context,
+                    spec
+                ) { pct ->
+                    notifyListeners(
+                        "updateProgress",
+                        JSObject().apply { put("percent", pct) }
+                    )
+                }
                 call.resolve(
                     JSObject().apply {
                         put("status", res.status)
@@ -269,13 +323,16 @@ class PocketAlarmPlugin : Plugin() {
             repeatRule = optCleanString(obj, "repeatRule"),
             eventDate = optCleanString(obj, "eventDate"),
             startHhmm = optCleanString(obj, "startHhmm"),
+            repeatUntil = optCleanString(obj, "repeatUntil"),
+            excludedDates = optStringList(obj, "excludedDates"),
             reminderOffsetMinutes = obj.optInt("reminderOffsetMinutes", 0),
             timezone = optCleanString(obj, "timezone") ?: "Asia/Shanghai",
             skipNext = skipNext,
             skipTargetMs = skipTarget,
             enabled = enabled,
             snoozeUntilMs = snoozeMs,
-            nextTriggerMs = null
+            nextTriggerMs = null,
+            locked = obj.optBoolean("locked", false)
         )
     }
 
@@ -288,6 +345,16 @@ class PocketAlarmPlugin : Plugin() {
             return null
         }
         return obj.optInt(key, fallback)
+    }
+
+    private fun optStringList(obj: JSONObject, key: String): List<String> {
+        val arr = obj.optJSONArray(key) ?: return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val v = arr.optString(i, "").trim()
+                if (v.isNotEmpty()) add(v)
+            }
+        }
     }
 
     private fun optCleanString(obj: JSONObject, key: String): String? {

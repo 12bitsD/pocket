@@ -1,6 +1,10 @@
 import { addDaysIso, pad2 } from '../domain/date-time.js';
-import { runSafely, showToast } from './mobile-ux.js';
-import { buildMoreMenuHtml } from './underlay.js';
+import {
+  requestActionConfirm,
+  runSafely,
+  showToast
+} from './mobile-ux.js';
+import { buildMoreMenuHtml, buildMoreMenuSignature } from './underlay.js';
 
 function nextDefaultAlarmHhmm() {
   const now = new Date();
@@ -18,9 +22,21 @@ export function loadUiPrefs(storage) {
   } catch {
     raw = null;
   }
+  const dur = [30, 60, 120].includes(Number(raw?.defaultDuration))
+    ? Number(raw.defaultDuration)
+    : 60;
+  const rem = ['none', 'notify', 'alarm'].includes(raw?.defaultReminder)
+    ? raw.defaultReminder
+    : 'notify';
   return {
     monthExpanded: Boolean(raw?.monthExpanded),
     showDone: Boolean(raw?.showDone),
+    defaultDuration: dur,
+    defaultReminder: rem,
+    weekStart: raw?.weekStart === 'sun' ? 'sun' : 'mon',
+    todoSort: ['default', 'created', 'tag'].includes(raw?.todoSort)
+      ? raw.todoSort
+      : 'default',
     agentMenuOpen: false,
     todoTagFilter: '',
     openFolds: new Set(
@@ -37,6 +53,10 @@ export function saveUiPrefs(storage, prefs) {
   const payload = {
     monthExpanded: Boolean(prefs.monthExpanded),
     showDone: Boolean(prefs.showDone),
+    defaultDuration: prefs.defaultDuration || 60,
+    defaultReminder: prefs.defaultReminder || 'notify',
+    weekStart: prefs.weekStart === 'sun' ? 'sun' : 'mon',
+    todoSort: prefs.todoSort || 'default',
     openFolds: [...(prefs.openFolds || [])]
   };
   try {
@@ -50,6 +70,11 @@ export function buildInitialUiState(doc, store) {
   const initState = store.getState();
   const storage = doc?.defaultView?.localStorage ||
     (typeof localStorage !== 'undefined' ? localStorage : null);
+  const prefs = loadUiPrefs(storage);
+  store.setViewState?.({
+    defaultDuration: prefs.defaultDuration,
+    defaultReminder: prefs.defaultReminder
+  });
   return {
     doc,
     store,
@@ -69,7 +94,7 @@ export function buildInitialUiState(doc, store) {
       navPage: '',
       underlay: null
     },
-    prefs: loadUiPrefs(storage),
+    prefs,
     composer: {
       target: '@me',
       time: nextDefaultAlarmHhmm(),
@@ -90,13 +115,47 @@ export function buildInitialUiState(doc, store) {
 export function syncMoreMenuDom(ui) {
   const menu = ui.doc.querySelector('#more-menu');
   const btn = ui.doc.querySelector('#more-button');
-  if (menu) {
-    menu.hidden = !ui.menuOpen;
-    menu.innerHTML = ui.menuOpen
-      ? buildMoreMenuHtml(ui.store.getState(), ui.prefs)
-      : '';
+  if (!menu) {
+    return;
+  }
+  menu.hidden = !ui.menuOpen;
+  const state = ui.store.getState();
+  const sig = buildMoreMenuSignature(state, ui.prefs);
+  const cache = ui.chromeCache || ui;
+  if (ui.menuOpen && cache.moreMenuSig !== sig) {
+    cache.moreMenuSig = sig;
+    menu.innerHTML = buildMoreMenuHtml(state, ui.prefs);
   }
   btn?.setAttribute('aria-expanded', String(Boolean(ui.menuOpen)));
+}
+
+function nextMenuIndex(key, idx, len) {
+  if (key === 'Home') {
+    return 0;
+  }
+  if (key === 'End') {
+    return len - 1;
+  }
+  const step = key === 'ArrowDown' ? 1 : -1;
+  return (idx + step + len) % len;
+}
+
+export function handleMenuKeyDown(ui, event) {
+  const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
+  if (!ui.menuOpen || !keys.includes(event.key)) {
+    return false;
+  }
+  const menu = ui.doc.querySelector('#more-menu');
+  const items = [...(menu?.querySelectorAll?.('[role="menuitem"]') || [])]
+    .filter((item) => !item.disabled && !item.hidden);
+  if (items.length === 0) {
+    return false;
+  }
+  const idx = items.indexOf(event.target);
+  const next = nextMenuIndex(event.key, idx, items.length);
+  event.preventDefault();
+  items[next]?.focus?.();
+  return true;
 }
 
 export function toggleMoreMenu(ui) {
@@ -190,8 +249,13 @@ export function handleExtraContentClick(ui, event) {
   }
   const unbindBtn = event.target.closest('[data-feishu-unbind]');
   if (unbindBtn) {
-    runSafely(ui, ui.store.unbindFeishu(), '已解绑飞书日历', {
-      trigger: unbindBtn
+    requestActionConfirm(ui, {
+      key: 'feishu-unbind',
+      title: '解绑飞书日历',
+      text: '解绑后停止双向同步，已同步到 Pocket 的日程会保留。',
+      run: () => runSafely(ui, ui.store.unbindFeishu(), '已解绑飞书日历', {
+        trigger: unbindBtn
+      })
     });
     return true;
   }

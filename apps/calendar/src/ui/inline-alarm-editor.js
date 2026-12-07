@@ -54,6 +54,31 @@ export async function confirmInlineAlarm(ui, item, draft, trigger) {
   return Boolean(res);
 }
 
+export function applyAlarmRelativeClick(ui, btn) {
+  const draft = ui.inlineEdit?.draft;
+  const mins = Number(btn.dataset.alarmRel);
+  if (!draft || !Number.isFinite(mins) || mins <= 0) {
+    return;
+  }
+  const nowMs = ui.store.now ? ui.store.now() : Date.now();
+  const target = new Date(nowMs + mins * 60_000);
+  const pad = (n) => String(n).padStart(2, '0');
+  const todayIso = ui.store.getState().todayIso;
+  const iso = `${target.getFullYear()}-${pad(target.getMonth() + 1)}-` +
+    pad(target.getDate());
+  draft.once_date = iso;
+  draft.time_hhmm = `${pad(target.getHours())}:${pad(target.getMinutes())}`;
+  draft.showCalendar = false;
+  if (iso === todayIso) {
+    draft.schedule = '今天';
+  } else if (iso === addDaysIso(todayIso, 1)) {
+    draft.schedule = '明天';
+  } else {
+    draft.schedule = '指定日期';
+  }
+  ui.render();
+}
+
 export function applyAlarmDateClick(ui, btn) {
   const draft = ui.inlineEdit?.draft;
   if (!draft) {

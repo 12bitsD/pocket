@@ -49,9 +49,12 @@ class AlarmRingingService : Service() {
         val key = intent?.getStringExtra(ExactAlarmScheduler.EXTRA_ALARM_KEY)
         when (intent?.action) {
             ACTION_START_RINGING -> handleStartCommand(intent, key)
-            ACTION_DISMISS_RINGING -> finishAlarmCommand(
-                key ?: activeAlarmKey
-            ) { persistRingOutcome(it, EVENT_DISMISSED) }
+            ACTION_DISMISS_RINGING -> {
+                (key ?: activeAlarmKey)?.let { snoozeCounts.remove(it) }
+                finishAlarmCommand(
+                    key ?: activeAlarmKey
+                ) { persistRingOutcome(it, EVENT_DISMISSED) }
+            }
             ACTION_SNOOZE_RINGING -> finishAlarmCommand(
                 key ?: activeAlarmKey
             ) { persistSnooze(it) }
@@ -91,6 +94,7 @@ class AlarmRingingService : Service() {
             stopRingingAndFinish(null)
             return
         }
+        queuedAlarms.removeAll { it.key == key }
         persist(key)
         if (activeAlarmKey == null || activeAlarmKey == key) {
             stopRingingAndFinish(key)
@@ -107,7 +111,11 @@ class AlarmRingingService : Service() {
         activeAlarmKey = alarmKey
         ringStartMs = System.currentTimeMillis()
         val snoozedTimes = snoozeCounts[alarmKey] ?: 0
-        val snoozeTag = if (snoozedTimes > 0) " · 已贪睡 $snoozedTimes 次" else ""
+        val snoozeTag = if (snoozedTimes > 0) {
+            " · 已贪睡 $snoozedTimes 次"
+        } else {
+            ""
+        }
         ringTitle = title
         ringSubtitle = subtitle + snoozeTag
         hardware.acquireSessionWakeLock(RING_TIMEOUT_MS + 30_000L)
@@ -241,6 +249,7 @@ class AlarmRingingService : Service() {
     }
 
     private fun handleUnansweredTimeout() {
+        activeAlarmKey?.let { snoozeCounts.remove(it) }
         finishAlarmCommand(activeAlarmKey) {
             persistRingOutcome(it, EVENT_MISSED)
         }
@@ -249,12 +258,12 @@ class AlarmRingingService : Service() {
     private fun stopRingingAndFinish(finishedKey: String?) {
         activeAlarmKey = null
         stopAlertSession()
-        RingingActivity.requestFinish(this, finishedKey)
         if (queuedAlarms.isNotEmpty()) {
             val next = queuedAlarms.removeFirst()
             startRingingSession(next.key, next.title, next.subtitle)
             return
         }
+        RingingActivity.requestFinish(this, finishedKey)
         stopForeground(STOP_FOREGROUND_REMOVE)
         PocketWidgetProvider.refresh(this)
         stopSelf()

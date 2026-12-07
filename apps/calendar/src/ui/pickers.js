@@ -1,44 +1,43 @@
 import { pad2 } from '../domain/date-time.js';
+import { tickWheelHaptic } from '../native/native-intents.js';
+import {
+  handleDateCellClick,
+  handleDatePanelKeyDown
+} from './date-panel-controller.js';
 import {
   buildDateFieldHtml,
   buildDatePanelHtml,
   buildTimeFieldHtml,
   buildTimePanelHtml,
+  closeAllPickers,
   computeWheelTargetScrollTop,
   findClosestWheelIndex,
   formatDateButtonLabel,
   parseHhmmParts,
+  syncPickerDisplay,
   syncTimeWheelVisuals
 } from './picker-views.js';
 
-export { buildDateFieldHtml, buildTimeFieldHtml, formatDateButtonLabel };
+export {
+  buildDateFieldHtml,
+  buildTimeFieldHtml,
+  closeAllPickers,
+  formatDateButtonLabel,
+  handleDatePanelKeyDown,
+  syncPickerDisplay
+};
 
 export const DEFAULT_TIME = '09:00';
 
-export function syncPickerDisplay(root, targetId, nextVal, kind) {
-  const input = root?.querySelector(`#${targetId}`);
-  if (input) {
-    input.value = nextVal;
-  }
-  const labelEl = root?.querySelector(`[data-picker-label="${targetId}"]`);
-  if (labelEl) {
-    labelEl.textContent = kind === 'date'
-      ? formatDateButtonLabel(nextVal)
-      : nextVal;
-  }
-}
+const wheelMeta = new WeakMap();
 
-export function closeAllPickers(root) {
-  if (!root?.querySelectorAll) {
-    return;
+function getWheelMeta(col) {
+  let meta = wheelMeta.get(col);
+  if (!meta) {
+    meta = { timer: null, smoothUntil: 0 };
+    wheelMeta.set(col, meta);
   }
-  for (const slot of root.querySelectorAll('[data-picker-slot]')) {
-    slot.hidden = true;
-    slot.innerHTML = '';
-  }
-  for (const btn of root.querySelectorAll('[data-picker-open]')) {
-    btn.setAttribute('aria-expanded', 'false');
-  }
+  return meta;
 }
 
 function findWheelSlot(root, targetId) {
@@ -62,10 +61,12 @@ function scrollWheelToValue(root, targetId, nextVal, smooth) {
       continue;
     }
     const top = computeWheelTargetScrollTop(item, col);
+    const meta = getWheelMeta(col);
     if (smooth && typeof col.scrollTo === 'function') {
-      col._smoothUntil = Date.now() + 280;
+      meta.smoothUntil = Date.now() + 280;
       col.scrollTo({ top, behavior: 'smooth' });
     } else {
+      meta.smoothUntil = 0;
       col.scrollTop = top;
     }
   }
@@ -78,33 +79,91 @@ function commitWheelValue(root, targetId, nextVal, { onChange, smooth }) {
   onChange?.(targetId, nextVal, 'time');
 }
 
+function settleWheelColumn(col, ctx) {
+  const meta = getWheelMeta(col);
+  if (!col.isConnected || Date.now() < meta.smoothUntil) {
+    return;
+  }
+  const items = col.querySelectorAll('.picker-wheel-item');
+  if (items.length === 0) {
+    return;
+  }
+  const picked = items[findClosestWheelIndex(items, col.scrollTop, col)];
+  const cur = parseHhmmParts(ctx.getValue());
+  const prev = `${pad2(cur.hour)}:${pad2(cur.min)}`;
+  const next = col.dataset.wheel === 'hour'
+    ? `${picked.dataset.pickHour}:${pad2(cur.min)}`
+    : `${pad2(cur.hour)}:${picked.dataset.pickMin}`;
+  if (next !== prev) {
+    tickWheelHaptic(globalThis?.Capacitor?.Plugins?.PocketAlarm);
+    commitWheelValue(ctx.root, ctx.targetId, next, {
+      onChange: ctx.onChange,
+      smooth: false
+    });
+  }
+  markSettledItem(col, picked);
+}
+
+function markSettledItem(col, picked) {
+  for (const el of col.querySelectorAll('.picker-wheel-item.is-settled')) {
+    if (el !== picked) {
+      el.classList.remove('is-settled');
+    }
+  }
+  picked.classList?.add('is-settled');
+}
+
 function bindWheelColumnScroll(col, ctx) {
-  let timer = null;
+  const meta = getWheelMeta(col);
   col.addEventListener('scroll', () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (!col.isConnected || Date.now() < (col._smoothUntil || 0)) {
-        return;
-      }
-      const items = col.querySelectorAll('.picker-wheel-item');
-      if (items.length === 0) {
-        return;
-      }
-      const idx = findClosestWheelIndex(items, col.scrollTop, col);
-      const picked = items[idx];
-      const cur = parseHhmmParts(ctx.getValue());
-      const prev = `${pad2(cur.hour)}:${pad2(cur.min)}`;
-      const next = col.dataset.wheel === 'hour'
-        ? `${picked.dataset.pickHour}:${pad2(cur.min)}`
-        : `${pad2(cur.hour)}:${picked.dataset.pickMin}`;
-      if (next !== prev) {
-        commitWheelValue(ctx.root, ctx.targetId, next, {
-          onChange: ctx.onChange,
-          smooth: false
-        });
-      }
-    }, 90);
+    clearTimeout(meta.timer);
+    meta.timer = setTimeout(() => settleWheelColumn(col, ctx), 90);
   }, { passive: true });
+  col.addEventListener('scrollend', () => {
+    clearTimeout(meta.timer);
+    settleWheelColumn(col, ctx);
+  }, { passive: true });
+}
+
+export function disposeTimeWheels(root) {
+  for (const col of root?.querySelectorAll?.('.picker-wheel-col') || []) {
+    const meta = wheelMeta.get(col);
+    if (meta) {
+      clearTimeout(meta.timer);
+      wheelMeta.delete(col);
+    }
+  }
+}
+
+function stepWheelValue(cur, isHour, step) {
+  const minUnit = Math.abs(step) > 1 ? 15 : 5;
+  const unit = isHour ? 60 : minUnit;
+  const base = isHour ? cur.hour * 60 : cur.min;
+  const limit = isHour ? 23 * 60 : 59;
+  const next = Math.max(0, Math.min(limit, base + step * unit));
+  if (isHour) {
+    return `${pad2(Math.floor(next / 60))}:${pad2(cur.min)}`;
+  }
+  return `${pad2(cur.hour)}:${pad2(next)}`;
+}
+
+export function handleTimeWheelKeyDown(root, event, getValue, onChange) {
+  const steps = { ArrowUp: -1, ArrowDown: 1, PageUp: -3, PageDown: 3 };
+  const step = steps[event.key];
+  const col = event.target?.closest?.('[data-wheel]');
+  if (!step || !col) {
+    return false;
+  }
+  const isHour = col.dataset.wheel === 'hour';
+  const sel = isHour ? '[data-pick-hour]' : '[data-pick-min]';
+  const tid = event.target.closest(sel)?.dataset.pickerTarget;
+  if (!tid) {
+    return false;
+  }
+  event.preventDefault();
+  const next = stepWheelValue(parseHhmmParts(getValue(tid)), isHour, step);
+  commitWheelValue(root, tid, next, { onChange, smooth: true });
+  return true;
 }
 
 export function bindTimeWheel(root, targetId, { getValue, onChange }) {
@@ -200,7 +259,7 @@ function togglePickerSlot(root, openBtn, todayIso, onChange) {
   }
   const curVal = root.querySelector(`#${targetId}`)?.value || '';
   slot.innerHTML = kind === 'date'
-    ? buildDatePanelHtml(targetId, curVal, todayIso, null)
+    ? buildDatePanelHtml(targetId, curVal, todayIso)
     : buildTimePanelHtml(targetId, curVal || DEFAULT_TIME);
   slot.hidden = false;
   openBtn.setAttribute('aria-expanded', 'true');
@@ -212,47 +271,8 @@ function togglePickerSlot(root, openBtn, todayIso, onChange) {
   }
 }
 
-function handleDateCellClick(root, target, todayIso, onChange) {
-  const todayBtn = target.closest('[data-pick-cal-today]');
-  if (todayBtn) {
-    const tid = todayBtn.dataset.pickerTarget;
-    syncPickerDisplay(root, tid, todayIso, 'date');
-    closeAllPickers(root);
-    onChange?.(tid, todayIso, 'date');
-    return true;
-  }
-  const stepBtn = target.closest('[data-pick-cal-step]');
-  if (stepBtn) {
-    const tid = stepBtn.dataset.pickerTarget;
-    const panel = stepBtn.closest('.picker-panel');
-    const slot = root.querySelector(`[data-picker-slot="${tid}"]`);
-    if (panel && slot) {
-      const dt = new Date(
-        Number(panel.dataset.calYear),
-        Number(panel.dataset.calMonth) + Number(stepBtn.dataset.pickCalStep),
-        1
-      );
-      const curVal = root.querySelector(`#${tid}`)?.value || todayIso;
-      slot.innerHTML = buildDatePanelHtml(tid, curVal, todayIso, {
-        year: dt.getFullYear(), month: dt.getMonth()
-      });
-    }
-    return true;
-  }
-  const dayBtn = target.closest('[data-pick-cal-day]');
-  if (!dayBtn) {
-    return false;
-  }
-  const tid = dayBtn.dataset.pickerTarget;
-  const iso = dayBtn.dataset.pickCalDay;
-  syncPickerDisplay(root, tid, iso, 'date');
-  closeAllPickers(root);
-  onChange?.(tid, iso, 'date');
-  return true;
-}
-
 export function handlePickerClick(
-  root, event, todayIso, { onChange, getTimeValue }
+  root, event, todayIso, { onChange, getTimeValue, getDateValue }
 ) {
   const target = event?.target;
   if (!root || !target?.closest) {
@@ -270,5 +290,7 @@ export function handlePickerClick(
   const readTime = getTimeValue ||
     ((tid) => root.querySelector(`#${tid}`)?.value || DEFAULT_TIME);
   const timeHit = handleTimeWheelClick(root, event, readTime, onChange);
-  return timeHit || handleDateCellClick(root, target, todayIso, onChange);
+  return timeHit || handleDateCellClick(root, target, {
+    todayIso, onChange, readVal: getDateValue
+  });
 }

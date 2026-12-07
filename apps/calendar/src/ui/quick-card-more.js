@@ -5,6 +5,7 @@ import {
   normalizeTodoTags
 } from '../domain/todo-model.js';
 import { CARET_UP_ICON, CHEVRON_RIGHT_ICON } from './icons.js';
+import { resolveRouteSummaryText } from './micro-copy.js';
 
 const MONDAY_FIRST_DOWS = Object.freeze([1, 2, 3, 4, 5, 6, 0]);
 const EVENT_REPEATS = Object.freeze(['不重复', '每天', '工作日', '每周']);
@@ -19,10 +20,10 @@ const NOTIFY_OFFSETS = Object.freeze([
 export function formatReminderSummary(draft) {
   const offset = draft.reminderOffset ?? 10;
   if (draft.reminder === 'notify') {
-    return offset > 0 ? `通知 -${offset}m` : '准点通知';
+    return offset > 0 ? `提前 ${offset} 分钟通知` : '准点通知';
   }
   if (draft.reminder === 'alarm') {
-    return offset > 0 ? `响铃 -${offset}m` : '本机响铃';
+    return offset > 0 ? `提前 ${offset} 分钟响铃` : '准点响铃';
   }
   return '不提醒';
 }
@@ -77,6 +78,8 @@ function buildEventMoreHtml(draft) {
     ${buildWeeklyDowHtml(draft, 'data-qc-dow')}
     <input class="composer-input" name="location" placeholder="地点（选填）"
       aria-label="地点" value="${escapeHtml(draft.location)}" autocomplete="off">
+    <textarea class="composer-input qc-notes" name="notes" rows="2"
+      aria-label="备注" placeholder="备注（选填，支持多行）">${escapeHtml(draft.notes || '')}</textarea>
     <div class="inline-actions">
       <button class="ghost-chip" type="button" data-find-slot>查找当日空档</button>
     </div>
@@ -124,16 +127,9 @@ function buildTodoMoreHtml(draft, state) {
 
 function buildRouteSummary(draft) {
   if (draft.route === 'event') {
-    const dow = draft.repeat === '每周'
-      ? DOW_LABELS[Number(draft.weeklyDow) ?? 5]
-      : '';
-    const rep = draft.repeat === '每周' ? `每${dow}` : draft.repeat;
-    return `${formatReminderSummary(draft)} · ${rep}`;
+    return `${formatReminderSummary(draft)} · ${resolveRouteSummaryText(draft)}`;
   }
-  if (draft.route === 'none') {
-    return '仅待办 · 不设唤醒';
-  }
-  return `${draft.repeat}${draft.locked ? ' · 本机锁' : ''}`;
+  return resolveRouteSummaryText(draft);
 }
 
 export function buildOptionsFooterHtml(card, state) {
@@ -149,9 +145,10 @@ export function buildOptionsFooterHtml(card, state) {
     ? `收起 ${CARET_UP_ICON}`
     : `更多 ${CHEVRON_RIGHT_ICON}`;
   return `<div class="mini-foot">
-      <button type="button" data-qc-action="more">` +
-      `${escapeHtml(summary)} ${CHEVRON_RIGHT_ICON}</button>
-      <button type="button" data-qc-action="more" class="mini-more">` +
+      <button type="button" data-qc-action="more" aria-expanded="${card.moreOpen}">` +
+      `${escapeHtml(summary)}</button>
+      <button type="button" data-qc-action="more" class="mini-more" ` +
+      `aria-expanded="${card.moreOpen}" aria-label="更多设置">` +
       `${moreLabel}</button>
     </div>${more}`;
 }

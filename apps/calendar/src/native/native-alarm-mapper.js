@@ -80,28 +80,34 @@ function mapTodoToNativeAlarm(todo, todayIso, defaultTz) {
     reminderOffsetMinutes: 0,
     timezone: todo.timezone || defaultTz,
     skipNext: Boolean(todo.skip_next),
-    enabled: true
+    enabled: true,
+    locked: Boolean(todo.locked)
   };
 }
 
 function mapEventToNativeAlarm(ev, defaultTz) {
+  const start = ev.all_day ? '09:00' : ev.start_hhmm;
+  const dayLabel = ev.all_day ? '全天' : ev.start_hhmm;
   return {
     alarmKey: `event:${ev.event_id}`,
     entityType: 'event',
     entityId: String(ev.event_id),
     title: String(ev.title || '日程强提醒'),
-    subtitle: `${ev.event_date} ${ev.start_hhmm}`,
+    subtitle: `${ev.event_date} ${dayLabel}`,
     scheduleKind: null,
     timeHhmm: null,
     onceDate: null,
     weeklyDow: null,
     repeatRule: ev.repeat_rule || 'none',
     eventDate: ev.event_date,
-    startHhmm: ev.start_hhmm,
+    startHhmm: start,
+    repeatUntil: ev.repeat_until || null,
+    excludedDates: ev.excluded_dates || [],
     reminderOffsetMinutes: Number(ev.reminder_offset_minutes ?? 15),
     timezone: defaultTz,
     skipNext: false,
-    enabled: true
+    enabled: true,
+    locked: false
   };
 }
 

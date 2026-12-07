@@ -10,7 +10,8 @@ export {
   normalizeTodoTags,
   parseInlineSchedule,
   parseInlineTags,
-  parseInlineTokens
+  parseInlineTokens,
+  validateComposerDraft
 } from './todo-inline-parser.js';
 
 export const TODO_SCHEDULES = Object.freeze([
@@ -218,6 +219,11 @@ export function buildTodoSetParams(draft, existing, context) {
   if (existing?.todo_id) {
     payload.todo_id = existing.todo_id;
     payload.base_revision = existing.revision;
+  } else if (draft.todo_id) {
+    payload.todo_id = String(draft.todo_id);
+  }
+  if (draft.restore) {
+    payload.restore = true;
   }
   return payload;
 }

@@ -2,11 +2,14 @@ import {
   cleanInlineTokens,
   parseInlineSchedule,
   parseInlineTags,
-  parseInlineTokens
+  parseInlineTokens,
+  validateComposerDraft
 } from '../domain/todo-model.js';
-import { runSafely } from './mobile-ux.js';
+import { runSafely, showToast } from './mobile-ux.js';
 import { syncPickerDisplay } from './pickers.js';
 import { formatComposerWhenSummary } from './todo-view.js';
+
+export { validateComposerDraft };
 
 export function syncComposerWhenSummaryText(content, composer) {
   const label = content?.querySelector('[data-composer-when-text]');
@@ -95,10 +98,23 @@ export function handleComposerInput(ui, event) {
 }
 
 function submitQuickTodoForm(ui, trigger) {
-  const agentIds = ui.store.getState().agents.map((a) => a.agent_id);
+  const state = ui.store.getState();
+  const agentIds = state.agents.map((a) => a.agent_id);
   const text = cleanInlineTokens(ui.composer.text, agentIds) ||
     ui.composer.text.trim();
   if (!text) {
+    return;
+  }
+  const now = new Date();
+  const nowHhmm = `${String(now.getHours()).padStart(2, '0')}:` +
+    String(now.getMinutes()).padStart(2, '0');
+  const error = validateComposerDraft(ui.composer.text, ui.composer, {
+    agents: state.agents,
+    todayIso: state.todayIso,
+    nowHhmm
+  });
+  if (error) {
+    showToast(ui, error, { kind: 'error' });
     return;
   }
   const draft = {
@@ -112,12 +128,34 @@ function submitQuickTodoForm(ui, trigger) {
   };
   ui.composer.text = '';
   ui.composer.whenOpen = false;
-  ui.composer.expanded = false;
+  ui.composer.expanded = true;
   ui.prefs.agentMenuOpen = false;
   const msg = ui.composer.target === '@me'
     ? `已设闹钟 · ${ui.composer.schedule} ${ui.composer.time}`
     : '已保存 Todo';
   runSafely(ui, ui.store.saveTodo(draft), msg, { trigger });
+}
+
+export async function submitComposerPaste(ui, rawText) {
+  const lines = String(rawText || '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .slice(0, 50);
+  if (lines.length === 0) {
+    return [];
+  }
+  const saved = await runSafely(
+    ui,
+    Promise.all(lines.map((text) => ui.store.saveTodo({
+      text, assignee: 'none'
+    }))),
+    `已添加 ${lines.length} 条待办`
+  );
+  if (saved) {
+    ui.composer.text = '';
+  }
+  return saved || [];
 }
 
 export function handleContentSubmit(ui, event) {

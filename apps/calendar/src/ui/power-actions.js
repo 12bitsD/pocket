@@ -1,4 +1,8 @@
-import { addDaysIso, toMinutes } from '../domain/date-time.js';
+import {
+  addDaysIso,
+  localDateTimeMs,
+  toMinutes
+} from '../domain/date-time.js';
 import {
   buildIcsExport,
   findNextFreeSlot
@@ -119,6 +123,37 @@ export function handlePowerClick(ui, event) {
     return Promise.resolve(handleFindSlot(ui));
   }
   return null;
+}
+
+function resolveDueReminderKey(ev, nowMs, sent) {
+  if (ev.reminder_policy !== 'notify' || ev.all_day) {
+    return '';
+  }
+  const offset = Number(ev.reminder_offset_minutes ?? 10);
+  const fireMs = localDateTimeMs(ev.instance_date, ev.start_hhmm) -
+    offset * 60_000;
+  const key = `${ev.event_id}@${ev.instance_date}`;
+  const due = nowMs >= fireMs && nowMs - fireMs < 60_000;
+  return due && !sent.has(key) ? key : '';
+}
+
+export function maybeNotifyWebReminder(state, nowMs, sent, notifCtor) {
+  if (!notifCtor || notifCtor.permission !== 'granted' ||
+      state.isNativeAndroid) {
+    return;
+  }
+  for (const ev of state.todayEvents || []) {
+    const key = resolveDueReminderKey(ev, nowMs, sent);
+    if (!key) {
+      continue;
+    }
+    sent.add(key);
+    const loc = ev.location ? ` · ${ev.location}` : '';
+    new notifCtor(ev.title || '日程提醒', {
+      body: `${ev.start_hhmm} 开始${loc}`,
+      tag: key
+    });
+  }
 }
 
 export function handleGlobalSearchInput(ui, el) {

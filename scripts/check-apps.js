@@ -65,9 +65,87 @@ const FORBIDDEN_EN_LABELS = Object.freeze([
   'SYSTEM ALARMCLOCK'
 ]);
 
+function checkCssStructure(css) {
+  let depth = 0;
+  for (const ch of css) {
+    if (ch === '{') {
+      depth += 1;
+    }
+    if (ch === '}') {
+      depth -= 1;
+    }
+    if (depth < 0) {
+      throw new Error('terminal.css has unbalanced braces');
+    }
+  }
+  if (depth !== 0) {
+    throw new Error('terminal.css has unclosed rule block');
+  }
+  if (/@media[^{]+\{\s*\}/.test(css)) {
+    throw new Error('terminal.css contains an empty @media shell');
+  }
+  if (/content:\s*["'][^"']*[▸▾▴✓✕›←→]/.test(css)) {
+    throw new Error('terminal.css must use SVG icons, not Unicode glyphs');
+  }
+}
+
+function checkForbiddenHsl(css) {
+  const re = /hsla?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)%/g;
+  for (const m of css.matchAll(re)) {
+    const hue = Number(m[1]);
+    const sat = Number(m[2]);
+    if (hue >= 200 && hue <= 310 && sat > 25) {
+      throw new Error(`Forbidden purple/blue hsl color: ${m[0]}`);
+    }
+  }
+}
+
+function relativeLuminance(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const chans = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * chans[0] + 0.7152 * chans[1] + 0.0722 * chans[2];
+}
+
+function contrastRatio(fgHex, bgHex) {
+  const a = relativeLuminance(fgHex);
+  const b = relativeLuminance(bgHex);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+function parseThemeVars(block) {
+  const vars = {};
+  for (const m of block.matchAll(/--([\w-]+):\s*(#[0-9a-fA-F]{6})\b/g)) {
+    vars[m[1]] = m[2];
+  }
+  return vars;
+}
+
+function checkA11yContrast(tokens) {
+  const darkIdx = tokens.indexOf('body[data-theme="black"]');
+  const scopes = [
+    ['light', tokens.slice(0, darkIdx)],
+    ['dark', tokens.slice(darkIdx)]
+  ];
+  for (const [name, block] of scopes) {
+    const vars = parseThemeVars(block);
+    for (const key of ['ink', 'ink-2', 'ink-3']) {
+      const ratio = contrastRatio(vars[key], vars.paper);
+      if (ratio < 4.5) {
+        throw new Error(
+          `${name} --${key} contrast ${ratio.toFixed(2)}:1 below 4.5:1`
+        );
+      }
+    }
+  }
+}
+
 function checkDesignStandard(rootDir) {
   const dsDir = path.join(rootDir, 'packages', 'design-system');
   const css = fs.readFileSync(path.join(dsDir, 'terminal.css'), 'utf8');
+  const tokens = fs.readFileSync(path.join(dsDir, 'tokens.css'), 'utf8');
   if (!css.includes('@import "./tokens.css";')) {
     throw new Error('terminal.css must import ./tokens.css');
   }
@@ -76,6 +154,16 @@ function checkDesignStandard(rootDir) {
   }
   if (!/\.toast\s*\{[^}]*max-inline-size:\s*320px/.test(css)) {
     throw new Error('.toast must be capped at 320px centered pill');
+  }
+  checkCssStructure(css);
+  checkForbiddenHsl(`${css}\n${tokens}`);
+  checkA11yContrast(tokens);
+  const html = fs.readFileSync(
+    path.join(rootDir, 'apps', 'calendar', 'index.html'), 'utf8'
+  );
+  if (!/id="content"[^>]*role="main"/.test(html) ||
+      !/id="more-menu"[^>]*role="menu"/.test(html)) {
+    throw new Error('index.html must keep main and menu ARIA landmarks');
   }
   const uiDir = path.join(rootDir, 'apps', 'calendar', 'src', 'ui');
   for (const file of collectJsFiles(uiDir)) {
@@ -86,7 +174,7 @@ function checkDesignStandard(rootDir) {
       }
     }
   }
-  console.log('design-standard OK (tokens, motion, toast, Chinese labels)');
+  console.log('design-standard OK (tokens, motion, toast, a11y, color, icons)');
 }
 
 const BANNED_NOTES_HEX = Object.freeze([
@@ -132,4 +220,13 @@ function main() {
   checkNotesDesignStandard(rootDir);
 }
 
-main();
+if (require.main === module) {
+  main();
+}
+
+module.exports = {
+  checkCssStructure,
+  checkForbiddenHsl,
+  checkA11yContrast,
+  checkNotesDesignStandard
+};

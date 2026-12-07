@@ -1,4 +1,8 @@
-import { callSessionRpc, captureCloudSession } from './session-guard.js';
+import {
+  callSessionRpc,
+  captureCloudSession,
+  isCloudSessionCurrent
+} from './session-guard.js';
 import { hasScope } from './sync-reducer.js';
 
 export async function refreshAdminLists(ctx) {
@@ -6,15 +10,20 @@ export async function refreshAdminLists(ctx) {
     return;
   }
   const session = captureCloudSession(ctx);
-  const agRes = await callSessionRpc(ctx, session, 'agent.list', {});
-  if (!agRes) {
-    return;
-  }
-  ctx.state = {
-    ...ctx.state,
-    agents: agRes.agents || []
-  };
+  ctx.state = { ...ctx.state, adminLoading: true };
   ctx.notify();
+  try {
+    const agRes = await callSessionRpc(ctx, session, 'agent.list', {});
+    ctx.state = {
+      ...ctx.state,
+      agents: agRes ? (agRes.agents || []) : ctx.state.agents
+    };
+  } finally {
+    if (isCloudSessionCurrent(ctx, session)) {
+      ctx.state = { ...ctx.state, adminLoading: false };
+      ctx.notify();
+    }
+  }
 }
 
 function normalizeAgentDraft(draft) {

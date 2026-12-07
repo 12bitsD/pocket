@@ -207,7 +207,7 @@ test('labels tomorrow preview rows and drops dangling underlay ruler', () => {
   const base = store.getState();
   const html = renderAgendaView(base, Date.parse('2026-11-24T09:00:00'));
   assert.ok(html.includes('明天 · 11月25日 周三'));
-  assert.match(html, /row-time[^>]*>明天<small>10:30<\/small>/);
+  assert.match(html, /row-day-tag[^>]*>明天<\/span><small>10:30<\/small>/);
 
   const underlayHtml = buildAsciiUnderlayHtml(base);
   assert.equal(underlayHtml.includes('01│'), false);
@@ -286,7 +286,7 @@ test('renders empty states, past-event retreat, and offline queue badges',
     assert.ok(lateAgenda.includes('row ultra past'));
 
     const monthHtml = renderMonthView(base);
-    assert.ok(monthHtml.includes('aria-label="2026-11-24'));
+    assert.ok(monthHtml.includes('aria-label="2026年11月24日'));
 
     const emptyTodoHtml = renderTodoView({ ...base, todos: [] });
     assert.ok(emptyTodoHtml.includes('暂无待办或唤醒任务'));

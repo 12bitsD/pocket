@@ -4,6 +4,7 @@ import {
   toMasterEvent
 } from '../domain/calendar-model.js';
 import {
+  addDaysIso,
   computeMonthFetchRange,
   localDateIso,
   pad2
@@ -105,21 +106,63 @@ async function runCloudWriteWithOffline(ctx, spec) {
   }
 }
 
-async function removeEntityAction(ctx, kind, rawId) {
+async function removeScopedLocalEvent(ctx, existing, opts) {
+  const date = opts.instance_date || ctx.state.todayIso;
+  if (opts.scope === 'single') {
+    const excluded = new Set([...(existing.excluded_dates || []), date]);
+    return saveEventAction(ctx, {
+      event_id: existing.event_id,
+      excluded_dates: [...excluded].sort()
+    });
+  }
+  return saveEventAction(ctx, {
+    event_id: existing.event_id,
+    repeat_until: addDaysIso(date, -1)
+  });
+}
+
+function resolveScopeParams(opts) {
+  if (!opts?.scope || opts.scope === 'all') {
+    return {};
+  }
+  return { scope: opts.scope, instance_date: opts.instance_date };
+}
+
+async function removeCloudEntity(ctx, spec, id, existing) {
+  const out = await runCloudWriteWithOffline(ctx, {
+    entityType: spec.kind,
+    entityId: id,
+    method: spec.deleteMethod,
+    params: {
+      [spec.idKey]: id, base_revision: existing?.revision, ...spec.scopeParams
+    },
+    onOffline: () => spec.recordOfflineDelete(ctx, id)
+  });
+  return !out.stale && !out.offline;
+}
+
+function shouldRemoveLocally(ctx, kind, existing, opts) {
+  if (ctx.state.mode === 'cloud' || kind !== 'event' || !existing) {
+    return false;
+  }
+  return Boolean(opts?.scope && opts.scope !== 'all');
+}
+
+async function removeEntityAction(ctx, kind, rawId, opts) {
   const spec = ENTITY_SPECS[kind];
   const id = String(rawId);
   const existing = ctx.state[spec.listKey].find(
     (item) => item[spec.idKey] === id
   );
+  if (shouldRemoveLocally(ctx, kind, existing, opts)) {
+    return removeScopedLocalEvent(ctx, existing, opts);
+  }
   if (ctx.state.mode === 'cloud') {
-    const out = await runCloudWriteWithOffline(ctx, {
-      entityType: kind,
-      entityId: id,
-      method: spec.deleteMethod,
-      params: { [spec.idKey]: id, base_revision: existing?.revision },
-      onOffline: () => spec.recordOfflineDelete(ctx, id)
-    });
-    if (out.stale || out.offline) {
+    const scopeParams = resolveScopeParams(opts);
+    const proceed = await removeCloudEntity(
+      ctx, { ...spec, kind, scopeParams }, id, existing
+    );
+    if (!proceed) {
       return;
     }
   }
@@ -158,8 +201,8 @@ export async function saveEventAction(ctx, draft) {
   return out.value;
 }
 
-export function removeEventAction(ctx, eventId) {
-  return removeEntityAction(ctx, 'event', eventId);
+export function removeEventAction(ctx, eventId, opts) {
+  return removeEntityAction(ctx, 'event', eventId, opts);
 }
 
 export async function saveTodoAction(ctx, draft) {
@@ -284,11 +327,20 @@ export async function refreshMonthRangeAction(ctx, monthSpec) {
   }
   const session = captureCloudSession(ctx);
   const range = computeMonthFetchRange(targetYear, targetMonth);
-  const res = await callSessionRpc(ctx, session, 'event.list', {
-    start_date: range.startDate,
-    end_date: range.endDate
-  });
-  if (!res) {
+  const key = `${ctx.state.baseUrl}|${ctx.state.namespace}|${range.startDate}`;
+  const inflight = ctx.monthInflight || (ctx.monthInflight = new Map());
+  let req = inflight.get(key);
+  if (!req) {
+    req = callSessionRpc(ctx, session, 'event.list', {
+      start_date: range.startDate,
+      end_date: range.endDate
+    }).finally(() => {
+      inflight.delete(key);
+    });
+    inflight.set(key, req);
+  }
+  const res = await req;
+  if (!res || !isCloudSessionCurrent(ctx, session)) {
     return;
   }
   ctx.state = {
