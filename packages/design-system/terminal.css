@@ -780,6 +780,9 @@ body[data-theme="black"] .mark-tag.lock { color: #f07158; }
   font-weight: 600;
   letter-spacing: 0;
 }
+.cal-toolbar .inline-actions {
+  align-items: center;
+}
 .cal-weekdays,
 .cal-grid {
   display: grid;
@@ -2051,12 +2054,13 @@ button[aria-busy="true"]::after {
     display: grid;
     grid-template-columns: minmax(320px, 5fr) minmax(280px, 4fr);
     gap: 20px;
-    align-items: start;
+    align-items: stretch;
   }
   .month-day-pane {
     border-inline-start: 1px solid var(--rule);
     padding-inline-start: 18px;
   }
+  [data-toggle-month-mode] { display: none; }
 }
 
 @media (min-width: 561px) and (max-height: 639px) {
@@ -2474,10 +2478,9 @@ legend { font-size: 12px; }
   white-space: nowrap;
 }
 .route-seg-btn.on {
-  background: var(--card);
-  color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(20, 19, 17, 0.08);
 }
 .agent-route-wrap { position: relative; }
 .agent-route-menu {
@@ -2992,8 +2995,8 @@ body[data-theme="black"] .route-tag-btn.me { color: #f07158; }
   white-space: nowrap;
 }
 .qc-more .seg-tray button.on {
-  background: var(--card);
-  color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
   font-weight: 600;
 }
 @media (max-width: 560px) {
@@ -3063,9 +3066,13 @@ body[data-theme="black"] .route-tag-btn.me { color: #f07158; }
   white-space: nowrap;
 }
 .qc-time-targets button.on {
-  background: var(--card);
-  color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
   font-weight: 600;
+}
+.qc-time-targets button.on em {
+  color: var(--paper);
+  opacity: 0.78;
 }
 .qc-time-targets button .mono {
   font-family: var(--mono);
@@ -3194,5 +3201,28 @@ mark {
   }
   .settings-group .compact-seg button {
     flex: 1;
+  }
+}
+
+.picker-presets .picker-preset-btn {
+  min-inline-size: 44px;
+}
+.cmd-primary:disabled {
+  background: var(--well);
+  color: var(--ink-3);
+  opacity: 1;
+}
+.mini-cal-cell .cal-dots {
+  min-block-size: 4px;
+  margin-block-start: 1px;
+  gap: 2px;
+}
+.mini-cal-cell .cal-dots i {
+  inline-size: 3.5px;
+  block-size: 3.5px;
+}
+@media (max-width: 560px) {
+  body:has(#quick-todo-form:not(.collapsed)) .toast {
+    inset-block-end: calc(132px + var(--safe-bottom));
   }
 }
