@@ -70,7 +70,7 @@ test('I3/I4: warm intent dispatch and locked flag flow end to end', () => {
   assert.match(readKt('AlarmModels.kt'), /val locked: Boolean = false/);
   assert.match(readKt('DirectBootAlarmStore.kt'), /DB_VERSION = 3/);
   assert.match(
-    readKt('AlarmRingingService.kt'),
+    readKt('AlertNotificationFactory.kt'),
     /putExtra\(RingingActivity\.EXTRA_LOCKED, locked\)/
   );
 });

@@ -65,6 +65,8 @@ class PocketAlarmPlugin : Plugin() {
             ExactAlarmScheduler.cancelAlarm(context, obsoleteKey)
         }
         store.deleteAlarmsByKeys(obsoleteKeys)
+        FluidAlertService.syncWithStore(context)
+        PocketWidgetProvider.refresh(context)
         call.resolve(JSObject().apply { put("results", results) })
     }
 
@@ -131,6 +133,8 @@ class PocketAlarmPlugin : Plugin() {
                 put("notifications", perms.notifications)
                 put("fullScreenIntent", perms.fullScreenIntent)
                 put("batteryOptimization", perms.batteryOptimization)
+                put("liveUpdatesSupported", perms.liveUpdatesSupported)
+                put("liveUpdates", perms.liveUpdates)
             }
         )
     }

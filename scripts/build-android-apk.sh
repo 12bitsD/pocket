@@ -48,9 +48,9 @@ has_host_android_sdk() {
 if has_host_android_sdk; then
   HOST_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
   SDKM="${HOST_SDK}/cmdline-tools/latest/bin/sdkmanager"
-  if [[ -x "$SDKM" && ! -d "${HOST_SDK}/platforms/android-35" ]]; then
+  if [[ -x "$SDKM" && ! -d "${HOST_SDK}/platforms/android-36" ]]; then
     yes | "$SDKM" --licenses >/dev/null 2>&1 || true
-    "$SDKM" "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+    "$SDKM" "platform-tools" "platforms;android-36" "build-tools;36.0.0" >/dev/null
   fi
   (
     cd apps/calendar/android
@@ -63,7 +63,7 @@ if has_host_android_sdk; then
   cp "$APK_DIR/app-universal-release.apk" "$OUT_APK"
   cp "$APK_DIR/app-arm64-v8a-release.apk" "$OUT_ARM64_APK"
 else
-  BUILDER_IMAGE="pocket-android-builder:35"
+  BUILDER_IMAGE="pocket-android-builder:36"
   if ! docker image inspect "$BUILDER_IMAGE" >/dev/null 2>&1; then
     docker build -t "$BUILDER_IMAGE" - <<'EOF'
 FROM eclipse-temurin:21-jdk
@@ -83,7 +83,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       "${ANDROID_SDK_ROOT}/cmdline-tools/latest" \
     && rm -f /tmp/cmdtools.zip \
     && yes | sdkmanager --licenses >/dev/null \
-    && sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+    && sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" >/dev/null
 EOF
   fi
 
@@ -91,7 +91,7 @@ EOF
   HOST_GID="$(id -g)"
   HOST_CACHE_DIR="${HOME}/.cache/pocket-android"
   mkdir -p "${HOST_CACHE_DIR}/gradle" "${HOST_CACHE_DIR}/tmp" "${HOST_CACHE_DIR}/sdk"
-  if [[ ! -d "${HOST_CACHE_DIR}/sdk/platforms/android-35" ]]; then
+  if [[ ! -d "${HOST_CACHE_DIR}/sdk/platforms/android-36" ]]; then
     docker run --rm \
       -v "${HOST_CACHE_DIR}/sdk:/host-sdk" \
       "$BUILDER_IMAGE" \

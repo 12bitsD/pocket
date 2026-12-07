@@ -11,11 +11,8 @@ import {
 } from './native/native-intents.js';
 import { addDaysIso } from './domain/date-time.js';
 import { parseUrlBootstrap } from './state/sync-reducer.js';
-import {
-  renderAgendaView,
-  renderMonthView
-} from './ui/agenda-month-view.js';
 import { bindAppEvents } from './ui/app-event-bindings.js';
+import { renderContentPane } from './ui/content-renderer.js';
 import {
   buildAgentDialogHtml,
   buildFeishuDialogHtml,
@@ -26,21 +23,12 @@ import {
   selectCalendarDate,
   stepCalendarRange
 } from './ui/dom-handlers.js';
-import {
-  isChromeOnlyUpdate,
-  reconcileHtml,
-  replayEnterAnimation
-} from './ui/dom-reconcile.js';
-import {
-  captureFlipRects,
-  playFlipRects,
-  resolvePageEnterAnim
-} from './ui/flip-motion.js';
+import { resolvePageEnterAnim } from './ui/flip-motion.js';
 import {
   buildInitialUiState,
   closeMoreMenu
 } from './ui/extra-handlers.js';
-import { syncInlineTimeWheel } from './ui/inline-time-editor.js';
+import { ensureIconSprite } from './ui/icons.js';
 import {
   switchPageExpansion,
   toggleItemExpansion
@@ -52,109 +40,18 @@ import {
   resetContentScrollOnPageChange,
   runSafely
 } from './ui/mobile-ux.js';
-import { bindTimeWheel } from './ui/pickers.js';
-import { maybeNotifyWebReminder } from './ui/power-actions.js';
 import {
   closeQuickCard,
   closeQuickCardWithGuard,
   openQuickCard,
   syncQuickCardDom
 } from './ui/quick-card.js';
-import { renderSettingsView } from './ui/settings-view.js';
-import { buildComponentGalleryHtml } from './ui/component-gallery.js';
-import { renderSearchView } from './ui/search-view.js';
-import { ensureIconSprite } from './ui/icons.js';
-import { syncShellChrome } from './ui/shell-chrome.js';
 import { bindGlobalShortcuts } from './ui/shortcuts.js';
-import { renderTodoView } from './ui/todo-view.js';
-
-const ITEM_KEY_ATTR = 'data-item-key';
 
 const DIALOG_FOCUS_SELECTOR = Object.freeze({
   agent: '#ag-id',
   feishu: '#fsh-app-id'
 });
-
-function renderActivePageHtml(state, ui) {
-  if (state.page === 'month') {
-    return renderMonthView(
-      state, ui.prefs.monthExpanded, ui.expandedItemKey, ui
-    );
-  }
-  if (state.page === 'todo') {
-    return renderTodoView(state, ui.composer, ui.prefs, ui);
-  }
-  if (state.page === 'settings') {
-    return renderSettingsView(state, ui.prefs);
-  }
-  if (state.page === 'search') {
-    return renderSearchView(state, ui.searchQuery || '');
-  }
-  if (state.page === 'components') {
-    return buildComponentGalleryHtml();
-  }
-  return renderAgendaView(state, undefined, ui.expandedItemKey, ui);
-}
-
-function renderContentPane(ui, animateClass, changedKeys) {
-  const anim = animateClass || ui.pendingAnim || '';
-  ui.pendingAnim = '';
-  const state = ui.store.getState();
-  syncShellChrome(ui, state);
-  if (isChromeOnlyUpdate(changedKeys, state.page)) {
-    return;
-  }
-  const content = ui.doc.querySelector('#content');
-  if (state.page === 'agenda') {
-    const sent = ui.webNotifiedSet || (ui.webNotifiedSet = new Set());
-    const notifCtor = ui.doc.defaultView?.Notification;
-    maybeNotifyWebReminder(state, Date.now(), sent, notifCtor);
-  }
-  const samePage = ui.renderedPage === state.page;
-  ui.renderedPage = state.page;
-  const prevRects = samePage && !anim ? captureFlipRects(content) : null;
-  reconcileHtml(content, renderActivePageHtml(state, ui));
-  if (prevRects) {
-    playFlipRects(content, prevRects, ui.doc, state);
-  }
-  syncInlineTimeWheel(ui);
-  if (state.page === 'components') {
-    bindTimeWheel(content, 'gallery-time', { getValue: () => '08:00' });
-  }
-  replayEnterAnimation(content, anim);
-  flashHighlightedItem(ui, content);
-  restoreCollapsedFocus(ui, content);
-}
-
-function restoreCollapsedFocus(ui, content) {
-  const key = ui.returnFocusItemKey;
-  if (!key) {
-    return;
-  }
-  ui.returnFocusItemKey = '';
-  const row = [...content.querySelectorAll(`[${ITEM_KEY_ATTR}]`)].find(
-    (el) => el.getAttribute(ITEM_KEY_ATTR) === key
-  );
-  row?.querySelector?.('button')?.focus?.({ preventScroll: true });
-}
-
-function flashHighlightedItem(ui, content) {
-  const key = ui.highlightItemKey;
-  if (!key) {
-    return;
-  }
-  ui.highlightItemKey = '';
-  const row = [...content.querySelectorAll(`[${ITEM_KEY_ATTR}]`)].find(
-    (el) => el.getAttribute(ITEM_KEY_ATTR) === key ||
-      el.getAttribute(ITEM_KEY_ATTR).startsWith(`${key}@`)
-  );
-  if (!row) {
-    return;
-  }
-  row.classList.add('is-flash');
-  row.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
-  setTimeout(() => row.classList.remove('is-flash'), 1600);
-}
 
 function shiftAgendaDay(ui, delta) {
   ui.agendaDayOffset = delta === 0 ? 0 : (ui.agendaDayOffset || 0) + delta;
@@ -372,9 +269,6 @@ function bootBrowserApp() {
   app = createCalendarApp(document, store);
   const plugin = globalThis?.Capacitor?.Plugins?.PocketAlarm;
   bindNativeExtras(app, plugin);
-  plugin?.consumeLaunchAction?.().then((res) => {
-    openNativeLaunchCard(app, res?.action);
-  }).catch(() => null);
   if (hasWin) {
     window.addEventListener('popstate', (ev) => {
       handleBrowserPopState(app, ev.state);

@@ -31,6 +31,16 @@ export function resolveAlarmPlugin(options) {
   return null;
 }
 
+export function resolveSurfacePlugin(options) {
+  if (options?.nativeSurfacePlugin) {
+    return options.nativeSurfacePlugin;
+  }
+  if (isCapacitorAndroidRuntime()) {
+    return registerPlugin('PocketSurface');
+  }
+  return null;
+}
+
 const LAUNCH_ROUTES = Object.freeze({
   alarm: Object.freeze({ kind: 'todo', route: '@me', page: 'todo' }),
   todo: Object.freeze({ kind: 'todo', route: null, page: 'todo' }),
@@ -46,7 +56,9 @@ export function normalizePermissions(raw) {
     exactAlarm: Boolean(raw?.exactAlarm),
     notifications: Boolean(raw?.notifications),
     fullScreenIntent: Boolean(raw?.fullScreenIntent),
-    batteryOptimization: Boolean(raw?.batteryOptimization)
+    batteryOptimization: Boolean(raw?.batteryOptimization),
+    liveUpdatesSupported: Boolean(raw?.liveUpdatesSupported),
+    liveUpdates: Boolean(raw?.liveUpdates)
   };
 }
 

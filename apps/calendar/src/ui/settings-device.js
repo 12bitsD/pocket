@@ -1,11 +1,36 @@
 import { escapeHtml } from '../domain/date-time.js';
+import { previewRemainingSeconds } from '../native/surface-bridge.js';
 import { ARROW_RIGHT_ICON } from './icons.js';
+
+const BASE_PERMISSION_ITEMS = Object.freeze([
+  Object.freeze(['exactAlarm', '精确闹钟', '整点准时触发，不被系统省电延迟']),
+  Object.freeze(['notifications', '通知与铃声', '在通知栏与锁屏显示提醒横幅']),
+  Object.freeze(['fullScreenIntent', '锁屏全屏唤醒', '响铃时直接点亮屏幕显示操作']),
+  Object.freeze([
+    'batteryOptimization',
+    '忽略电池优化',
+    '加入系统后台白名单，防止断网休眠'
+  ])
+]);
+
+const LIVE_UPDATE_ITEM = Object.freeze([
+  'liveUpdates',
+  '流体云实时通知',
+  '响铃与贪睡期间在状态栏胶囊和锁屏实时展示'
+]);
+
+export function resolvePermissionItems(perms) {
+  if (perms?.liveUpdatesSupported) {
+    return [...BASE_PERMISSION_ITEMS, LIVE_UPDATE_ITEM];
+  }
+  return BASE_PERMISSION_ITEMS;
+}
 
 export function buildPermissionAlertHtml(perms) {
   if (!perms) {
     return '';
   }
-  const missing = PERMISSION_ITEMS
+  const missing = BASE_PERMISSION_ITEMS
     .slice(0, 3)
     .filter(([key]) => !perms[key])
     .map(([, label]) => label);
@@ -18,17 +43,6 @@ export function buildPermissionAlertHtml(perms) {
       data-open-settings>去开启 ${ARROW_RIGHT_ICON}</button>
   </div>`;
 }
-
-const PERMISSION_ITEMS = Object.freeze([
-  Object.freeze(['exactAlarm', '精确闹钟', '整点准时触发，不被系统省电延迟']),
-  Object.freeze(['notifications', '通知与铃声', '在通知栏与锁屏显示提醒横幅']),
-  Object.freeze(['fullScreenIntent', '锁屏全屏唤醒', '响铃时直接点亮屏幕显示操作']),
-  Object.freeze([
-    'batteryOptimization',
-    '忽略电池优化',
-    '加入系统后台白名单，防止断网休眠'
-  ])
-]);
 
 export function formatEndpointHost(rawUrl) {
   const src = String(rawUrl || '').trim();
@@ -56,7 +70,8 @@ function resolvePermissionRowStatus(ready, blockedByBase) {
 function buildPermissionRowHtml(perms, item) {
   const [key, label, hint] = item;
   const ready = Boolean(perms[key]);
-  const status = resolvePermissionRowStatus(ready, false);
+  const blocked = key === 'liveUpdates' && !perms.notifications;
+  const status = resolvePermissionRowStatus(ready, blocked);
   const aria = escapeHtml(`去开启：${label}`);
   const btn = status.actionable
     ? `<button class="cmd-quiet outlined mini" type="button"
@@ -76,20 +91,35 @@ function buildPermissionRowHtml(perms, item) {
   </div>`;
 }
 
-function buildPreviewActionsHtml() {
-  return `<div class="inline-actions">
+function buildPreviewActionsHtml(previewEndMs, nowMs) {
+  const leftSecs = previewRemainingSeconds(previewEndMs, nowMs);
+  const fluidLabel = leftSecs > 0
+    ? `结束预览 · ${leftSecs}s`
+    : '预览流体云';
+  const fluidAria = leftSecs > 0 ? '结束流体云预览' : '预览流体云 60 秒';
+  const previewHint = leftSecs > 0
+    ? '<p class="jc-spec fold-note">预览进行中：按 Home 键回桌面查看状态栏胶囊与实时进度卡。</p>'
+    : '';
+  return `${previewHint}<div class="inline-actions">
     <button class="cmd-quiet outlined mini" type="button"
       data-perm-test-ring>测试响铃</button>
+    <button class="cmd-quiet outlined mini" type="button"
+      aria-label="${fluidAria}" data-perm-test-fluid>${fluidLabel}</button>
     <button class="cmd-quiet mini" type="button"
       aria-label="重新自检设备响铃权限" data-perm-refresh>重新自检</button>
   </div>`;
 }
 
-export function buildPermissionsCardHtml(perms, openFolds) {
+export function buildPermissionsCardHtml(
+  perms,
+  openFolds,
+  previewEndMs = 0,
+  nowMs = Date.now()
+) {
   if (!perms) {
     return '';
   }
-  const items = PERMISSION_ITEMS;
+  const items = resolvePermissionItems(perms);
   const readyCount = items.filter(([k]) => Boolean(perms[k])).length;
   const allReady = readyCount === items.length;
   const badgeText = allReady
@@ -110,9 +140,9 @@ export function buildPermissionsCardHtml(perms, openFolds) {
         ${rowsHtml}
       </div>
       <p class="jc-spec fold-note">
-        ColorOS / OPPO：建议允许「自启动」与「后台弹出界面」，并在系统通知设置中确认「闹钟通知渠道」已开启响铃与震动。
+        ColorOS / OPPO：建议允许「自启动」与「后台弹出界面」防止锁屏冻结，并确认响铃通知渠道已开启。
       </p>
-      ${buildPreviewActionsHtml()}
+      ${buildPreviewActionsHtml(previewEndMs, nowMs)}
     </div>
   </details>`;
 }

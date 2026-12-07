@@ -169,7 +169,11 @@ export function renderSettingsView(state, uiPrefs) {
         ${heroBody}
       </details>
     </article>
-    ${buildPermissionsCardHtml(state.nativePermissions, openFolds)}
+    ${buildPermissionsCardHtml(
+      state.nativePermissions,
+      openFolds,
+      state.fluidPreviewEndMs
+    )}
     ${buildExternalCalendarsFoldHtml(state, openFolds)}
     <section class="settings-group" aria-label="外观与偏好">
       <div class="col-head settings-group-head"><span>外观与偏好</span></div>
@@ -218,8 +222,12 @@ export function renderSettingsView(state, uiPrefs) {
         <div class="row compact">
           <span>
             <span class="row-title">桌面卡片与快捷指令</span>
-            <span class="row-meta">长按桌面图标可添加下个闹钟卡片，或快捷新建日程/闹钟</span>
+            <span class="row-meta">工单式卡片展示下个提醒与日期标签，支持快捷新建闹钟/日程/待办</span>
           </span>
+          ${state.nativePermissions ? `<div class="inline-actions">
+            <button class="cmd-quiet outlined mini" type="button"
+              data-pin-widget>添加卡片</button>
+          </div>` : ''}
         </div>
       </div>
     </details>

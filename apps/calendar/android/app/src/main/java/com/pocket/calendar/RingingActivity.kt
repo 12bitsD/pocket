@@ -5,8 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -181,34 +179,11 @@ class RingingActivity : Activity() {
         appendHeaderAndClock(root)
         appendRuleAndMetadata(root)
         appendActionButtons(root)
-        gestureDetector = GestureDetector(this, buildSwipeListener())
+        gestureDetector = GestureDetector(
+            this,
+            buildVerticalSwipeListener(dp(72), ::dispatchServiceAction)
+        )
         return root
-    }
-
-    private fun buildSwipeListener(): GestureDetector.SimpleOnGestureListener {
-        return object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent): Boolean = true
-
-            override fun onFling(
-                e1: MotionEvent?,
-                e2: MotionEvent,
-                velocityX: Float,
-                velocityY: Float
-            ): Boolean {
-                val startY = e1?.y ?: return false
-                val dy = e2.y - startY
-                if (kotlin.math.abs(dy) < dp(72)) {
-                    return false
-                }
-                val action = if (dy < 0) {
-                    AlarmRingingService.ACTION_SNOOZE_RINGING
-                } else {
-                    AlarmRingingService.ACTION_DISMISS_RINGING
-                }
-                dispatchServiceAction(action)
-                return true
-            }
-        }
     }
 
     private fun monoText(
@@ -281,36 +256,28 @@ class RingingActivity : Activity() {
         root.addView(subtitleView, linearParams(MATCH, WRAP, 36))
     }
 
-    private data class ButtonStyle(
-        val textColorRes: Int,
-        val textSizeSp: Float,
-        val face: Typeface,
-        val bg: GradientDrawable
-    )
-
     private fun appendActionButtons(root: LinearLayout) {
-        val dismissStyle = ButtonStyle(
+        val dismissStyle = RingingButtonStyle(
             textColorRes = R.color.paperCarbon,
             textSizeSp = 16f,
             face = Typeface.create("sans-serif-medium", Typeface.NORMAL),
             bg = roundedRectDrawable(R.color.paperInk, strokeColor = null)
         )
-        val snoozeStyle = ButtonStyle(
+        val snoozeStyle = RingingButtonStyle(
             textColorRes = R.color.paperInk,
             textSizeSp = 15f,
             face = Typeface.create("sans-serif-medium", Typeface.NORMAL),
             bg = roundedRectDrawable(R.color.cardDark, R.color.paperRule)
         )
-        val dismissBtn = buildActionButton(
-            "关闭本次",
-            dismissStyle,
-            AlarmRingingService.ACTION_DISMISS_RINGING
-        )
-        val snoozeBtn = buildActionButton(
+        val dismissBtn = buildRingingActionButton("关闭本次", dismissStyle) {
+            dispatchServiceAction(AlarmRingingService.ACTION_DISMISS_RINGING)
+        }
+        val snoozeBtn = buildRingingActionButton(
             "10 分钟后再响",
-            snoozeStyle,
-            AlarmRingingService.ACTION_SNOOZE_RINGING
-        ).apply { fontFeatureSettings = "tnum" }
+            snoozeStyle
+        ) {
+            dispatchServiceAction(AlarmRingingService.ACTION_SNOOZE_RINGING)
+        }.apply { fontFeatureSettings = "tnum" }
         val detailBtn = Button(this).apply {
             text = "查看详情"
             isAllCaps = false
@@ -355,53 +322,6 @@ class RingingActivity : Activity() {
         finish()
     }
 
-    private fun roundedRectDrawable(
-        fillRes: Int,
-        strokeColor: Int?
-    ): GradientDrawable {
-        return GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(8).toFloat()
-            setColor(getColor(fillRes))
-            if (strokeColor != null) {
-                setStroke(dp(1), getColor(strokeColor))
-            }
-        }
-    }
-
-    private fun buildActionButton(
-        label: String,
-        style: ButtonStyle,
-        action: String
-    ): Button {
-        return Button(this).apply {
-            text = label
-            isAllCaps = false
-            stateListAnimator = null
-            typeface = style.face
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, style.textSizeSp)
-            setTextColor(getColor(style.textColorRes))
-            background = style.bg
-            setOnClickListener { dispatchServiceAction(action) }
-        }
-    }
-
-    private fun buildVermilionStampBackground(): LayerDrawable {
-        val wash = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(4).toFloat()
-            setColor(COLOR_VERMILION_WASH)
-        }
-        val leftBar = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            setColor(getColor(R.color.vermilionDark))
-        }
-        return LayerDrawable(arrayOf(wash, leftBar)).apply {
-            setLayerWidth(1, dp(2))
-            setLayerGravity(1, Gravity.START or Gravity.FILL_VERTICAL)
-        }
-    }
-
     private fun dispatchServiceAction(action: String) {
         val svcIntent = AlarmRingingService.buildServiceIntent(
             this,
@@ -411,24 +331,6 @@ class RingingActivity : Activity() {
         )
         startService(svcIntent)
         finish()
-    }
-
-    private fun linearParams(
-        width: Int,
-        height: Int,
-        bottomDp: Int
-    ): LinearLayout.LayoutParams {
-        return LinearLayout.LayoutParams(width, height).apply {
-            bottomMargin = dp(bottomDp)
-        }
-    }
-
-    private fun dp(value: Int): Int {
-        return TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            value.toFloat(),
-            resources.displayMetrics
-        ).toInt()
     }
 
     companion object {
@@ -441,7 +343,6 @@ class RingingActivity : Activity() {
             DateTimeFormatter.ofPattern("HH:mm")
         private val DATE_HEADER_FMT: DateTimeFormatter =
             DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA)
-        private const val COLOR_VERMILION_WASH = 0x2AE05A3F
         private const val AUTO_DISMISS_MS = 10 * 60 * 1_000L
         const val EXTRA_LOCKED = "alarm_locked"
 

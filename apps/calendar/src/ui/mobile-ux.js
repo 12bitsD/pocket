@@ -3,9 +3,18 @@ import { formatUiError } from './error-messages.js';
 import { syncDocumentMotionFlag } from './flip-motion.js';
 import { bindPullToRefresh } from './gesture-actions.js';
 import { SWIPE_MIN_PX, SWIPE_RATIO } from './gesture-constants.js';
+import { handleAppBack } from './overlay-stack.js';
 import { showToast } from './toast.js';
 
 export { formatUiError } from './error-messages.js';
+export {
+  closeTopOverlays,
+  handleAppBack,
+  handleBrowserPopState,
+  requestActionConfirm,
+  resolveActionConfirm,
+  setShellInert
+} from './overlay-stack.js';
 export { showToast, showUndoToast, notifySyncConflict } from './toast.js';
 
 const ARIA_BUSY = 'aria-busy';
@@ -95,15 +104,6 @@ export function restoreActiveInputFocus(doc, snap) {
   }
 }
 
-export function setShellInert(doc, inert) {
-  for (const sel of ['.topbar', '#content']) {
-    const el = doc.querySelector(sel);
-    if (el) {
-      el.inert = inert;
-    }
-  }
-}
-
 export function isCreateAnchorHit(doc, x, y) {
   const rect = doc.querySelector('#create-button')?.getBoundingClientRect?.();
   if (!rect || rect.width === 0) {
@@ -111,132 +111,6 @@ export function isCreateAnchorHit(doc, x, y) {
   }
   return x >= rect.left - 8 && x <= rect.right + 8 &&
     y >= rect.top - 8 && y <= rect.bottom + 8;
-}
-
-function restoreFocus(target, fallback) {
-  const el = target && target.isConnected !== false && target.focus
-    ? target
-    : fallback;
-  el?.focus?.({ preventScroll: true });
-}
-
-function closeQuickCardOverlay(ui) {
-  const card = ui.quickCard;
-  if (!card) {
-    return false;
-  }
-  if (card.timeOpen || card.calendarOpen || card.routeMenuOpen) {
-    card.timeOpen = false;
-    card.calendarOpen = false;
-    card.routeMenuOpen = false;
-    ui.syncQuickCard?.();
-    return true;
-  }
-  if (ui.requestCloseQuickCard) {
-    ui.requestCloseQuickCard();
-    return true;
-  }
-  ui.quickCard = null;
-  const layer = ui.doc.querySelector('#quick-card-layer');
-  if (layer) {
-    layer.hidden = true;
-  }
-  setShellInert(ui.doc, false);
-  restoreFocus(ui.quickCardReturnFocus, ui.doc.querySelector('#create-button'));
-  return true;
-}
-
-function closeInlineOverlay(ui) {
-  if (ui.inlineEdit?.wheelOpen) {
-    ui.inlineEdit.wheelOpen = false;
-    ui.render?.();
-    return true;
-  }
-  if (ui.inlineEdit || ui.pendingConfirm) {
-    ui.inlineEdit = null;
-    ui.pendingConfirm = null;
-    ui.render?.();
-    return true;
-  }
-  if (!ui.expandedItemKey) {
-    return false;
-  }
-  ui.expandedItemKey = '';
-  ui.render?.();
-  return true;
-}
-
-function closeComposerPickers(ui) {
-  const content = ui.doc.querySelector('#content');
-  if (!content?.querySelector?.('[data-picker-slot]:not([hidden])')) {
-    return false;
-  }
-  for (const slot of content.querySelectorAll('[data-picker-slot]')) {
-    slot.hidden = true;
-  }
-  return true;
-}
-
-function closeMenuOverlay(ui) {
-  if (!ui.menuOpen) {
-    return false;
-  }
-  ui.menuOpen = false;
-  const menu = ui.doc.querySelector('#more-menu');
-  if (menu) {
-    menu.hidden = true;
-  }
-  const btn = ui.doc.querySelector('#more-button');
-  btn?.setAttribute('aria-expanded', 'false');
-  btn?.focus?.({ preventScroll: true });
-  return true;
-}
-
-export function requestActionConfirm(ui, spec) {
-  ui.pendingActionConfirm = spec;
-  const dlg = ui.doc.querySelector('#confirm-dialog');
-  if (!dlg) {
-    return;
-  }
-  ui.doc.querySelector('#confirm-dialog-title').textContent = spec.title;
-  ui.doc.querySelector('#confirm-dialog-text').textContent = spec.text;
-  if (typeof dlg.showModal === 'function') {
-    dlg.showModal();
-  } else {
-    dlg.setAttribute('open', '');
-  }
-}
-
-export function resolveActionConfirm(ui, accept) {
-  const pending = ui.pendingActionConfirm;
-  ui.pendingActionConfirm = null;
-  const dlg = ui.doc.querySelector('#confirm-dialog');
-  if (dlg?.open || dlg?.hasAttribute?.('open')) {
-    dlg.close?.();
-    dlg.removeAttribute?.('open');
-  }
-  if (!accept || !pending) {
-    return false;
-  }
-  pending.run();
-  return true;
-}
-
-function closeConfirmOverlay(ui) {
-  const dlg = ui.doc.querySelector('#confirm-dialog');
-  if (!ui.pendingActionConfirm && !dlg?.open) {
-    return false;
-  }
-  resolveActionConfirm(ui, false);
-  return true;
-}
-
-export function closeTopOverlays(ui) {
-  return closeConfirmOverlay(ui) ||
-    closeQuickCardOverlay(ui) ||
-    closeInlineOverlay(ui) ||
-    closeComposerPickers(ui) ||
-    closeMenuOverlay(ui);
 }
 
 export function isFlickSwipe(dx, dy, dtMs) {
@@ -258,58 +132,6 @@ export function resetContentScrollOnPageChange(doc, fromPage, toPage) {
   if (content && fromPage !== toPage) {
     content.scrollTop = 0;
   }
-}
-
-export function handleBrowserPopState(ui, evState) {
-  const page = ui.store.getState().page || 'agenda';
-  if (closeTopOverlays(ui)) {
-    const win = ui.doc.defaultView;
-    win?.history?.pushState?.({ page }, '', `?page=${page}`);
-    return true;
-  }
-  ui.store.setViewState({ page: evState?.page || 'agenda' });
-  return false;
-}
-
-function requestFormDialogClose(dialog) {
-  const win = dialog.ownerDocument?.defaultView || globalThis;
-  const eventClass = win.Event;
-  if (typeof dialog.dispatchEvent === 'function' &&
-      typeof eventClass === 'function') {
-    const ev = new eventClass('cancel', { cancelable: true });
-    dialog.dispatchEvent(ev);
-    if (ev.defaultPrevented) {
-      return;
-    }
-  }
-  dialog.close?.();
-  dialog.removeAttribute?.('open');
-}
-
-export function handleAppBack(ui, onNavigate) {
-  if (closeConfirmOverlay(ui)) {
-    return true;
-  }
-  const dialog = ui.doc.querySelector('#form-dialog');
-  const isOpen = Boolean(dialog?.open || dialog?.hasAttribute?.('open'));
-  if (isOpen) {
-    requestFormDialogClose(dialog);
-    return true;
-  }
-  if (closeTopOverlays(ui)) {
-    return true;
-  }
-  const st = ui.store.getState();
-  const subPages = ['settings', 'search', 'components'];
-  if (subPages.includes(st.page)) {
-    onNavigate(st.lastMainPage || 'agenda');
-    return true;
-  }
-  if (st.page !== 'agenda') {
-    onNavigate('agenda');
-    return true;
-  }
-  return false;
 }
 
 const EDGE_GUARD_PX = 20;

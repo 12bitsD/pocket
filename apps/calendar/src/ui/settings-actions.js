@@ -1,4 +1,8 @@
 import { isTodoActive } from '../domain/todo-model.js';
+import {
+  describeLiveUpdateResult,
+  describePinWidgetResult
+} from '../native/surface-bridge.js';
 import { saveUiPrefs } from './extra-handlers.js';
 import {
   requestActionConfirm,
@@ -114,6 +118,26 @@ export const SETTINGS_CLICK_HANDLERS = [
   }],
   ['[data-perm-test-ring]', (ui, btn) => runSafely(
     ui, ui.store.triggerTestAlarm(), '已触发测试响铃', { trigger: btn }
+  )],
+  ['[data-perm-test-fluid]', (ui, btn) => runSafely(
+    ui, ui.store.toggleFluidPreview(), '', {
+      trigger: btn,
+      onOk: (res) => {
+        if (res) {
+          showToast(ui, describeLiveUpdateResult(res));
+        }
+      }
+    }
+  )],
+  ['[data-pin-widget]', (ui, btn) => runSafely(
+    ui, ui.store.requestPinWidget(), '', {
+      trigger: btn,
+      onOk: (res) => {
+        if (res) {
+          showToast(ui, describePinWidgetResult(res));
+        }
+      }
+    }
   )],
   ['[data-perm-refresh]', (ui, btn) => runSafely(
     ui, ui.store.refreshNativePermissions(), '已完成权限自检', { trigger: btn }

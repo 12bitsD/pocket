@@ -29,15 +29,19 @@ function makeState(patch = {}) {
 }
 
 test('offline snapshot label shows freshness or honest empty state', () => {
+  const stamp = '2026-12-07T08:45:00+08:00';
+  const dt = new Date(stamp);
+  const hhmm = `${String(dt.getHours()).padStart(2, '0')}:` +
+    String(dt.getMinutes()).padStart(2, '0');
   const offline = makeState({
     mode: 'cloud',
     connectionStatus: 'offline',
-    lastSyncedAt: '2026-12-07T08:45:00+08:00',
+    lastSyncedAt: stamp,
     masterEvents: [{ event_id: 'e1' }]
   });
   assert.equal(
     describeSnapshotFreshness(offline),
-    '离线快照 · 更新于 08:45'
+    `离线快照 · 更新于 ${hhmm}`
   );
   const empty = makeState({
     mode: 'cloud', connectionStatus: 'offline', masterEvents: []

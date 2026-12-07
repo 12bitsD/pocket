@@ -50,6 +50,7 @@ class MainActivity : BridgeActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         registerPlugin(PocketAlarmPlugin::class.java)
+        registerPlugin(PocketSurfacePlugin::class.java)
         super.onCreate(savedInstanceState)
         bridge?.webView?.importantForAccessibility =
             View.IMPORTANT_FOR_ACCESSIBILITY_YES
