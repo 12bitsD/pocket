@@ -72,12 +72,25 @@ jobs:
           path: watch-together
           ssh-key: ${{ secrets.WATCH_TOGETHER_READ_SSH_KEY }}
           ssh-known-hosts: ${{ vars.WT_GITHUB_KNOWN_HOSTS }}
-      - name: Pack Watch Together source
+      - name: Pack Watch Together source and compute deterministic extension zip SHA
         run: |
           tar -czf /tmp/watch-together-src.tar.gz -C watch-together \
-            Dockerfile server packages scripts apps/web apps/browser-extension
+            Dockerfile server packages scripts apps/browser-extension
           ls -lh /tmp/watch-together-src.tar.gz
-          sha256sum watch-together/apps/web/index.html | awk '{print $1}' > /tmp/wt-html.sha
+          cd watch-together
+          node scripts/build-source-adapter.mjs
+          PUBLIC_ORIGIN="$PUBLIC_ORIGIN" node --input-type=module -e "
+            import fs from 'node:fs';
+            import path from 'node:path';
+            import {createHash} from 'node:crypto';
+            import {createExtensionZip} from './server/extension-bundle.mjs';
+            const zip = await createExtensionZip({
+              origin: process.env.PUBLIC_ORIGIN,
+              extensionDir: path.resolve('apps/browser-extension'),
+              packagesDir: path.resolve('packages')
+            });
+            fs.writeFileSync('/tmp/wt-ext.sha', createHash('sha256').update(zip).digest('hex'));
+          "
       - name: Install SSH credentials
         env:
           SSH_KEY: ${{ secrets.POCKET_DEPLOY_SSH_KEY }}
@@ -94,7 +107,7 @@ jobs:
         env:
           WT_ACCESS_KEY: ${{ secrets.WATCH_TOGETHER_ACCESS_KEY }}
         run: |
-          EXPECTED_HTML_SHA="$(cat /tmp/wt-html.sha)"
+          EXPECTED_ZIP_SHA="$(cat /tmp/wt-ext.sha)"
           timeout 120 scp -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes \
             /tmp/watch-together-src.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:/tmp/watch-together-src.tar.gz"
           timeout 300 ssh -o BatchMode=yes -o ConnectTimeout=10 \
@@ -102,7 +115,7 @@ jobs:
             "$DEPLOY_USER@$DEPLOY_HOST" \
             "PUBLIC_ORIGIN='$PUBLIC_ORIGIN' WATCH_PORT='$WATCH_PORT' CADDY_FILE='$CADDY_FILE' \
              CADDY_CONTAINER='$CADDY_CONTAINER' DEPLOY_USER='$DEPLOY_USER' WT_ACCESS_KEY='$WT_ACCESS_KEY' \
-             EXPECTED_HTML_SHA='$EXPECTED_HTML_SHA' bash -s" <<'REMOTE'
+             EXPECTED_ZIP_SHA='$EXPECTED_ZIP_SHA' bash -s" <<'REMOTE'
           set -euo pipefail
           echo '[1/6] Reaping stale docker pulls'
           for pid in $(ps -eo pid,ppid,etimes,args | awk '$3 > 120 && /[d]ocker (pull|compose)|[i]nstall-on-server/ {print $1}'); do
@@ -190,10 +203,10 @@ jobs:
           echo 'Pocket healthy after deploy'
           curl -fsS --max-time 15 "$PUBLIC_ORIGIN/health"
           echo
-          ACTUAL_HTML_SHA="$(curl -fsS --max-time 15 "$PUBLIC_ORIGIN/apps/web/index.html" | sha256sum | awk '{print $1}')"
-          if [ "$ACTUAL_HTML_SHA" != "$EXPECTED_HTML_SHA" ]; then
-            echo "Deployed HTML SHA mismatch: expected $EXPECTED_HTML_SHA, got $ACTUAL_HTML_SHA" >&2
+          ACTUAL_ZIP_SHA="$(curl -fsS --max-time 15 "$PUBLIC_ORIGIN/download/extension.zip" | sha256sum | awk '{print $1}')"
+          if [ "$ACTUAL_ZIP_SHA" != "$EXPECTED_ZIP_SHA" ]; then
+            echo "Deployed extension zip SHA mismatch: expected $EXPECTED_ZIP_SHA, got $ACTUAL_ZIP_SHA" >&2
             exit 1
           fi
-          echo "Watch Together public endpoint healthy and HTML SHA verified ($ACTUAL_HTML_SHA)"
+          echo "Watch Together sync API healthy and extension zip SHA verified ($ACTUAL_ZIP_SHA)"
           REMOTE
