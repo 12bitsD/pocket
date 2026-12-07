@@ -209,6 +209,24 @@ function handleEditorKeydown(ev, store) {
   }
 }
 
+function bindNativeBackHandler(store) {
+  globalThis.__pocketNotesHandleBack = () => {
+    const hasOverlay = Boolean(
+      store.ui.wbRenameTarget ||
+        store.ui.editingBlockId ||
+        store.ui.fullscreenBlockId ||
+        store.ui.modal ||
+        store.ui.drawer ||
+        store.ui.sidebarOpen
+    );
+    if (!hasOverlay) {
+      return false;
+    }
+    handleEscapeKey(store);
+    return true;
+  };
+}
+
 export function bindShellEvents(root, store, reconnectWs) {
   const voice = new VoiceRecorderController(store);
   root.addEventListener('click', (ev) => {
@@ -247,4 +265,5 @@ export function bindShellEvents(root, store, reconnectWs) {
   });
   bindWhiteboardDrag(root, store);
   bindGlobalShortcuts(root, store);
+  bindNativeBackHandler(store);
 }

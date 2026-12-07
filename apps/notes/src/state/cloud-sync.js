@@ -1,3 +1,4 @@
+import { applyIncomingNotesRelease } from './app-update.js';
 import { PocketNotesCloudClient, remapParams } from './cloud-client.js';
 import { mergeProposalsById, mergeSyncedNotes } from './collab-ops.js';
 
@@ -209,7 +210,11 @@ export class CloudSyncCoordinator {
       return;
     }
     const client = new PocketNotesCloudClient(this.store.cloud);
-    this.socket = client.openSyncSocket(this.scheduleSync);
+    this.socket = client.openSyncSocket(this.scheduleSync, {
+      onAppUpdate: (rel) => {
+        applyIncomingNotesRelease(this.store, rel).catch(() => {});
+      }
+    });
   };
 
   start() {

@@ -13,6 +13,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     outputs:
+      app: ${{ steps.publish.outputs.app }}
       version: ${{ steps.publish.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -31,20 +32,40 @@ jobs:
       - run: npm run check
       - name: Package Web client artifact
         run: bash scripts/package-app.sh "${GITHUB_REF_NAME%%-v*}" "${GITHUB_REF_NAME#*-v}"
-      - if: startsWith(github.ref_name, 'calendar-v')
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
-      - if: startsWith(github.ref_name, 'calendar-v')
-        name: Build & test signed Pocket Calendar Android APK
+      - name: Build & test signed Android APK
         env:
           POCKET_KEYSTORE_BASE64: ${{ secrets.POCKET_KEYSTORE_BASE64 }}
           POCKET_KEYSTORE_PASSWORD: ${{ secrets.POCKET_KEYSTORE_PASSWORD }}
           POCKET_KEY_ALIAS: ${{ secrets.POCKET_KEY_ALIAS }}
           POCKET_KEY_PASSWORD: ${{ secrets.POCKET_KEY_PASSWORD }}
-        run: bash scripts/build-android-apk.sh "${GITHUB_REF_NAME#*-v}"
+        run: |
+          APP_NAME="${GITHUB_REF_NAME%%-v*}"
+          VER="${GITHUB_REF_NAME#*-v}"
+          bash scripts/build-android-apk.sh "$VER" "$APP_NAME"
+      - if: startsWith(github.ref_name, 'notes-v')
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: startsWith(github.ref_name, 'notes-v')
+        name: Build zero-dep pocket.pyz CLI
+        env:
+          DEPLOY_HOST: ${{ vars.POCKET_DEPLOY_HOST }}
+        run: |
+          VER="${GITHUB_REF_NAME#*-v}"
+          SERVER_URL=""
+          if [[ -n "$DEPLOY_HOST" ]]; then
+            SERVER_URL="https://${DEPLOY_HOST}"
+          fi
+          python3 scripts/build-pocket-cli.py \
+            --url "$SERVER_URL" \
+            --out "dist/pocket-${VER}.pyz"
+          sha256sum "dist/pocket-${VER}.pyz" > "dist/pocket-${VER}.pyz.sha256"
+          python3 -I "dist/pocket-${VER}.pyz" --help >/dev/null
       - name: Publish GitHub Release
         id: publish
         env:
@@ -52,10 +73,14 @@ jobs:
         run: |
           APP_NAME="${GITHUB_REF_NAME%%-v*}"
           VER="${GITHUB_REF_NAME#*-v}"
-          ASSETS=("dist/${APP_NAME}-${VER}.zip")
-          if [[ "$APP_NAME" == "calendar" ]]; then
-            ASSETS+=("dist/pocket-calendar-${VER}.apk")
-            ASSETS+=("dist/pocket-calendar-${VER}-arm64-v8a.apk")
+          ASSETS=(
+            "dist/${APP_NAME}-${VER}.zip"
+            "dist/pocket-${APP_NAME}-${VER}.apk"
+            "dist/pocket-${APP_NAME}-${VER}-arm64-v8a.apk"
+          )
+          if [[ "$APP_NAME" == "notes" ]]; then
+            ASSETS+=("dist/pocket-${VER}.pyz")
+            ASSETS+=("dist/pocket-${VER}.pyz.sha256")
           fi
           EXTRA_FLAGS=()
           if [[ "$VER" == *-* ]]; then
@@ -65,15 +90,16 @@ jobs:
             "${EXTRA_FLAGS[@]}" \
             --title "$GITHUB_REF_NAME" \
             --generate-notes
+          echo "app=$APP_NAME" >> "$GITHUB_OUTPUT"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
   push-app-update:
-    if: startsWith(github.ref_name, 'calendar-v')
     needs: release
     permissions:
       contents: read
     uses: ./.github/workflows/push-app-update.yml
     with:
+      app: ${{ needs.release.outputs.app }}
       version: ${{ needs.release.outputs.version }}
-      notes: 'Pocket Calendar 新版本已发布'
+      notes: ${{ needs.release.outputs.app == 'notes' && 'Pocket Notes 新版本已发布' || 'Pocket Calendar 新版本已发布' }}
     secrets: inherit

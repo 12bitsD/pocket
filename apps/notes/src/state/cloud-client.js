@@ -194,11 +194,11 @@ export class PocketNotesCloudClient {
     return { doneIds, maps, blocked: false };
   }
 
-  openSyncSocket(onPush, { lastSeq = 0 } = {}) {
+  openSyncSocket(onPush, { lastSeq = 0, onAppUpdate = null } = {}) {
     if (typeof globalThis.WebSocket !== 'function' || !this.baseUrl) {
       return null;
     }
-    const sock = new NotesSyncSocket(this, onPush, lastSeq);
+    const sock = new NotesSyncSocket(this, onPush, lastSeq, onAppUpdate);
     sock.connect();
     return sock;
   }

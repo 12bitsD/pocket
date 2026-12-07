@@ -5,6 +5,7 @@ import {
   escapeHtml,
   searchNotes
 } from '../domain/blocks.js';
+import { getNotesNativePlugin } from '../state/app-update.js';
 import { ICONS } from './icons.js';
 
 const ON_CLS = ' is-on';
@@ -100,12 +101,24 @@ function renderPdfModal(store) {
 }
 
 function renderCloudModal(store) {
+  const isNative = Boolean(getNotesNativePlugin());
+  const curVer = escapeHtml(store.ui.installedApp?.versionName || '0.1.0');
+  const upd = store.ui.appUpdate;
+  const updBtn = upd
+    ? `<button type="button" class="primary-btn" data-install-app-update>更新至 v${escapeHtml(upd.version_name)}</button>`
+    : '';
+  const updateRow = isNative
+    ? `<div class="cloud-update-row"><span>应用版本 v${curVer}</span>` +
+      `<div class="notes-update-actions">` +
+      `<button type="button" class="mini-btn" data-check-app-update>检查更新</button>${updBtn}</div></div>`
+    : '';
   return `
 <div class="modal-head"><strong>连接 Pocket Cloud</strong><button type="button" class="icon-btn" data-close-overlay aria-label="关闭">${ICONS.close}</button></div>
 <form id="cloud-connect-form" class="cloud-form">
   <label>服务地址<input name="baseUrl" type="url" value="${escapeHtml(store.cloud.baseUrl)}" placeholder="https://pocket.example.com"></label>
   <label>Namespace<input name="namespace" type="text" value="${escapeHtml(store.cloud.namespace)}" placeholder="default"></label>
   <label>Token（可选）<input name="token" type="password" value="${escapeHtml(store.cloud.token)}" placeholder="pck_..."></label>
+  ${updateRow}
   <div class="modal-foot">
     <button type="submit" class="primary-btn">保存并同步</button>
   </div>

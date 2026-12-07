@@ -37,6 +37,8 @@ CLI_MODULES = (
 
 def bake_defaults(target_file: Path, server_url: str) -> None:
     clean = server_url.strip().rstrip("/")
+    if not clean:
+        return
     parsed = urlsplit(clean)
     if (
         parsed.scheme not in ("http", "https")
@@ -85,7 +87,9 @@ def build_zipapp(*, root_dir: Path, server_url: str, output: Path) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build pocket CLI zipapp")
-    parser.add_argument("--url", required=True, help="Baked server base URL")
+    parser.add_argument(
+        "--url", default="", help="Optional baked server base URL"
+    )
     parser.add_argument(
         "--out", default="dist/pocket.pyz", help="Output zipapp path"
     )

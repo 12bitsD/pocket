@@ -1,4 +1,8 @@
 import { THEME_LIST, escapeHtml } from './domain/blocks.js';
+import {
+  renderUpdateBanner,
+  syncNativeSystemBars
+} from './state/app-update.js';
 import { CloudSyncCoordinator } from './state/cloud-sync.js';
 import { NotesStore } from './state/store.js';
 import { bindCanvasHeightListener } from './ui/canvas-html.js';
@@ -30,6 +34,7 @@ function applyBodyPrefs(prefs, note) {
   if (meta && themeEntry) {
     meta.setAttribute('content', themeEntry.swatch);
   }
+  syncNativeSystemBars(prefs.theme);
 }
 
 function renderSidebar(store) {
@@ -127,6 +132,7 @@ function renderApp(root, store) {
   root.innerHTML = `
 <div class="notes-shell">
   ${renderTopbar(store, note)}
+  ${renderUpdateBanner(store)}
   <div class="notes-workspace">
     ${renderSidebar(store)}
     <main class="note-stage">${renderArticle(store)}</main>

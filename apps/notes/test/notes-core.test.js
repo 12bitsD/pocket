@@ -14,7 +14,13 @@ import {
   renderLatexHtml,
   renderMermaidSvg
 } from '../src/domain/math-diagram.js';
+import {
+  applyIncomingNotesRelease,
+  isNewerNotesRelease,
+  renderUpdateBanner
+} from '../src/state/app-update.js';
 import { buildWsUrl } from '../src/state/cloud-client.js';
+import { NotesSyncSocket } from '../src/state/sync-socket.js';
 import { groupFlatComments } from '../src/state/collab-ops.js';
 import { NotesStore } from '../src/state/store.js';
 import {
@@ -260,4 +266,48 @@ test('Audit-1000 collab: whiteboard, comments, undo, export, search', () => {
   assert.equal(store.ui.drawer, 'history');
   store.closeOverlays();
   assert.equal(store.ui.drawer, null);
+});
+
+test('Notes native OTA bridge handles versions and WS frames', async () => {
+  assert.equal(
+    isNewerNotesRelease({ versionCode: 10099 }, { version_code: 10199 }),
+    true
+  );
+  assert.equal(
+    isNewerNotesRelease({ versionCode: 10199 }, { version_code: 10199 }),
+    false
+  );
+  const store = new NotesStore();
+  const prevCap = globalThis.Capacitor;
+  const info = { versionName: '0.1.0', versionCode: 10099 };
+  globalThis.Capacitor = {
+    isNativePlatform: () => true,
+    Plugins: { PocketNotes: { getAppInfo: async () => info } }
+  };
+  try {
+    const incoming = {
+      app: 'notes',
+      version_name: '0.1.1',
+      version_code: 10199,
+      sha256: 'abc123',
+      notes: '优化白板',
+      download_path: '/v1/app/download/0.1.1?app=notes'
+    };
+    const next = await applyIncomingNotesRelease(store, incoming);
+    assert.equal(next?.version_name, '0.1.1');
+    assert.match(renderUpdateBanner(store), /v0\.1\.1/);
+    const seen = [];
+    const sock = new NotesSyncSocket({}, () => {}, 0, (r) => seen.push(r));
+    const pushFrame = { type: 'NOTES_APP_UPDATE', release: incoming };
+    const ackFrame = {
+      type: 'HELLO_ACK',
+      latest_seq: 3,
+      latest_apps: { notes: incoming }
+    };
+    sock.handleMessage({ data: JSON.stringify(pushFrame) });
+    sock.handleMessage({ data: JSON.stringify(ackFrame) });
+    assert.equal(seen.length, 2);
+  } finally {
+    globalThis.Capacitor = prevCap;
+  }
 });

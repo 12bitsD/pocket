@@ -14,9 +14,10 @@ export function buildWsUrl(baseUrl, namespace) {
 }
 
 export class NotesSyncSocket {
-  constructor(client, onPush, initialSeq = 0) {
+  constructor(client, onPush, initialSeq = 0, onAppUpdate = null) {
     this.client = client;
     this.onPush = onPush;
+    this.onAppUpdate = onAppUpdate;
     this.lastSeq = initialSeq;
     this.disposed = false;
     this.ws = null;
@@ -61,6 +62,38 @@ export class NotesSyncSocket {
     }, 25000);
   }
 
+  handleHelloAck(frame) {
+    this.backoffMs = 1500;
+    if (Number.isFinite(frame.latest_seq)) {
+      this.lastSeq = Math.max(this.lastSeq, frame.latest_seq);
+    }
+    if (frame.latest_apps?.notes) {
+      this.onAppUpdate?.(frame.latest_apps.notes);
+    }
+    if (frame.replayed > 0) {
+      this.onPush(frame);
+    }
+  }
+
+  handleSyncPush(frame) {
+    if (!RELEVANT_ENTITIES.has(frame.entity_type)) {
+      return;
+    }
+    if (Number.isFinite(frame.seq)) {
+      this.lastSeq = Math.max(this.lastSeq, frame.seq);
+    }
+    this.onPush(frame);
+  }
+
+  handleNotesUpdate(frame) {
+    const isNotes =
+      frame.type === 'NOTES_APP_UPDATE' ||
+      (frame.type === 'APP_UPDATE' && frame.app === 'notes');
+    if (isNotes && frame.release) {
+      this.onAppUpdate?.(frame.release);
+    }
+  }
+
   handleMessage(ev) {
     let frame = null;
     try {
@@ -70,26 +103,12 @@ export class NotesSyncSocket {
     }
     if (frame.type === 'PONG') {
       this.awaitingPong = false;
-      return;
-    }
-    if (frame.type === 'HELLO_ACK') {
-      this.backoffMs = 1500;
-      if (Number.isFinite(frame.latest_seq)) {
-        this.lastSeq = Math.max(this.lastSeq, frame.latest_seq);
-      }
-      if (frame.replayed > 0) {
-        this.onPush(frame);
-      }
-      return;
-    }
-    if (
-      frame.type === 'SYNC_PUSH' &&
-      RELEVANT_ENTITIES.has(frame.entity_type)
-    ) {
-      if (Number.isFinite(frame.seq)) {
-        this.lastSeq = Math.max(this.lastSeq, frame.seq);
-      }
-      this.onPush(frame);
+    } else if (frame.type === 'HELLO_ACK') {
+      this.handleHelloAck(frame);
+    } else if (frame.type === 'SYNC_PUSH') {
+      this.handleSyncPush(frame);
+    } else {
+      this.handleNotesUpdate(frame);
     }
   }
 

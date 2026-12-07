@@ -39,6 +39,9 @@ export function createInitialUiState() {
     cloudDiffCache: new Map(),
     rawBlockIds: new Set(),
     fullscreenBlockId: null,
+    installedApp: null,
+    appUpdate: null,
+    appUpdateDismissed: false,
     toast: null,
     lastUndo: null
   };

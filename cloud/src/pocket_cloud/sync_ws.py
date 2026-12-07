@@ -4,7 +4,7 @@ import json
 
 from fastapi import WebSocketDisconnect
 
-from .app_releases import scan_local_latest
+from .app_releases import scan_all_local_latest, scan_local_latest
 from .auth import NAMESPACE_KIND, authenticate_token, namespace_identity
 from .errors import RpcError
 from .namespace import VALID_SOURCES
@@ -234,9 +234,12 @@ async def send_catchup_replay(
     ack = dict(
         type="HELLO_ACK", latest_seq=latest_seq, replayed=len(replay_frames)
     )
-    latest_app = scan_local_latest(ctx.settings.releases_dir)
+    latest_app = scan_local_latest(ctx.settings.releases_dir, "calendar")
     if latest_app is not None:
         ack["latest_app"] = latest_app
+    latest_apps = scan_all_local_latest(ctx.settings.releases_dir)
+    if latest_apps:
+        ack["latest_apps"] = latest_apps
     if not await send_frame_safe(websocket, ack):
         return None
     return latest_seq

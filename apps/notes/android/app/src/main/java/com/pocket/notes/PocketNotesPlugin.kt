@@ -1,0 +1,75 @@
+package com.pocket.notes
+
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+import java.util.concurrent.Executors
+
+@CapacitorPlugin(name = "PocketNotes")
+class PocketNotesPlugin : Plugin() {
+    private val updateExecutor = Executors.newSingleThreadExecutor()
+
+    @PluginMethod
+    fun getAppInfo(call: PluginCall) {
+        val info = AppUpdateInstaller.getInstalledInfo(context)
+        call.resolve(
+            JSObject().apply {
+                put("versionName", info.versionName)
+                put("versionCode", info.versionCode)
+                put("canInstallUpdates", info.canInstallUpdates)
+            }
+        )
+    }
+
+    @PluginMethod
+    fun setSystemBars(call: PluginCall) {
+        val dark = call.getBoolean("dark") ?: false
+        activity?.runOnUiThread {
+            (activity as? MainActivity)?.applySystemBars(dark)
+        }
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun installAppUpdate(call: PluginCall) {
+        val url = call.getString("url")?.trim().orEmpty()
+        if (url.isEmpty()) {
+            call.reject("Missing update download URL")
+            return
+        }
+        val spec = UpdateInstallSpec(
+            downloadUrl = url,
+            namespace = call.getString("namespace")?.trim().orEmpty(),
+            expectedSha256 = call.getString("sha256")?.trim().orEmpty(),
+            versionName = call.getString("versionName")?.trim().orEmpty()
+        )
+        updateExecutor.execute {
+            try {
+                val res = AppUpdateInstaller.downloadAndInstall(
+                    context,
+                    spec
+                ) { pct ->
+                    notifyListeners(
+                        "updateProgress",
+                        JSObject().apply { put("percent", pct) }
+                    )
+                }
+                call.resolve(
+                    JSObject().apply {
+                        put("status", res.status)
+                        put("sha256", res.sha256)
+                    }
+                )
+            } catch (err: Exception) {
+                call.reject(err.message ?: "安装更新失败", err)
+            }
+        }
+    }
+
+    override fun handleOnDestroy() {
+        updateExecutor.shutdownNow()
+        super.handleOnDestroy()
+    }
+}

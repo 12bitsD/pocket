@@ -3,6 +3,10 @@ name: push-app-update
 on:
   workflow_call:
     inputs:
+      app:
+        type: string
+        required: false
+        default: 'calendar'
       version:
         type: string
         required: true
@@ -12,8 +16,16 @@ on:
         default: ''
   workflow_dispatch:
     inputs:
+      app:
+        description: 'Target app (calendar or notes)'
+        type: choice
+        options:
+          - calendar
+          - notes
+        default: 'calendar'
+        required: true
       version:
-        description: 'Released calendar version (e.g. 0.2.6)'
+        description: 'Released version (e.g. 0.2.8 or 0.1.0)'
         type: string
         required: true
       notes:
@@ -34,12 +46,17 @@ jobs:
     env:
       DEPLOY_HOST: ${{ vars.POCKET_DEPLOY_HOST }}
       DEPLOY_USER: ${{ vars.POCKET_DEPLOY_USER }}
+      APP_NAME: ${{ inputs.app || 'calendar' }}
       VERSION: ${{ inputs.version }}
       NOTES: ${{ inputs.notes }}
     steps:
       - uses: actions/checkout@v4
-      - name: Validate version and encode notes
+      - name: Validate app, version, and notes
         run: |
+          if [[ "$APP_NAME" != "calendar" && "$APP_NAME" != "notes" ]]; then
+            echo "Invalid app: $APP_NAME" >&2
+            exit 1
+          fi
           if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][A-Za-z0-9.]+)?$ ]]; then
             echo "Invalid version: $VERSION" >&2
             exit 1
@@ -48,14 +65,18 @@ jobs:
             echo "Notes exceed 500 characters" >&2
             exit 1
           fi
-      - name: Download official signed APK from GitHub Release
+      - name: Download official release artifacts from GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release download "calendar-v${VERSION}" \
-            --pattern "pocket-calendar-${VERSION}.apk" --dir /tmp
-          test -s "/tmp/pocket-calendar-${VERSION}.apk"
+          gh release download "${APP_NAME}-v${VERSION}" \
+            --pattern "pocket-${APP_NAME}-${VERSION}.apk" --dir /tmp
+          test -s "/tmp/pocket-${APP_NAME}-${VERSION}.apk"
+          if [[ "$APP_NAME" == "notes" ]]; then
+            gh release download "${APP_NAME}-v${VERSION}" \
+              --pattern "pocket-${VERSION}.pyz" --dir /tmp || true
+          fi
       - name: Install SSH credentials
         env:
           SSH_KEY: ${{ secrets.POCKET_DEPLOY_SSH_KEY }}
@@ -71,14 +92,74 @@ jobs:
       - name: Register APK into Pocket Cloud in-app updater
         run: |
           NOTES_B64="$(printf '%s' "$NOTES" | base64 | tr -d '\n')"
-          cat "/tmp/pocket-calendar-${VERSION}.apk" | ssh \
+          UPLOAD_PY='import base64, os, sys, httpx
+notes = base64.b64decode(os.environ.get("RELEASE_NOTES_B64", "")).decode("utf-8")
+res = httpx.post(
+    "http://127.0.0.1:8787/v1/app/releases",
+    params={
+        "app": os.environ.get("RELEASE_APP", "calendar"),
+        "version": os.environ["RELEASE_VERSION"],
+        "notes": notes,
+    },
+    headers={
+        "Authorization": "Bearer " + os.environ["POCKET_BOOTSTRAP_KEY"],
+        "Content-Type": "application/vnd.android.package-archive",
+    },
+    content=sys.stdin.buffer.read(),
+    timeout=60.0,
+)
+res.raise_for_status()
+print(res.text)
+'
+          SCRIPT_B64="$(printf '%s' "$UPLOAD_PY" | base64 | tr -d '\n')"
+          cat "/tmp/pocket-${APP_NAME}-${VERSION}.apk" | ssh \
+            -o BatchMode=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd /opt/pocket && sudo docker compose \
+              -f cloud/docker-compose.yml --env-file cloud/.env exec -T \
+              -e RELEASE_APP='$APP_NAME' \
+              -e RELEASE_VERSION='$VERSION' \
+              -e RELEASE_NOTES_B64='$NOTES_B64' \
+              -e RELEASE_SCRIPT_B64='$SCRIPT_B64' \
+              pocket-cloud uv run --no-sync python -c \
+              \"import base64,os;exec(base64.b64decode(os.environ['RELEASE_SCRIPT_B64']))\""
+      - if: env.APP_NAME == 'notes'
+        name: Build & register production-baked pocket.pyz CLI into Pocket Cloud
+        run: |
+          CLI_FILE="/tmp/pocket-${VERSION}.pyz"
+          if [[ -n "$DEPLOY_HOST" ]]; then
+            python3 scripts/build-pocket-cli.py \
+              --url "https://${DEPLOY_HOST}" \
+              --out "$CLI_FILE"
+            python3 -I "$CLI_FILE" --help >/dev/null
+          fi
+          if [[ ! -s "$CLI_FILE" ]]; then
+            echo "No pocket-${VERSION}.pyz artifact found, skipping CLI upload"
+            exit 0
+          fi
+          CLI_PY='import os, sys, httpx
+res = httpx.post(
+    "http://127.0.0.1:8787/v1/cli/releases",
+    params={"version": os.environ["RELEASE_VERSION"]},
+    headers={
+        "Authorization": "Bearer " + os.environ["POCKET_BOOTSTRAP_KEY"],
+        "Content-Type": "application/octet-stream",
+    },
+    content=sys.stdin.buffer.read(),
+    timeout=60.0,
+)
+res.raise_for_status()
+print(res.text)
+'
+          CLI_B64="$(printf '%s' "$CLI_PY" | base64 | tr -d '\n')"
+          cat "$CLI_FILE" | ssh \
             -o BatchMode=yes -o ConnectTimeout=10 \
             -o StrictHostKeyChecking=yes \
             "$DEPLOY_USER@$DEPLOY_HOST" \
             "cd /opt/pocket && sudo docker compose \
               -f cloud/docker-compose.yml --env-file cloud/.env exec -T \
               -e RELEASE_VERSION='$VERSION' \
-              -e RELEASE_NOTES_B64='$NOTES_B64' \
-              -e RELEASE_SCRIPT_B64='aW1wb3J0IGJhc2U2NCwgb3MsIHN5cywgaHR0cHgKbm90ZXMgPSBiYXNlNjQuYjY0ZGVjb2RlKG9zLmVudmlyb24uZ2V0KCJSRUxFQVNFX05PVEVTX0I2NCIsICIiKSkuZGVjb2RlKCJ1dGYtOCIpCnJlcyA9IGh0dHB4LnBvc3QoCiAgICAiaHR0cDovLzEyNy4wLjAuMTo4Nzg3L3YxL2FwcC9yZWxlYXNlcyIsCiAgICBwYXJhbXM9eyJ2ZXJzaW9uIjogb3MuZW52aXJvblsiUkVMRUFTRV9WRVJTSU9OIl0sICJub3RlcyI6IG5vdGVzfSwKICAgIGhlYWRlcnM9ewogICAgICAgICJBdXRob3JpemF0aW9uIjogIkJlYXJlciAiICsgb3MuZW52aXJvblsiUE9DS0VUX0JPT1RTVFJBUF9LRVkiXSwKICAgICAgICAiQ29udGVudC1UeXBlIjogImFwcGxpY2F0aW9uL3ZuZC5hbmRyb2lkLnBhY2thZ2UtYXJjaGl2ZSIsCiAgICB9LAogICAgY29udGVudD1zeXMuc3RkaW4uYnVmZmVyLnJlYWQoKSwKICAgIHRpbWVvdXQ9NjAuMCwKKQpyZXMucmFpc2VfZm9yX3N0YXR1cygpCnByaW50KHJlcy50ZXh0KQ==' \
+              -e CLI_SCRIPT_B64='$CLI_B64' \
               pocket-cloud uv run --no-sync python -c \
-              \"import base64,os;exec(base64.b64decode(os.environ['RELEASE_SCRIPT_B64']))\""
+              \"import base64,os;exec(base64.b64decode(os.environ['CLI_SCRIPT_B64']))\""

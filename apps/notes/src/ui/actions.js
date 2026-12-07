@@ -1,5 +1,9 @@
 import { exportNoteMarkdown } from '../domain/blocks.js';
 import {
+  checkNotesAppUpdate,
+  installNotesAppUpdate
+} from '../state/app-update.js';
+import {
   fetchCommitDiff,
   hydrateStubNote,
   revertNoteViaCloud,
@@ -175,6 +179,20 @@ const CLICK_HANDLERS = Object.freeze({
         'application/json'
       );
     }
+  },
+  checkAppUpdate: (_, s) => {
+    checkNotesAppUpdate(s).catch((err) =>
+      s.flash(`检查更新失败: ${err.message}`)
+    );
+  },
+  installAppUpdate: (_, s) => {
+    installNotesAppUpdate(s).catch((err) =>
+      s.flash(`更新失败: ${err.message}`)
+    );
+  },
+  dismissAppUpdate: (_, s) => {
+    s.ui.appUpdateDismissed = true;
+    s.emitUi();
   }
 });
 
