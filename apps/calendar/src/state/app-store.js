@@ -142,9 +142,8 @@ function updateViewPatch(ctx, patch) {
     return;
   }
   const nextPage = cleanPatch.page || ctx.state.page;
-  const lastMain = nextPage !== 'settings'
-    ? nextPage
-    : ctx.state.lastMainPage;
+  const isSubPage = ['settings', 'search', 'components'].includes(nextPage);
+  const lastMain = isSubPage ? ctx.state.lastMainPage : nextPage;
   ctx.state = { ...ctx.state, ...cleanPatch, lastMainPage: lastMain };
   notifySubscribers(ctx, new Set([...Object.keys(cleanPatch), 'lastMainPage']));
 }

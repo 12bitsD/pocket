@@ -40,7 +40,7 @@ export function loadUiPrefs(storage) {
     agentMenuOpen: false,
     todoTagFilter: '',
     openFolds: new Set(
-      Array.isArray(raw?.openFolds) ? raw.openFolds : ['cloud']
+      Array.isArray(raw?.openFolds) ? raw.openFolds : []
     ),
     closedFolds: new Set()
   };

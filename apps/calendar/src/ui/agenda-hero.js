@@ -6,6 +6,7 @@ import {
   formatDurationLabel,
   localDateTimeMs
 } from '../domain/date-time.js';
+import { isTodoActive, todoAppliesOnDate } from '../domain/todo-model.js';
 import { PLUS_ICON } from './icons.js';
 import { buildItemDetailHtml } from './item-detail.js';
 
@@ -96,16 +97,46 @@ function isEventEnded(ev, now) {
   return !ev.all_day && localDateTimeMs(ev.instance_date, ev.end_hhmm) < now;
 }
 
-function buildDayDoneBannerHtml(state, count) {
+function tomorrowSortKey(item) {
+  if (item.todo_id) {
+    return item.time_hhmm || '99:99';
+  }
+  return item.all_day ? '!全天' : item.start_hhmm;
+}
+
+function resolveTomorrowFirst(state) {
   const tomorrow = addDaysIso(state.todayIso, 1);
-  const first = (state.monthEvents || []).find(
+  const events = (state.monthEvents || []).filter(
     (ev) => ev.instance_date === tomorrow
   );
-  const hint = first
-    ? `<span class="row-meta">明早首场 ${first.start_hhmm} ${escapeHtml(first.title)}</span>`
-    : '';
+  const todos = (state.todos || []).filter(
+    (t) => isTodoActive(t) && todoAppliesOnDate(t, tomorrow) && t.time_hhmm
+  );
+  return [...events, ...todos].sort(
+    (a, b) => tomorrowSortKey(a).localeCompare(tomorrowSortKey(b))
+  )[0] || null;
+}
+
+function formatTomorrowFirstPrefix(first) {
+  if (first.todo_id) {
+    return `${first.time_hhmm} `;
+  }
+  return first.all_day ? '全天 · ' : `${first.start_hhmm} `;
+}
+
+function buildTomorrowFirstHint(first) {
+  if (!first) {
+    return '';
+  }
+  const time = formatTomorrowFirstPrefix(first);
+  const title = first.todo_id ? first.text : first.title;
+  return `<br><span class="row-meta">明早首场 ${time}${escapeHtml(title)}</span>`;
+}
+
+function buildDayDoneBannerHtml(state, count) {
+  const hint = buildTomorrowFirstHint(resolveTomorrowFirst(state));
   return `<div class="empty unboxed day-done">` +
-    `今日日程已全部结束 · 共 ${count} 项<br>${hint}</div>`;
+    `今日日程已全部结束 · 共 ${count} 项${hint}</div>`;
 }
 
 export function resolveHeroSlot(todayList, now) {
@@ -123,7 +154,10 @@ export function buildHeroSlotHtml(state, slot, now, ctx) {
     return buildAgendaHeroHtml(slot.next, now, ctx);
   }
   if (slot.allEnded) {
-    return buildDayDoneBannerHtml(state, state.todayEvents.length);
+    const todoCount = (state.todos || []).filter(
+      (t) => isTodoActive(t) && todoAppliesOnDate(t, state.todayIso)
+    ).length;
+    return buildDayDoneBannerHtml(state, state.todayEvents.length + todoCount);
   }
   return `<div class="empty unboxed">今天（${formatChineseDate(state.todayIso)}）暂无日程<br>` +
     '<button class="cmd-quiet outlined with-icon" type="button" ' +

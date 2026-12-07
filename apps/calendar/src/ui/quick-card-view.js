@@ -1,7 +1,9 @@
 import {
   addDaysIso,
   escapeHtml,
-  formatDurationLabel
+  formatDurationLabel,
+  minutesToHhmm,
+  pad2
 } from '../domain/date-time.js';
 import { CARET_DOWN_ICON, CLOSE_ICON } from './icons.js';
 import {
@@ -75,6 +77,23 @@ function buildRouteMenuHtml(state, card) {
 }
 
 const TIME_CHIP_PRESETS = Object.freeze(['09:00', '14:00', '18:00']);
+
+export function resolveTimeChipPresets(nowMs, dateIso, todayIso) {
+  if (dateIso && todayIso && dateIso < todayIso) {
+    return [];
+  }
+  if (dateIso && todayIso && dateIso > todayIso) {
+    return [...TIME_CHIP_PRESETS];
+  }
+  const dt = new Date(nowMs ?? Date.now());
+  const nowHhmm = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+  const slots = [];
+  const first = (dt.getHours() + 1) * 60;
+  for (let mins = first; mins <= 23 * 60 + 30; mins += 30) {
+    slots.push(minutesToHhmm(mins));
+  }
+  return slots.filter((t) => t > nowHhmm).slice(0, 3);
+}
 const DURATION_CHIPS = Object.freeze([
   [30, '30分钟'],
   [60, '1小时'],
@@ -109,7 +128,7 @@ function buildSingleTimeHeadHtml(draft) {
   </div>`;
 }
 
-function buildTimePanelSectionHtml(card) {
+function buildTimePanelSectionHtml(card, nowMs, todayIso) {
   if (!card.timeOpen) {
     return '';
   }
@@ -123,9 +142,12 @@ function buildTimePanelSectionHtml(card) {
     `<button class="picker-preset-btn" type="button" ` +
     `data-qc-dur="${mins}">${label}</button>`
   )).join('');
+  const presets = isEnd
+    ? []
+    : resolveTimeChipPresets(nowMs, card.draft.date, todayIso);
   const wheel = buildTimeWheelHtml('qc-time', activeVal, {
     stepAttr: isEnd ? 'data-qc-end-step' : 'data-qc-step',
-    presets: isEnd ? [] : TIME_CHIP_PRESETS,
+    presets,
     extraChipsHtml: isEnd ? durChips : '',
     fineStepHtml: buildFineStepHtml(),
     doneAttr: 'data-qc-action="time-done"'
@@ -200,7 +222,7 @@ function buildAllDayToggleHtml(draft) {
     '全天</button>';
 }
 
-function buildWhenSectionHtml(state, card) {
+function buildWhenSectionHtml(state, card, nowMs) {
   const draft = card.draft;
   if (draft.route === 'none') {
     const dateLabel = formatDateChipLabel(draft.date, state.todayIso);
@@ -231,7 +253,7 @@ function buildWhenSectionHtml(state, card) {
       ${buildAllDayToggleHtml(draft)}
       ${durBtn}
     </div>
-    ${buildTimePanelSectionHtml(card)}
+    ${buildTimePanelSectionHtml(card, nowMs, state.todayIso)}
     ${buildDateChipsHtml(draft, state.todayIso, card.calendarOpen)}
     ${cal}`;
 }
@@ -261,7 +283,6 @@ export function buildQuickCardHtml(ui) {
   return `<span class="origin-hint" aria-hidden="true"></span>
     <div class="mini-head">
       <h2 class="sheet-title">${resolveCardTitle(card)}</h2>
-      <button class="cmd-primary mini qc-save" type="submit" ${dis}>保存</button>
     </div>
     <div class="mini-title-row">
       <input id="qc-title" name="title" placeholder="${placeholder}" required
@@ -274,7 +295,7 @@ export function buildQuickCardHtml(ui) {
         aria-label="切换日程或待办类型">${escapeHtml(label)} ${routeIcon}</button>
     </div>
     ${buildRouteMenuHtml(state, card)}
-    ${buildWhenSectionHtml(state, card)}
+    ${buildWhenSectionHtml(state, card, ui.nowMs ?? Date.now())}
     ${buildOptionsFooterHtml(card, state)}
     <div class="qc-bottom-bar">
       <button class="cmd-quiet outlined qc-cancel" type="button"

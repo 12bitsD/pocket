@@ -69,7 +69,7 @@ test('empty title disables save buttons and bottom bar is reachable', () => {
   empty.draft.title = '周会';
   const filledHtml = renderCard(empty);
   const saves = filledHtml.match(/<button class="cmd-primary mini qc-save"/g);
-  assert.equal(saves?.length, 2, 'header and bottom save buttons');
+  assert.equal(saves?.length, 1, 'single reachable save button');
 });
 
 test('duration chips state length instead of ambiguous plus sign', () => {

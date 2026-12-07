@@ -95,11 +95,11 @@ export function buildTopbarMeta(state) {
     ? formatChineseDate(state.selectedDate)
     : `${state.viewYear}年${state.viewMonth + 1}月`;
   const subMap = {
-    agenda: formatTopbarDateSub(state.todayIso),
+    agenda: formatTopbarDateSub(state.selectedDate || state.todayIso),
     month: monthSub,
     todo: `${summary.openCount} 待办 · ${summary.cycleCount} 唤醒`,
     settings: '',
-    search: '标题 / 地点 / #标签',
+    search: '',
     components: '纸墨设计系统走查'
   };
   const [title] = PAGE_META[page] || PAGE_META.agenda;

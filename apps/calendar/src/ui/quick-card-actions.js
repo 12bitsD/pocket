@@ -5,7 +5,9 @@ import { handlePickerClick } from './pickers.js';
 import { handlePowerClick } from './power-actions.js';
 import {
   clearQuickCardDraft,
-  getSessionStorage
+  getSessionStorage,
+  snapshotQuickCardDraft,
+  withToggledQuickCardPanel
 } from './quick-card-draft.js';
 import {
   closeQuickCard,
@@ -101,47 +103,49 @@ function isQuickCardDirty(ui) {
   if (!card) {
     return false;
   }
-  if (!card.editId) {
-    return Boolean(card.draft.title.trim() || card.draft.notes?.trim());
+  if (!card.editId && card.draft.title.trim()) {
+    return true;
   }
-  return Boolean(card.dirty);
+  if (card.initialSnapshot) {
+    return snapshotQuickCardDraft(card.draft) !== card.initialSnapshot;
+  }
+  return Boolean(card.dirty || card.draft.notes?.trim());
+}
+
+function discardAndCloseQuickCard(ui) {
+  clearQuickCardDraft(getSessionStorage(ui.doc), ui.quickCard?.kind);
+  closeQuickCard(ui);
+  return true;
 }
 
 export function closeQuickCardWithGuard(ui, force = false) {
   if (force || !isQuickCardDirty(ui)) {
-    closeQuickCard(ui);
-    return true;
+    return discardAndCloseQuickCard(ui);
   }
   requestActionConfirm(ui, {
     key: 'discard-quick-card',
     title: '放弃未保存的修改？',
     text: '已输入的标题或设置尚未保存，关闭后将丢弃。',
-    run: () => closeQuickCard(ui)
+    run: () => discardAndCloseQuickCard(ui)
   });
   return false;
 }
 
+function togglePanel(ui, panel) {
+  ui.quickCard = withToggledQuickCardPanel(ui.quickCard, panel);
+}
+
 const QC_ACTIONS = Object.freeze({
   close: (ui) => closeQuickCardWithGuard(ui),
-  route: (ui) => { ui.quickCard.routeMenuOpen = !ui.quickCard.routeMenuOpen; },
+  route: (ui) => togglePanel(ui, 'routeMenuOpen'),
   time: (ui) => {
-    if (ui.quickCard.draft.route === 'none') {
-      ui.quickCard.calendarOpen = !ui.quickCard.calendarOpen;
-      return;
-    }
-    ui.quickCard.timeOpen = !ui.quickCard.timeOpen;
-    ui.quickCard.calendarOpen = false;
-    if (ui.quickCard.timeOpen) {
-      ui.quickCard.timeTarget = 'start';
-    }
+    const key = ui.quickCard.draft.route === 'none'
+      ? 'calendarOpen'
+      : 'timeOpen';
+    togglePanel(ui, key);
   },
   'time-done': (ui) => { ui.quickCard.timeOpen = false; },
-  calendar: (ui) => {
-    ui.quickCard.calendarOpen = !ui.quickCard.calendarOpen;
-    if (ui.quickCard.calendarOpen) {
-      ui.quickCard.timeOpen = false;
-    }
-  },
+  calendar: (ui) => togglePanel(ui, 'calendarOpen'),
   'clear-date': (ui) => {
     ui.quickCard.draft.date = null;
     ui.quickCard.calendarOpen = false;
@@ -151,7 +155,7 @@ const QC_ACTIONS = Object.freeze({
     ui.doc.querySelector('#qc-title')?.focus?.();
   },
   'save-more': (ui) => { saveQuickCardAndReopen(ui); },
-  more: (ui) => { ui.quickCard.moreOpen = !ui.quickCard.moreOpen; },
+  more: (ui) => togglePanel(ui, 'moreOpen'),
   'toggle-lock': (ui) => {
     ui.quickCard.draft.locked = !ui.quickCard.draft.locked;
   },
@@ -264,8 +268,8 @@ export function handleQuickCardClick(ui, event) {
     const btn = target.closest(selector);
     if (btn) {
       handler(ui, btn);
-      if (btn.dataset.qcAction !== 'close') {
-        card.dirty = true;
+      if (btn.dataset.qcAction !== 'close' && ui.quickCard) {
+        ui.quickCard.dirty = true;
       }
       syncQuickCardDom(ui);
       return true;

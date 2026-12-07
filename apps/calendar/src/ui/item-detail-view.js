@@ -2,14 +2,19 @@ import {
   describeAlarmStatus,
   formatRepeatLabel
 } from '../domain/calendar-model.js';
-import { DOW_LABELS, escapeHtml, isoWeekday } from '../domain/date-time.js';
+import {
+  DOW_LABELS,
+  escapeHtml,
+  isoWeekday,
+  localDateTimeMs,
+  pad2
+} from '../domain/date-time.js';
 import {
   isLocalSessionState,
   isRecurringTodo,
   isTodoActive,
   normalizeTodoTags
 } from '../domain/todo-model.js';
-import { describeDotLegend } from './micro-copy.js';
 import { describeTodoStatus } from '../domain/todo-presenters.js';
 import { buildInlineEditorHtml } from './inline-editors.js';
 import { findAdjacentEvents } from './power-actions.js';
@@ -64,7 +69,20 @@ function describeConflictLine(state, ev) {
   return `与 ${other.start_hhmm} ${title} 重叠`;
 }
 
-function buildEventMetaLines(ev, state) {
+function isDetailEventEnded(ev, state, nowMs) {
+  if (!ev.all_day && ev.instance_date && ev.end_hhmm) {
+    const todayIso = state.todayIso;
+    if (ev.instance_date < todayIso) {
+      return true;
+    }
+    if (ev.instance_date === todayIso) {
+      return localDateTimeMs(ev.instance_date, ev.end_hhmm) < nowMs;
+    }
+  }
+  return false;
+}
+
+function buildEventMetaLines(ev, state, nowMs) {
   const span = ev.all_day ? '全天' : `${ev.start_hhmm} – ${ev.end_hhmm}`;
   const lines = [`${span} · ${formatEventReminder(ev)}`];
   const repeat = describeEventRepeat(ev);
@@ -75,7 +93,8 @@ function buildEventMetaLines(ev, state) {
   if (adjLine) {
     lines.push(adjLine);
   }
-  if (ev.reminder_policy === 'alarm' && ev.alarm_status) {
+  const ended = isDetailEventEnded(ev, state, nowMs);
+  if (ev.reminder_policy === 'alarm' && ev.alarm_status && !ended) {
     const alarm = describeAlarmStatus(ev.alarm_status);
     lines.push(`响铃状态：${alarm.label || alarm.code}`);
   }
@@ -101,11 +120,14 @@ function buildLocationLineHtml(location) {
 }
 
 function describeSyncOriginLine(ev) {
-  if (!ev.updated_at) {
+  const dt = new Date(ev.updated_at || '');
+  if (Number.isNaN(dt.getTime())) {
     return '';
   }
-  const hhmm = String(ev.updated_at).slice(11, 16);
-  return `来源 ${ev.source || '本机'} · 更新于 ${hhmm}`;
+  const hhmm = `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`;
+  const source = { local: '本机', feishu: '飞书' }[ev.source] ||
+    ev.source || '本机';
+  return `来源 ${source} · 更新于 ${hhmm}`;
 }
 
 function buildTodoMetaLines(td, state) {
@@ -132,8 +154,6 @@ function actionBtn(label, attr, extraCls) {
 
 function buildEventActionsHtml() {
   return actionBtn('改时间', 'data-detail-action="time"') +
-    actionBtn('改提醒', 'data-detail-action="reminder"') +
-    actionBtn('改标题', 'data-detail-action="title"') +
     actionBtn('编辑', 'data-detail-action="edit"') +
     actionBtn('删除', 'data-detail-action="delete"', 'danger');
 }
@@ -225,9 +245,10 @@ function buildSummaryBlockHtml(kind, item) {
   return `<div class="detail-line detail-summary">${escapeHtml(summary)}</div>${copyBtn}`;
 }
 
-function buildDetailBodyHtml(kind, item, state) {
+function buildDetailBodyHtml(kind, item, state, ui) {
+  const nowMs = ui?.nowMs ?? state.nowMs ?? Date.now();
   const lines = kind === 'event'
-    ? buildEventMetaLines(item, state)
+    ? buildEventMetaLines(item, state, nowMs)
     : buildTodoMetaLines(item, state);
   const origin = kind === 'event' ? describeSyncOriginLine(item) : '';
   if (origin) {
@@ -236,24 +257,16 @@ function buildDetailBodyHtml(kind, item, state) {
   const locHtml = kind === 'event' ? buildLocationLineHtml(item.location) : '';
   const tagsHtml = kind === 'todo' ? buildTodoTagsHtml(item) : '';
   const tagsLine = tagsHtml ? `<div class="detail-line">${tagsHtml}</div>` : '';
-  let dotCls = '';
-  if (item.assignee === '@me' || item.reminder_policy === 'alarm') {
-    dotCls = 'alarm';
-  } else if (item.last_delivery_status === 'COMPLETED') {
-    dotCls = 'ok';
-  }
-  const legend = `<div class="detail-line detail-legend">` +
-    `${escapeHtml(describeDotLegend(dotCls))}</div>`;
   return lines.map((line) => (
     `<div class="detail-line">${escapeHtml(line)}</div>`
-  )).join('') + legend + tagsLine + locHtml + buildSummaryBlockHtml(kind, item);
+  )).join('') + tagsLine + locHtml + buildSummaryBlockHtml(kind, item);
 }
 
 export function buildItemDetailHtml(kind, item, state, ui) {
   const idKey = kind === 'event' ? 'event_id' : 'todo_id';
   const id = escapeHtml(item[idKey]);
   const itemKey = `${kind}:${item[idKey]}`;
-  const metaHtml = buildDetailBodyHtml(kind, item, state);
+  const metaHtml = buildDetailBodyHtml(kind, item, state, ui);
   const busy = ui?.inlineEdit?.key === itemKey ||
     ui?.pendingConfirm?.key === itemKey;
   const actions = kind === 'event'
