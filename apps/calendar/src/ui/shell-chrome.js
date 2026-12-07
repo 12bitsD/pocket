@@ -46,9 +46,24 @@ function setTextCached(el, cache, key, text) {
   el.textContent = text;
 }
 
+function bindSystemThemeChange(ui, mq) {
+  if (!mq?.addEventListener || ui.chromeCache.themeMqBound) {
+    return;
+  }
+  ui.chromeCache.themeMqBound = true;
+  mq.addEventListener('change', (ev) => {
+    const pref = ui.chromeCache.themePref || 'auto';
+    if (pref === 'auto') {
+      ui.doc.body.dataset.theme = ev.matches ? 'black' : 'white';
+    }
+  });
+}
+
 function syncThemeChrome(ui, state) {
   const win = ui.doc?.defaultView;
   const mq = win?.matchMedia?.('(prefers-color-scheme: dark)');
+  ui.chromeCache.themePref = state.theme;
+  bindSystemThemeChange(ui, mq);
   const theme = resolveEffectiveTheme(state.theme, Boolean(mq?.matches));
   ui.doc.body.dataset.theme = theme;
   if (ui.chromeCache.theme !== theme) {

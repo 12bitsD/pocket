@@ -2037,10 +2037,8 @@ button[aria-busy="true"]::after {
   font-family: var(--mono);
   font-size: 11px;
   color: var(--ink-2);
-  padding: 8px 12px;
-  border: 1px solid var(--line-hair);
-  border-radius: 8px;
-  background: var(--card);
+  padding: 2px 2px 0;
+  background: transparent;
 }
 .space-host { color: var(--ink); font-weight: 500; }
 .settings-group-head { margin-block-end: 2px; }
@@ -2465,6 +2463,9 @@ legend { font-size: 12px; }
 }
 .route-seg-btn {
   min-block-size: 26px;
+  max-inline-size: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 9px;
   border-radius: 5px;
   font-family: var(--sans);
@@ -2934,13 +2935,28 @@ body[data-theme="black"] .route-tag-btn.me { color: #f07158; }
 .mini-dur .ui-icon { inline-size: 12px; block-size: 12px; vertical-align: 0; }
 .mini-days {
   display: flex;
-  gap: 14px;
+  flex-wrap: wrap;
+  column-gap: 14px;
+  row-gap: 2px;
   font-family: var(--sans);
   font-size: 11.5px;
   color: var(--ink-3);
   margin-block-start: -4px;
 }
-.mini-days button { color: inherit; padding: 2px 0; }
+.mini-days button {
+  color: inherit;
+  min-block-size: 32px;
+  padding: 4px 2px;
+  position: relative;
+}
+.mini-days button::before {
+  content: "";
+  position: absolute;
+  inset: -6px -4px;
+}
+.mini-title-row:focus-within {
+  border-block-end-color: var(--ink);
+}
 .mini-days button.on { color: var(--ink); font-weight: 600; }
 .qc-done { color: var(--ink); font-weight: 500; }
 .mini-foot {
@@ -3149,5 +3165,34 @@ body[data-theme="black"] .route-tag-btn.me { color: #f07158; }
     border-block-start: 1px solid var(--rule);
     border-radius: 0;
     box-shadow: 0 -6px 16px rgba(26, 24, 20, 0.03);
+  }
+}
+
+input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+mark {
+  background: var(--vermilion-wash);
+  color: inherit;
+  border-radius: 2px;
+  padding-inline: 1px;
+}
+@media (pointer: coarse) {
+  .kbd-hint,
+  .more-menu-item kbd,
+  .nav-item kbd { display: none; }
+}
+@media (max-width: 380px) {
+  .settings-group .row.compact {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .settings-group .compact-seg {
+    inline-size: 100%;
+  }
+  .settings-group .compact-seg button {
+    flex: 1;
   }
 }

@@ -158,11 +158,11 @@ export function renderSettingsView(state, uiPrefs) {
   const heroBody = connected
     ? buildConnectedCloudBody(state)
     : `<div class="stack-sm fold-body">${buildCloudLinkFormHtml(state)}</div>`;
-  const cloudOpen = openFolds?.has('cloud') ? 'open' : '';
+  const cloudOpen = openFolds?.has('cloud') ? ' open' : '';
   return `<div class="foreground-stack">
     ${buildSpaceSummaryHtml(state)}
     <article class="hero">
-      <details class="fold hero-fold" data-fold-id="cloud" ${cloudOpen}>
+      <details class="fold hero-fold" data-fold-id="cloud"${cloudOpen}>
         <summary>
           <span class="t-minus">云端同步</span>
           ${buildConnectionBadge(state)}

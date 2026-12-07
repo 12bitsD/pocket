@@ -134,6 +134,19 @@ function buildTodoHit(td, q) {
   };
 }
 
+function compareSearchHits(todayIso) {
+  return (a, b) => {
+    const da = a.dateIso || '9999-12-31';
+    const db = b.dateIso || '9999-12-31';
+    const aUpcoming = da >= todayIso;
+    const bUpcoming = db >= todayIso;
+    if (aUpcoming !== bUpcoming) {
+      return aUpcoming ? -1 : 1;
+    }
+    return aUpcoming ? da.localeCompare(db) : db.localeCompare(da);
+  };
+}
+
 export function searchScheduleItems(state, query) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) {
@@ -146,7 +159,7 @@ export function searchScheduleItems(state, query) {
     .map((td) => buildTodoHit(td, q))
     .filter(Boolean);
   return [...evHits, ...tdHits]
-    .sort((a, b) => (b.dateIso || '9999').localeCompare(a.dateIso || '9999'))
+    .sort(compareSearchHits(state.todayIso || ''))
     .slice(0, 50);
 }
 

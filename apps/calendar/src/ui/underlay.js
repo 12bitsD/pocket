@@ -99,7 +99,7 @@ export function buildTopbarMeta(state) {
     month: monthSub,
     todo: `${summary.openCount} 待办 · ${summary.cycleCount} 唤醒`,
     settings: '',
-    search: '标题 / 地点 / #标签',
+    search: '',
     components: '纸墨设计系统走查'
   };
   const [title] = PAGE_META[page] || PAGE_META.agenda;

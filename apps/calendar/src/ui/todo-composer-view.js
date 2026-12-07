@@ -64,6 +64,10 @@ function buildComposerWhenPanelHtml(composer) {
 
 function buildAgentRouteMenuHtml(state, composer, agentMenuOpen) {
   const activeAgents = state.agents.filter((ag) => ag.active !== false);
+  if (activeAgents.length === 0) {
+    return '<button class="route-seg-btn" type="button" ' +
+      'data-open-agent>@agent</button>';
+  }
   const isAgent = isAgentAssignee(composer.target);
   const agentLabel = isAgent ? escapeHtml(composer.target) : '@agent';
   const open = Boolean(agentMenuOpen) && activeAgents.length > 0;
@@ -141,7 +145,7 @@ export function buildComposerHtml(state, composer, uiPrefs) {
     ? `<div class="composer-hint" role="status">${escapeHtml(error)}</div>`
     : '';
   return `<form class="composer-card ${expanded ? '' : 'collapsed'}" ` +
-    'id="quick-todo-form">' +
+    'id="quick-todo-form" novalidate>' +
     `<div class="composer-top">
       <span class="composer-plus" aria-hidden="true">${PLUS_ICON}</span>
       <input class="composer-input" id="quick-todo-input" enterkeyhint="done"
