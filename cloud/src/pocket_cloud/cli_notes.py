@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 
 from .cli_notes_collab import (
@@ -6,12 +5,18 @@ from .cli_notes_collab import (
     _load_json_or_yaml,
     add_collab_note_parsers,
     read_push_dir,
+    read_text_file,
+    update_pull_meta,
     write_pull_dir,
 )
 from .errors import CliError
+from .notes_blocks import markdown_to_blocks
+from .notes_dsl import compile_whiteboard_dsl
 
 FLAG_MESSAGE = "--message"
 FLAG_AUTHOR = "--author"
+FLAG_PROPOSE = "--propose"
+RPC_PROPOSAL_CREATE = "proposal.create"
 
 
 def add_notes_parsers(groups, json_parent) -> None:
@@ -75,6 +80,7 @@ def _add_write_parsers(note, json_parent) -> None:
     ap.add_argument("--width", default="wide")
     ap.add_argument("--summary", default="")
     ap.add_argument("--section", default=None)
+    ap.add_argument(FLAG_PROPOSE, action="store_true")
     ap.add_argument("-m", FLAG_MESSAGE, default="Append content")
     ap.add_argument(FLAG_AUTHOR, default=None)
     ap.set_defaults(handler=handle_note_append)
@@ -83,7 +89,7 @@ def _add_write_parsers(note, json_parent) -> None:
     pt.add_argument("ref")
     pt.add_argument("--ops-file", dest="ops_file", required=True)
     pt.add_argument("--base-commit", dest="base_commit", default=None)
-    pt.add_argument("--propose", action="store_true")
+    pt.add_argument(FLAG_PROPOSE, action="store_true")
     pt.add_argument("-m", FLAG_MESSAGE, default="Patch document")
     pt.add_argument(FLAG_AUTHOR, default=None)
     pt.set_defaults(handler=handle_note_patch)
@@ -97,7 +103,7 @@ def _add_git_parsers(note, json_parent) -> None:
 
     ps = note.add_parser("push", parents=[json_parent])
     ps.add_argument("dir_path")
-    ps.add_argument("--propose", action="store_true")
+    ps.add_argument(FLAG_PROPOSE, action="store_true")
     ps.add_argument("-m", FLAG_MESSAGE, default="Push local edits")
     ps.add_argument(FLAG_AUTHOR, default=None)
     ps.set_defaults(handler=handle_note_push)
@@ -168,14 +174,54 @@ async def handle_note_create(args, rt) -> dict:
         author=_author(rt, args.author),
     )
     if args.from_file:
-        params["markdown"] = Path(args.from_file).read_text(encoding="utf-8")
+        params["markdown"] = read_text_file(args.from_file)
     if args.link_event:
         params["link_event_id"] = args.link_event
     return await rt.rpc.call("note.create", params, rt.new_request_id())
 
 
+def _append_blocks_for_proposal(args) -> list[dict]:
+    if args.html_file:
+        return [
+            dict(
+                kind="html_canvas",
+                width=args.width,
+                summary=args.summary,
+                content=read_text_file(args.html_file),
+                props=dict(title=args.title or "HTML 画板"),
+            )
+        ]
+    if args.board_dsl:
+        scene = compile_whiteboard_dsl(_load_json_or_yaml(args.board_dsl))
+        return [
+            dict(
+                kind="whiteboard",
+                width=args.width,
+                summary=args.summary or "Whiteboard diagram",
+                content=scene,
+                props=dict(title=args.title or "白板"),
+            )
+        ]
+    if args.text:
+        return markdown_to_blocks(args.text)
+    raise CliError("Provide text, --html <file>, or --board-dsl <file>")
+
+
 async def handle_note_append(args, rt) -> dict:
-    params: dict = dict(
+    if args.propose:
+        op: dict = dict(op="append", blocks=_append_blocks_for_proposal(args))
+        if args.section:
+            op["section"] = args.section
+        params = dict(
+            ref=args.ref,
+            ops=[op],
+            message=args.message,
+            author=_author(rt, args.author),
+        )
+        return await rt.rpc.call(
+            RPC_PROPOSAL_CREATE, params, rt.new_request_id()
+        )
+    params = dict(
         ref=args.ref,
         message=args.message,
         author=_author(rt, args.author),
@@ -187,7 +233,7 @@ async def handle_note_append(args, rt) -> dict:
     if args.section:
         params["section"] = args.section
     if args.html_file:
-        params["html"] = Path(args.html_file).read_text(encoding="utf-8")
+        params["html"] = read_text_file(args.html_file)
     elif args.board_dsl:
         params["whiteboard_dsl"] = _load_json_or_yaml(args.board_dsl)
     elif args.text:
@@ -198,7 +244,7 @@ async def handle_note_append(args, rt) -> dict:
 
 
 async def handle_note_patch(args, rt) -> dict:
-    raw = json.loads(Path(args.ops_file).read_text(encoding="utf-8"))
+    raw = _load_json_or_yaml(args.ops_file, allow_list=True)
     ops = raw["ops"] if isinstance(raw, dict) and "ops" in raw else raw
     params: dict = dict(
         ref=args.ref,
@@ -208,7 +254,7 @@ async def handle_note_patch(args, rt) -> dict:
     )
     if args.base_commit:
         params["base_commit_id"] = args.base_commit
-    method = "proposal.create" if args.propose else "note.patch"
+    method = RPC_PROPOSAL_CREATE if args.propose else "note.patch"
     return await rt.rpc.call(method, params, rt.new_request_id())
 
 
@@ -218,24 +264,49 @@ async def handle_note_pull(args, rt) -> dict:
 
 
 async def handle_note_push(args, rt) -> dict:
-    meta, blocks = read_push_dir(Path(args.dir_path))
+    src_dir = Path(args.dir_path)
+    meta, blocks = read_push_dir(src_dir)
+    ref = meta.get("ref") or meta["note_id"]
     if args.propose:
-        ops = [dict(op="replace", block_id=b["id"], block=b) for b in blocks]
         params = dict(
-            ref=meta["note_id"],
-            ops=ops,
+            ref=ref,
+            blocks=blocks,
             message=args.message,
             author=_author(rt, args.author),
         )
-        return await rt.rpc.call("proposal.create", params, rt.new_request_id())
-    params = dict(
-        ref=meta["note_id"],
-        blocks=blocks,
-        base_commit_id=meta.get("base_commit_id"),
-        message=args.message,
-        author=_author(rt, args.author),
+        return await rt.rpc.call(
+            RPC_PROPOSAL_CREATE, params, rt.new_request_id()
+        )
+    if meta.get("base_commit_id") is None and meta.get("ref"):
+        res = await rt.rpc.call(
+            "note.append",
+            dict(
+                ref=ref,
+                blocks=blocks,
+                message=args.message,
+                author=_author(rt, args.author),
+            ),
+            rt.new_request_id(),
+        )
+    else:
+        res = await rt.rpc.call(
+            "note.patch",
+            dict(
+                ref=ref,
+                blocks=blocks,
+                base_commit_id=meta.get("base_commit_id"),
+                message=args.message,
+                author=_author(rt, args.author),
+            ),
+            rt.new_request_id(),
+        )
+    pushed_note = res.get("note") or dict()
+    update_pull_meta(
+        src_dir,
+        note_id=pushed_note.get("note_id") or meta["note_id"],
+        commit_id=res.get("commit_id"),
     )
-    return await rt.rpc.call("note.patch", params, rt.new_request_id())
+    return res
 
 
 async def handle_note_log(args, rt) -> dict:

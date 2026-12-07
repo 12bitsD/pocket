@@ -18,6 +18,7 @@ body[data-note-theme="linen"] {
   --pine: #2d6a4f;
   --pine-wash: rgba(45, 106, 79, 0.1);
   --code-bg: #efeadf;
+  --backdrop: rgba(20, 18, 15, 0.34);
   --serif: "Iowan Old Style", "Songti SC", "Noto Serif CJK SC", Georgia, serif;
   --note-measure: 66ch;
   --note-leading: 1.78;
@@ -42,6 +43,8 @@ body[data-note-theme="charcoal"] {
   --pine: #529975;
   --pine-wash: rgba(82, 153, 117, 0.16);
   --code-bg: #24221f;
+  --backdrop: rgba(0, 0, 0, 0.52);
+  --elev-2: 0 8px 24px rgba(0, 0, 0, 0.42);
   color-scheme: dark;
 }
 
@@ -96,6 +99,8 @@ body[data-note-theme="sepia-dark"] {
   --pine: #60a380;
   --pine-wash: rgba(96, 163, 128, 0.15);
   --code-bg: #292420;
+  --backdrop: rgba(0, 0, 0, 0.52);
+  --elev-2: 0 8px 24px rgba(0, 0, 0, 0.42);
   color-scheme: dark;
 }
 
@@ -128,10 +133,11 @@ body[data-note-font="sans"] { --note-body-font: var(--sans); }
 body[data-note-font="serif"] { --note-body-font: var(--serif); }
 body[data-note-size="sm"] { --note-size: 15px; }
 body[data-note-size="md"] { --note-size: 16.5px; }
-body[data-note-size="lg"] { --note-size: 18px; }
+body[data-note-size="lg"] { --note-size: 17.5px; }
 body[data-note-measure="narrow"] { --note-measure: 60ch; }
+body[data-note-measure="paper"] { --note-measure: 64ch; }
 body[data-note-measure="balanced"] { --note-measure: 68ch; }
-body[data-note-measure="wide"] { --note-measure: 76ch; }
+body[data-note-measure="wide"] { --note-measure: 74ch; }
 
 /* Auto Academic Section Numbering (Paper Preset or Toggle) ----------------- */
 .note-article[data-numbered="on"] {
@@ -144,6 +150,7 @@ body[data-note-measure="wide"] { --note-measure: 76ch; }
 .note-article[data-numbered="on"] .blk-h1::before {
   content: counter(sec-h1) ". ";
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 400;
   color: var(--ink-3);
   font-size: 0.82em;
@@ -156,6 +163,7 @@ body[data-note-measure="wide"] { --note-measure: 76ch; }
 .note-article[data-numbered="on"] .blk-h2::before {
   content: counter(sec-h1) "." counter(sec-h2) " ";
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 400;
   color: var(--ink-3);
   font-size: 0.8em;
@@ -167,6 +175,7 @@ body[data-note-measure="wide"] { --note-measure: 76ch; }
 .note-article[data-numbered="on"] .blk-h3::before {
   content: counter(sec-h1) "." counter(sec-h2) "." counter(sec-h3) " ";
   font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
   font-weight: 400;
   color: var(--ink-3);
   font-size: 0.78em;
@@ -176,8 +185,18 @@ body[data-note-measure="wide"] { --note-measure: 76ch; }
 /* Multi-Template Print / PDF Export Rules ---------------------------------- */
 @media print {
   @page { margin: 18mm 16mm; }
+  @page artboard { size: landscape; margin: 10mm; }
   body[data-pdf-template="artboard"] {
-    @page { size: landscape; margin: 10mm; }
+    page: artboard;
+  }
+  .notes-shell,
+  .notes-workspace {
+    display: block !important;
+    max-width: none !important;
+  }
+  .note-stage {
+    padding: 0 !important;
+    width: 100% !important;
   }
   .notes-topbar,
   .notes-sidebar,

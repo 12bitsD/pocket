@@ -2,9 +2,11 @@
 """Package a distributable pocket CLI with a baked-in default server URL."""
 
 import argparse
+import json
 from pathlib import Path
 import shutil
 import tempfile
+from urllib.parse import urlsplit
 import zipapp
 
 CLI_MODULES = (
@@ -12,8 +14,10 @@ CLI_MODULES = (
     "cli.py",
     "cli_commands.py",
     "cli_defaults.py",
+    "cli_http.py",
     "cli_notes.py",
     "cli_notes_collab.py",
+    "cli_notes_sync.py",
     "cli_profile.py",
     "cli_skill.py",
     "cli_sync.py",
@@ -31,9 +35,15 @@ CLI_MODULES = (
 
 def bake_defaults(target_file: Path, server_url: str) -> None:
     clean = server_url.strip().rstrip("/")
+    parsed = urlsplit(clean)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Invalid server URL (expected http/https): {clean}")
     text = target_file.read_text(encoding="utf-8")
+    marker = 'BAKED_SERVER_URL = ""'
+    if marker not in text:
+        raise RuntimeError(f"Marker missing in {target_file}")
     updated = text.replace(
-        'BAKED_SERVER_URL = ""', f'BAKED_SERVER_URL = "{clean}"', 1
+        marker, f"BAKED_SERVER_URL = {json.dumps(clean)}", 1
     )
     target_file.write_text(updated, encoding="utf-8")
 
@@ -47,13 +57,13 @@ def build_zipapp(*, root_dir: Path, server_url: str, output: Path) -> Path:
         pkg_dir.mkdir(parents=True)
         for name in CLI_MODULES:
             src = src_pkg / name
-            if src.is_file():
-                shutil.copy2(src, pkg_dir / name)
+            if not src.is_file():
+                raise FileNotFoundError(f"Missing CLI module: {src}")
+            shutil.copy2(src, pkg_dir / name)
         bake_defaults(pkg_dir / "cli_defaults.py", server_url)
-        if skill_src.is_file():
-            dst_skill = stage / "skills" / "pocket" / "SKILL.md"
-            dst_skill.parent.mkdir(parents=True)
-            shutil.copy2(skill_src, dst_skill)
+        if not skill_src.is_file():
+            raise FileNotFoundError(f"Missing skill file: {skill_src}")
+        shutil.copy2(skill_src, pkg_dir / "SKILL.md")
         output.parent.mkdir(parents=True, exist_ok=True)
         zipapp.create_archive(
             stage,

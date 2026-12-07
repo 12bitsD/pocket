@@ -1,16 +1,24 @@
-from pathlib import Path
+from types import MappingProxyType
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
+from .app_releases import require_bearer_or_namespace
 from .errors import RpcError
 from .namespace import normalize_namespace
+from .notes_assets import resolve_safe_asset_path, safe_download_mime
 from .notes_dsl import AGENT_GUIDE_MARKDOWN
 from .rpc import dispatch
 
 MD_MIME = "text/markdown; charset=utf-8"
 COMMENTS_SUFFIX = "/comments"
+ASSET_SECURITY_HEADERS = MappingProxyType(
+    {
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+    }
+)
 
 
 def _prefers_markdown(request: Request) -> bool:
@@ -31,8 +39,10 @@ def _auth(request: Request) -> str | None:
     return request.headers.get("authorization")
 
 
-def _source(request: Request) -> str:
-    if request.headers.get("x-pocket-author", "").strip().startswith("@"):
+def _source(request: Request, params: dict | None = None) -> str:
+    hdr = request.headers.get("x-pocket-author", "").strip()
+    body_author = str((params or dict()).get("author") or "").strip()
+    if hdr.startswith("@") or body_author.startswith("@"):
         return "agent"
     return "web"
 
@@ -48,6 +58,16 @@ def _attach_headers(request: Request, params: dict) -> dict:
     return out
 
 
+async def _parse_json_dict(request: Request) -> dict:
+    try:
+        parsed = await request.json()
+    except ValueError as exc:
+        raise RpcError(400, "INVALID_JSON", "Invalid JSON body") from exc
+    if not isinstance(parsed, dict):
+        raise RpcError(422, "INVALID_PARAMS", "Body must be a JSON object")
+    return parsed
+
+
 async def _call_rpc(
     app: FastAPI,
     request: Request,
@@ -56,9 +76,8 @@ async def _call_rpc(
     *,
     write: bool = False,
 ) -> dict:
-    body: dict = dict(
-        params=_attach_headers(request, params), source=_source(request)
-    )
+    merged = _attach_headers(request, params)
+    body: dict = dict(params=merged, source=_source(request, merged))
     if write:
         body["request_id"] = _req_id(request)
     res = await dispatch(
@@ -74,18 +93,18 @@ async def _call_rpc(
 async def _parse_append_body(request: Request) -> dict:
     ctype = (request.headers.get("content-type") or "").lower()
     if ctype.startswith("text/html"):
-        raw = (await request.body()).decode("utf-8")
+        try:
+            raw = (await request.body()).decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise RpcError(400, "INVALID_ENCODING", "UTF-8 required") from exc
         return dict(html=raw, width="wide", summary="HTML canvas")
     if ctype.startswith("text/markdown") or ctype.startswith("text/plain"):
-        raw = (await request.body()).decode("utf-8")
+        try:
+            raw = (await request.body()).decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise RpcError(400, "INVALID_ENCODING", "UTF-8 required") from exc
         return dict(markdown=raw)
-    try:
-        parsed = await request.json()
-    except ValueError as exc:
-        raise RpcError(400, "INVALID_JSON", "Invalid request body") from exc
-    if not isinstance(parsed, dict):
-        raise RpcError(422, "INVALID_PARAMS", "Body must be a JSON object")
-    return parsed
+    return await _parse_json_dict(request)
 
 
 def _format_context_markdown(ctx_data: dict) -> str:
@@ -179,7 +198,7 @@ def _register_note_doc_routes(app: FastAPI) -> None:
                 payload = (
                     await _parse_append_body(request)
                     if is_append
-                    else await request.json()
+                    else await _parse_json_dict(request)
                 )
                 payload["ref"] = ref.removesuffix(suffix)
                 data = await _call_rpc(
@@ -197,7 +216,7 @@ def _register_note_doc_routes(app: FastAPI) -> None:
 def _register_collab_asset_routes(app: FastAPI) -> None:
     @app.post("/v1/comments/{comment_id}/reply")
     async def http_reply_comment(comment_id: str, request: Request):
-        payload = await request.json()
+        payload = await _parse_json_dict(request)
         payload["comment_id"] = comment_id
         data = await _call_rpc(
             app, request, "comment.reply", payload, write=True
@@ -206,9 +225,16 @@ def _register_collab_asset_routes(app: FastAPI) -> None:
 
     @app.get("/v1/assets/{asset_id}")
     async def http_get_asset(asset_id: str, request: Request):
-        ns = _ns(request)
-        pool = app.state.ctx.pool
-        async with pool.connection() as conn:
+        ctx = app.state.ctx
+        identity = await require_bearer_or_namespace(
+            ctx, _auth(request), request.headers.get("x-pocket-namespace")
+        )
+        if "*" not in identity.scopes and "note.read" not in identity.scopes:
+            raise RpcError(
+                403, "FORBIDDEN", "Missing required scope: note.read"
+            )
+        ns = identity.namespace
+        async with ctx.pool.connection() as conn:
             cursor = await conn.execute(
                 """
                 SELECT mime_type, filename, storage_path FROM note_assets
@@ -217,10 +243,18 @@ def _register_collab_asset_routes(app: FastAPI) -> None:
                 (ns, asset_id),
             )
             row = await cursor.fetchone()
-        if row is None or not Path(row[2]).is_file():
+        safe_path = (
+            resolve_safe_asset_path(ctx, namespace=ns, storage_path=row[2])
+            if row is not None
+            else None
+        )
+        if safe_path is None:
             raise RpcError(404, "ASSET_NOT_FOUND", "Asset not found")
         return FileResponse(
-            path=row[2], media_type=row[0], filename=row[1] or asset_id
+            path=safe_path,
+            media_type=safe_download_mime(row[0]),
+            filename=row[1] or asset_id,
+            headers=dict(ASSET_SECURITY_HEADERS),
         )
 
 

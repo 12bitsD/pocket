@@ -1,10 +1,9 @@
+from .notes_assets import transcribe_asset, upload_asset
 from .notes_comments import (
     add_comment,
     list_comments,
     reply_comment,
     resolve_comment,
-    transcribe_asset,
-    upload_asset,
 )
 from .notes_git_svc import (
     diff_note_commits,

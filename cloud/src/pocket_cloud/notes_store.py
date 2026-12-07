@@ -1,12 +1,12 @@
 from dataclasses import dataclass
 from datetime import date, timedelta
-from types import MappingProxyType
 from uuid import uuid4
 
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .errors import RpcError
+from .notes_auth import check_note_acl, enforce_write_policy
 from .notes_blocks import (
     BLOB_BLOCK_KINDS,
     BLOB_KIND_MAP,
@@ -15,9 +15,22 @@ from .notes_blocks import (
 from .notes_views import extract_search_text
 from .sync_log import log_upsert
 
-PERM_RANK = MappingProxyType(
-    {"read": 1, "append": 2, "propose": 3, "write": 4}
-)
+__all__ = [
+    "CommitRequest",
+    "check_note_acl",
+    "commit_note_blocks",
+    "dehydrate_blocks",
+    "enforce_write_policy",
+    "ensure_daily_record",
+    "fetch_commit_blocks",
+    "fetch_note_by_ref",
+    "hydrate_blocks",
+    "lock_note_for_update",
+    "parse_semantic_date",
+    "serialize_note_row",
+    "store_blob",
+]
+
 ISO_DATE_LEN = 10
 
 
@@ -169,6 +182,22 @@ async def fetch_note_by_ref(
     return serialize_note_row(row) if row is not None else None
 
 
+async def lock_note_for_update(tx, *, namespace: str, note_id: str) -> dict:
+    async with tx.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            SELECT * FROM notes
+            WHERE namespace = %s AND note_id = %s AND deleted_at IS NULL
+            FOR UPDATE
+            """,
+            (namespace, note_id),
+        )
+        row = await cur.fetchone()
+    if row is None:
+        raise RpcError(404, "NOTE_NOT_FOUND", f"Note not found: {note_id}")
+    return serialize_note_row(row)
+
+
 async def ensure_daily_record(
     tx, namespace: str, anchor: date, now
 ) -> dict:
@@ -180,15 +209,25 @@ async def ensure_daily_record(
     note_id = f"rec_{anchor.strftime('%Y%m%d')}_{uuid4().hex[:4]}"
     title = f"{anchor.isoformat()} Record"
     commit_id = f"cmt_{uuid4().hex[:12]}"
-    await tx.execute(
-        """
-        INSERT INTO notes (
-            namespace, note_id, kind, title, anchor_date,
-            head_commit_id, write_policy, created_at, updated_at
-        ) VALUES (%s, %s, 'record', %s, %s, %s, 'direct', %s, %s)
-        """,
-        (namespace, note_id, title, anchor, commit_id, now, now),
-    )
+    async with tx.cursor(row_factory=dict_row) as cur:
+        await cur.execute(
+            """
+            INSERT INTO notes (
+                namespace, note_id, kind, title, anchor_date,
+                head_commit_id, write_policy, created_at, updated_at
+            ) VALUES (%s, %s, 'record', %s, %s, %s, 'direct', %s, %s)
+            ON CONFLICT (namespace, anchor_date)
+                WHERE kind = 'record' AND deleted_at IS NULL
+            DO NOTHING
+            RETURNING *
+            """,
+            (namespace, note_id, title, anchor, commit_id, now, now),
+        )
+        inserted = await cur.fetchone()
+    if inserted is None:
+        return await fetch_note_by_ref(
+            tx, namespace=namespace, ref=anchor.isoformat(), today=anchor
+        )
     await tx.execute(
         """
         INSERT INTO note_commits (
@@ -199,85 +238,56 @@ async def ensure_daily_record(
         """,
         (namespace, commit_id, note_id, now),
     )
-    return await fetch_note_by_ref(
-        tx, namespace=namespace, ref=note_id, today=anchor
+    created = serialize_note_row(inserted)
+    await log_upsert(
+        tx, namespace=namespace, entity_type="note", snapshot=created
     )
+    return created
 
 
 async def fetch_commit_blocks(
-    conn, namespace: str, commit_id: str | None
+    conn,
+    namespace: str,
+    commit_id: str | None,
+    *,
+    note_id: str | None = None,
+    strict: bool = False,
 ) -> list[dict]:
     if not commit_id:
+        if strict:
+            raise RpcError(404, "COMMIT_NOT_FOUND", "Commit not found")
         return []
-    cursor = await conn.execute(
-        """
-        SELECT blocks_tree FROM note_commits
-        WHERE namespace = %s AND commit_id = %s
-        """,
-        (namespace, commit_id),
-    )
-    row = await cursor.fetchone()
-    return list(row[0]) if row is not None and row[0] else []
-
-
-def _acl_matches_note(row: dict, note: dict) -> bool:
-    scope = row["scope_kind"]
-    val = row["scope_value"]
-    if scope == "all":
-        return True
-    if scope == "note":
-        return val == note["note_id"] or val == note.get("slug")
-    if scope == "collection":
-        return bool(val) and val == note.get("collection")
-    if scope == "tag":
-        return val in (note.get("tags") or [])
-    return False
-
-
-async def check_note_acl(
-    conn, identity, note: dict, required_perm: str
-) -> None:
-    if "*" in identity.scopes:
-        return
-    agent_id = identity.label
-    cursor = await conn.execute(
-        """
-        SELECT scope_kind, scope_value, permission FROM note_acl
-        WHERE namespace = %s AND agent_id = %s
-        """,
-        (identity.namespace, agent_id),
-    )
-    rows = await cursor.fetchall()
-    if not rows:
-        return
-    need = PERM_RANK[required_perm]
-    for scope_kind, scope_value, perm in rows:
-        rule = dict(scope_kind=scope_kind, scope_value=scope_value)
-        if _acl_matches_note(rule, note) and PERM_RANK.get(perm, 0) >= need:
-            return
-    raise RpcError(
-        403,
-        "NOTE_ACL_DENIED",
-        f"Agent {agent_id} lacks '{required_perm}' permission on this note",
-        hint="Ask the owner to grant access via note.acl.set.",
-    )
-
-
-def enforce_write_policy(identity, note: dict) -> None:
-    policy = note.get("write_policy", "direct")
-    if identity.source != "agent" and "*" in identity.scopes:
-        return
-    if policy in ("review", "locked"):
-        raise RpcError(
-            403,
-            "DOC_LOCKED",
-            f"Document write_policy is '{policy}'; direct commits disabled.",
-            hint="Re-run with --propose or POST /v1/notes/{ref}/proposals.",
+    if note_id is not None:
+        cursor = await conn.execute(
+            """
+            SELECT blocks_tree FROM note_commits
+            WHERE namespace = %s AND note_id = %s AND commit_id = %s
+            """,
+            (namespace, note_id, commit_id),
         )
+    else:
+        cursor = await conn.execute(
+            """
+            SELECT blocks_tree FROM note_commits
+            WHERE namespace = %s AND commit_id = %s
+            """,
+            (namespace, commit_id),
+        )
+    row = await cursor.fetchone()
+    if row is None:
+        if strict:
+            raise RpcError(
+                404, "COMMIT_NOT_FOUND", f"Commit not found: {commit_id}"
+            )
+        return []
+    return list(row[0]) if row[0] else []
 
 
 async def commit_note_blocks(tx, req: CommitRequest, now) -> tuple[dict, str]:
-    head = req.note.get("head_commit_id")
+    locked = await lock_note_for_update(
+        tx, namespace=req.namespace, note_id=req.note["note_id"]
+    )
+    head = locked.get("head_commit_id")
     conflict = req.base_commit_id and req.base_commit_id != head
     if conflict and not req.allow_rebase:
         raise RpcError(
@@ -298,7 +308,7 @@ async def commit_note_blocks(tx, req: CommitRequest, now) -> tuple[dict, str]:
         (
             req.namespace,
             commit_id,
-            req.note["note_id"],
+            locked["note_id"],
             head,
             req.author,
             req.source,
@@ -308,7 +318,7 @@ async def commit_note_blocks(tx, req: CommitRequest, now) -> tuple[dict, str]:
             now,
         ),
     )
-    search_text = extract_search_text(req.note, stored)
+    search_text = extract_search_text(locked, stored)
     async with tx.cursor(row_factory=dict_row) as cur:
         await cur.execute(
             """
@@ -317,10 +327,10 @@ async def commit_note_blocks(tx, req: CommitRequest, now) -> tuple[dict, str]:
                 search_text = %s,
                 revision = revision + 1,
                 updated_at = %s
-            WHERE namespace = %s AND note_id = %s
+            WHERE namespace = %s AND note_id = %s AND deleted_at IS NULL
             RETURNING *
             """,
-            (commit_id, search_text, now, req.namespace, req.note["note_id"]),
+            (commit_id, search_text, now, req.namespace, locked["note_id"]),
         )
         updated = serialize_note_row(await cur.fetchone())
     await log_upsert(

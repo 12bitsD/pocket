@@ -33,23 +33,93 @@ export function uid(prefix) {
   return `${prefix}_${rand}`;
 }
 
-export function renderInlineMarkdown(raw) {
-  let out = escapeHtml(raw);
-  out = out.replace(
-    /`([^`]+)`/g,
-    (_, code) => `<code class="inline-code">${code}</code>`
+const VALID_WIDTHS = new Set(['body', 'outset', 'wide']);
+
+const GREEK = Object.freeze({
+  alpha: 'α',
+  beta: 'β',
+  gamma: 'γ',
+  delta: 'δ',
+  Delta: 'Δ',
+  epsilon: 'ε',
+  theta: 'θ',
+  lambda: 'λ',
+  mu: 'μ',
+  pi: 'π',
+  sigma: 'σ',
+  tau: 'τ',
+  phi: 'φ',
+  omega: 'ω',
+  Omega: 'Ω',
+  sum: '∑',
+  prod: '∏',
+  int: '∫',
+  infty: '∞',
+  approx: '≈',
+  neq: '≠',
+  le: '≤',
+  ge: '≥',
+  in: '∈',
+  to: '→',
+  mapsto: '↦',
+  times: '×',
+  cdot: '·',
+  pm: '±'
+});
+
+export function safeWidth(raw, fallback = 'body') {
+  return VALID_WIDTHS.has(raw) ? raw : fallback;
+}
+
+function formatLatexTokens(escapedExpr) {
+  let out = escapedExpr.replace(/\\([a-zA-Z]+)(?![a-zA-Z])/g, (full, cmd) =>
+    Object.prototype.hasOwnProperty.call(GREEK, cmd) ? GREEK[cmd] : full
   );
   out = out.replace(
-    /\$([^$\n]+)\$/g,
-    (_, expr) => `<span class="inline-math">${expr}</span>`
+    /\\frac\{([^{}]+)\}\{([^{}]+)\}/g,
+    '<span class="math-frac"><span>$1</span>' +
+      '<span class="math-den">$2</span></span>'
+  );
+  out = out.replace(
+    /\\sqrt\{([^{}]+)\}/g,
+    '<span class="math-sqrt">√<span class="math-rad">$1</span></span>'
+  );
+  out = out.replace(/\^\{([^{}]+)\}/g, '<sup>$1</sup>');
+  out = out.replace(/_\{([^{}]+)\}/g, '<sub>$1</sub>');
+  out = out.replace(/\^([a-zA-Z0-9])/g, '<sup>$1</sup>');
+  out = out.replace(/_([a-zA-Z0-9])/g, '<sub>$1</sub>');
+  return out;
+}
+
+export function renderLatexHtml(rawExpr) {
+  return formatLatexTokens(escapeHtml(String(rawExpr ?? '').trim()));
+}
+
+export function renderInlineMarkdown(raw) {
+  const slots = [];
+  const stash = (html) => {
+    const token = `\u0000S${slots.length}\u0000`;
+    slots.push(html);
+    return token;
+  };
+  let out = escapeHtml(raw);
+  out = out.replace(/`([^`]+)`/g, (_, code) =>
+    stash(`<code class="inline-code">${code}</code>`)
+  );
+  out = out.replace(/\$([^$\n]+)\$/g, (_, expr) =>
+    stash(`<span class="inline-math">${formatLatexTokens(expr.trim())}</span>`)
+  );
+  out = out.replace(
+    /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
+    (_, label, url) =>
+      stash(
+        `<a class="inline-link" href="${url}" ` +
+          `target="_blank" rel="noreferrer">${label}</a>`
+      )
   );
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
   out = out.replace(/==([^=]+)==/g, '<mark class="ink-mark">$1</mark>');
-  out = out.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
-    '<a class="inline-link" href="$2" target="_blank" rel="noreferrer">$1</a>'
-  );
   out = out.replace(
     /(^|\s)(@[a-z0-9][a-z0-9_-]{1,30})\b/gi,
     '$1<span class="mention-chip">$2</span>'
@@ -58,7 +128,7 @@ export function renderInlineMarkdown(raw) {
     /(^|\s)(#[\w\u4e00-\u9fa5/-]{1,24})/g,
     '$1<span class="tag-inline">$2</span>'
   );
-  return out;
+  return out.replace(/\u0000S(\d+)\u0000/g, (_, idx) => slots[Number(idx)]);
 }
 
 function makeStampBlock(text) {
@@ -74,51 +144,36 @@ function makeStampBlock(text) {
   };
 }
 
-export function parseQuickInput(text) {
+function mkQuickBlock(kind, text, props = {}) {
+  return { id: uid('blk'), kind, width: 'body', text, props };
+}
+
+export function parseQuickInput(text, noteKind = 'record') {
   const trimmed = String(text ?? '').trim();
   if (!trimmed) {
     return null;
   }
   const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
   if (headingMatch) {
-    return {
-      id: uid('blk'),
-      kind: 'heading',
-      width: 'body',
-      text: headingMatch[2].trim(),
-      props: { level: headingMatch[1].length }
-    };
+    return mkQuickBlock('heading', headingMatch[2].trim(), {
+      level: headingMatch[1].length
+    });
   }
   if (trimmed.startsWith('> ')) {
-    return {
-      id: uid('blk'),
-      kind: 'quote',
-      width: 'body',
-      text: trimmed.slice(2).trim(),
-      props: {}
-    };
+    return mkQuickBlock('quote', trimmed.slice(2).trim());
   }
   if (
     trimmed.startsWith('$$') &&
     trimmed.endsWith('$$') &&
     trimmed.length > 4
   ) {
-    return {
-      id: uid('blk'),
-      kind: 'math',
-      width: 'body',
-      text: trimmed.slice(2, -2).trim(),
-      props: {}
-    };
+    return mkQuickBlock('math', trimmed.slice(2, -2).trim());
   }
   if (trimmed.startsWith('- ') || trimmed.startsWith('- [ ] ')) {
-    return {
-      id: uid('blk'),
-      kind: 'list',
-      width: 'body',
-      text: trimmed,
-      props: {}
-    };
+    return mkQuickBlock('list', trimmed);
+  }
+  if (noteKind === 'doc') {
+    return mkQuickBlock('paragraph', trimmed);
   }
   return makeStampBlock(trimmed);
 }

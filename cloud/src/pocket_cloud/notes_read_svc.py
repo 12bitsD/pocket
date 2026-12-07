@@ -3,6 +3,11 @@ from dataclasses import dataclass
 from psycopg.rows import dict_row
 
 from .errors import RpcError
+from .notes_auth import (
+    load_agent_acl_rules,
+    note_allowed_by_rules,
+    parse_limit,
+)
 from .notes_blocks import (
     SLUG_RE,
     markdown_to_blocks,
@@ -22,6 +27,7 @@ from .notes_views import render_outline, render_read_markdown
 from .validators import require_text
 
 ENTITY_KINDS = frozenset({"note", "event", "todo", "delivery"})
+RESERVED_SLUG_TAILS = frozenset({"comments", "append", "patch", "proposals"})
 INVALID_REF = "INVALID_REF"
 NOTE_NOT_FOUND = "NOTE_NOT_FOUND"
 
@@ -48,7 +54,8 @@ def parse_slug(raw) -> str | None:
     if raw is None or raw == "":
         return None
     slug = str(raw).strip().lower()
-    if not SLUG_RE.fullmatch(slug):
+    tail = slug.rsplit("/", 1)[-1]
+    if not SLUG_RE.fullmatch(slug) or tail in RESERVED_SLUG_TAILS:
         raise RpcError(422, "INVALID_SLUG", "slug format invalid")
     return slug
 
@@ -154,16 +161,24 @@ async def list_notes(ctx, conn, identity, params: dict) -> dict:
     if params.get("q"):
         clauses.append("search_text ILIKE %s")
         values.append(f"%{str(params['q']).strip()}%")
-    values.append(max(1, min(200, int(params.get("limit", 50)))))
+    limit = parse_limit(params.get("limit"), default=50, maximum=200)
+    rules = await load_agent_acl_rules(conn, identity)
     sql = (
         "SELECT * FROM notes WHERE "
         + " AND ".join(clauses)
-        + " ORDER BY pinned DESC, updated_at DESC, note_id ASC LIMIT %s"
+        + " ORDER BY pinned DESC, updated_at DESC, note_id ASC"
     )
+    if not rules:
+        sql += " LIMIT %s"
+        values.append(limit)
     async with conn.cursor(row_factory=dict_row) as cur:
         await cur.execute(sql, tuple(values))
         rows = await cur.fetchall()
-    return dict(notes=[serialize_note_row(row) for row in rows])
+    notes = [serialize_note_row(row) for row in rows]
+    if rules:
+        notes = [n for n in notes if note_allowed_by_rules(rules, n, "read")]
+        notes = notes[:limit]
+    return dict(notes=notes)
 
 
 def _format_note_view(
@@ -180,6 +195,24 @@ def _format_note_view(
     if view == "read":
         payload["markdown"] = render_read_markdown(note, blocks)
     return payload
+
+
+def _empty_daily_record_view(sem_date, view: str) -> dict:
+    empty = dict(
+        note_id=f"rec_{sem_date.strftime('%Y%m%d')}",
+        kind="record",
+        slug=None,
+        title=f"{sem_date.isoformat()} Record",
+        anchor_date=sem_date.isoformat(),
+        collection="",
+        tags=[],
+        summary="",
+        head_commit_id=None,
+        write_policy="direct",
+        pinned=False,
+        revision=0,
+    )
+    return _format_note_view(empty, [], view=view, block_id=None)
 
 
 async def get_note(ctx, conn, identity, params: dict) -> dict:
@@ -200,24 +233,16 @@ async def get_note(ctx, conn, identity, params: dict) -> dict:
                 f"Note not found: {ref}",
                 hint="Pass 'today', YYYY-MM-DD, note_id, or slug.",
             )
-        empty = dict(
-            note_id=f"rec_{sem_date.strftime('%Y%m%d')}",
-            kind="record",
-            slug=None,
-            title=f"{sem_date.isoformat()} Record",
-            anchor_date=sem_date.isoformat(),
-            collection="",
-            tags=[],
-            summary="",
-            head_commit_id=None,
-            write_policy="direct",
-            pinned=False,
-            revision=0,
-        )
-        return _format_note_view(empty, [], view=view, block_id=None)
+        return _empty_daily_record_view(sem_date, view)
     await check_note_acl(conn, identity, note, "read")
-    commit_id = params.get("commit_id") or note["head_commit_id"]
-    raw_blocks = await fetch_commit_blocks(conn, identity.namespace, commit_id)
+    explicit_commit = params.get("commit_id")
+    raw_blocks = await fetch_commit_blocks(
+        conn,
+        identity.namespace,
+        explicit_commit or note["head_commit_id"],
+        note_id=note["note_id"],
+        strict=bool(explicit_commit),
+    )
     block_id = params.get("block_id")
     blocks = (
         await hydrate_blocks(

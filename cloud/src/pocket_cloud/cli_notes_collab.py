@@ -1,12 +1,23 @@
 import json
-from pathlib import Path
 
+from .cli_notes_sync import (
+    read_push_dir,
+    read_text_file,
+    update_pull_meta,
+    write_pull_dir,
+)
 from .cli_profile import active_profile
 from .errors import CliError
-from .notes_blocks import BLOB_BLOCK_KINDS, markdown_to_blocks
-from .notes_views import render_read_markdown
 
-META_FILE = ".pocket-note.json"
+__all__ = [
+    "_author",
+    "_load_json_or_yaml",
+    "add_collab_note_parsers",
+    "read_push_dir",
+    "read_text_file",
+    "update_pull_meta",
+    "write_pull_dir",
+]
 
 
 def _author(rt, explicit: str | None = None) -> str:
@@ -15,115 +26,26 @@ def _author(rt, explicit: str | None = None) -> str:
     return active_profile(rt.env).get("author", "me")
 
 
-def _load_json_or_yaml(path_str: str) -> dict:
-    raw = Path(path_str).read_text(encoding="utf-8")
+def _load_json_or_yaml(path_str: str, *, allow_list: bool = False):
+    raw = read_text_file(path_str)
     try:
-        return json.loads(raw)
+        loaded = json.loads(raw)
     except ValueError:
-        import yaml
-
-        loaded = yaml.safe_load(raw)
-        if not isinstance(loaded, dict):
-            raise CliError(f"Expected object in {path_str}")
+        try:
+            import yaml
+        except ImportError as exc:
+            raise CliError(
+                f"YAML input requires PyYAML (or pass JSON) for {path_str}"
+            ) from exc
+        try:
+            loaded = yaml.safe_load(raw)
+        except yaml.YAMLError as exc:
+            raise CliError(f"Invalid YAML in {path_str}: {exc}") from exc
+    if allow_list and isinstance(loaded, list):
         return loaded
-
-
-def _write_blob_assets(out_dir: Path, blocks: list[dict]) -> list[str]:
-    exported: list[str] = []
-    for blk in blocks:
-        if "content" not in blk:
-            continue
-        kind = blk["kind"]
-        if kind == "html_canvas":
-            target = out_dir / "canvases" / f"{blk['id']}.html"
-        elif kind == "whiteboard":
-            target = out_dir / "boards" / f"{blk['id']}.board.json"
-        else:
-            continue
-        target.parent.mkdir(exist_ok=True)
-        target.write_text(blk["content"], encoding="utf-8")
-        exported.append(str(target))
-    return exported
-
-
-def write_pull_dir(out_dir: Path, payload: dict) -> dict:
-    note = payload["note"]
-    blocks = payload.get("blocks", [])
-    out_dir.mkdir(parents=True, exist_ok=True)
-    exported = _write_blob_assets(out_dir, blocks)
-    index_path = out_dir / "index.md"
-    index_path.write_text(
-        render_read_markdown(note, blocks, with_anchors=True),
-        encoding="utf-8",
-    )
-    meta = dict(
-        note_id=note["note_id"],
-        title=note["title"],
-        base_commit_id=note.get("head_commit_id"),
-        blocks_meta={
-            b["id"]: {
-                "kind": b["kind"],
-                "width": b.get("width", "body"),
-                "caption": b.get("caption", ""),
-                "summary": b.get("summary", ""),
-                "props": b.get("props", {}),
-            }
-            for b in blocks
-            if b["kind"] in BLOB_BLOCK_KINDS
-        },
-    )
-    (out_dir / META_FILE).write_text(
-        json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    return dict(
-        note_id=note["note_id"],
-        base_commit_id=note.get("head_commit_id"),
-        dir=str(out_dir),
-        index=str(index_path),
-        assets=exported,
-    )
-
-
-def _restore_pulled_block(blk: dict, bmeta: dict, src_dir: Path) -> dict:
-    bid = blk["id"]
-    if bid not in bmeta:
-        return blk
-    saved = bmeta[bid]
-    kind = saved["kind"]
-    merged = dict(
-        id=bid,
-        kind=kind,
-        width=saved.get("width", "wide"),
-        caption=saved.get("caption", ""),
-        summary=saved.get("summary", ""),
-        props=dict(saved.get("props", {})),
-    )
-    asset_path = (
-        src_dir / "canvases" / f"{bid}.html"
-        if kind == "html_canvas"
-        else src_dir / "boards" / f"{bid}.board.json"
-    )
-    if kind in ("html_canvas", "whiteboard") and asset_path.is_file():
-        merged["content"] = asset_path.read_text(encoding="utf-8")
-    return merged
-
-
-def read_push_dir(src_dir: Path) -> tuple[dict, list[dict]]:
-    meta_path = src_dir / META_FILE
-    index_path = src_dir / "index.md"
-    if not meta_path.is_file() or not index_path.is_file():
-        raise CliError(f"Not a pulled pocket note directory: {src_dir}")
-    meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    lines = index_path.read_text(encoding="utf-8").splitlines()
-    if lines and lines[0].startswith("# "):
-        lines = lines[1:]
-    if lines and lines[0].startswith("<!-- note_id:"):
-        lines = lines[1:]
-    blocks = markdown_to_blocks("\n".join(lines))
-    bmeta = meta.get("blocks_meta", dict())
-    restored = [_restore_pulled_block(blk, bmeta, src_dir) for blk in blocks]
-    return meta, restored
+    if not isinstance(loaded, dict):
+        raise CliError(f"Expected JSON/YAML object in {path_str}")
+    return loaded
 
 
 def add_collab_note_parsers(note_sub, json_parent) -> None:
@@ -191,7 +113,7 @@ async def handle_proposal_list(args, rt) -> dict:
 async def handle_proposal_merge(args, rt) -> dict:
     return await rt.rpc.call(
         "proposal.merge",
-        dict(proposal_id=args.proposal_id),
+        dict(proposal_id=args.proposal_id, author=_author(rt)),
         rt.new_request_id(),
     )
 
@@ -199,7 +121,7 @@ async def handle_proposal_merge(args, rt) -> dict:
 async def handle_proposal_discard(args, rt) -> dict:
     return await rt.rpc.call(
         "proposal.discard",
-        dict(proposal_id=args.proposal_id),
+        dict(proposal_id=args.proposal_id, author=_author(rt)),
         rt.new_request_id(),
     )
 
@@ -239,12 +161,17 @@ async def handle_comment_reply(args, rt) -> dict:
         author=_author(rt, args.author),
     )
     if args.propose_file:
-        params["proposal"] = _load_json_or_yaml(args.propose_file)
+        loaded = _load_json_or_yaml(args.propose_file, allow_list=True)
+        params["proposal"] = (
+            dict(ops=loaded) if isinstance(loaded, list) else loaded
+        )
     return await rt.rpc.call("comment.reply", params, rt.new_request_id())
 
 
 async def handle_comment_resolve(args, rt) -> dict:
-    params = dict(comment_id=args.comment_id, status="resolved")
+    params = dict(
+        comment_id=args.comment_id, status="resolved", author=_author(rt)
+    )
     if args.merge_proposal_id:
         params["merge_proposal_id"] = args.merge_proposal_id
     return await rt.rpc.call("comment.resolve", params, rt.new_request_id())

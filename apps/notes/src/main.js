@@ -1,21 +1,24 @@
+import { escapeHtml } from './domain/blocks.js';
+import {
+  PocketNotesCloudClient,
+  syncCloudWorkspace
+} from './state/cloud-client.js';
 import { NotesStore } from './state/store.js';
 import { handleActionClick, handleCloudSubmit } from './ui/actions.js';
 import { bindCanvasHeightListener } from './ui/canvas-html.js';
 import { renderArticle, renderQuickRecordBar } from './ui/editor.js';
 import { ICONS } from './ui/icons.js';
 import {
-  renderDrawer,
-  renderMarginComments,
-  renderModal
-} from './ui/panels.js';
-import {
   VoiceRecorderController,
   handleImagePaste
 } from './ui/media-capture.js';
 import {
-  moveWhiteboardNode,
-  renameWhiteboardNode
-} from './ui/whiteboard.js';
+  renderDrawer,
+  renderMarginComments,
+  renderModal,
+  renderSearchResults
+} from './ui/panels.js';
+import { bindWhiteboardDrag } from './ui/whiteboard.js';
 
 const ACTIVE_CLS = ' is-active';
 
@@ -38,12 +41,33 @@ function renderSidebar(store) {
     .map((n) => {
       const cls = n.note_id === active?.note_id ? ACTIVE_CLS : '';
       const sub = `${n.collection || n.anchor_date || 'DOC'} · ${(n.blocks || []).length} 块`;
-      return `<button type="button" class="side-note-btn${cls}" data-open-note="${n.note_id}"><span class="side-note-title">${n.title}</span><span class="side-note-meta">${sub}</span></button>`;
+      return (
+        `<button type="button" class="side-note-btn${cls}" ` +
+        `data-open-note="${escapeHtml(n.note_id)}">` +
+        `<span class="side-note-title">${escapeHtml(n.title)}</span>` +
+        `<span class="side-note-meta">${escapeHtml(sub)}</span></button>`
+      );
     })
     .join('');
   const title =
     store.state.space === 'record' ? 'DAILY RECORD' : 'DOCS LIBRARY';
   return `<aside class="notes-sidebar no-print"><div class="side-kicker">${title}</div>${rows}</aside>`;
+}
+
+function restoreFocusAfterRender(root, store) {
+  if (store.ui.editingBlockId) {
+    const ta = root.querySelector('[data-edit-block]');
+    if (ta && document.activeElement !== ta) {
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    }
+  } else if (store.ui.modal === 'search') {
+    const inp = root.querySelector('#global-search-input');
+    if (inp && document.activeElement !== inp) {
+      inp.focus();
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+    }
+  }
 }
 
 function renderApp(root, store) {
@@ -52,9 +76,6 @@ function renderApp(root, store) {
   const openCmtCount = (store.state.comments || []).filter(
     (c) => c.note_id === note?.note_id && c.status === 'open'
   ).length;
-  const toast = store.ui.toast
-    ? `<div class="notes-toast" role="status">${store.ui.toast}</div>`
-    : '';
   const recCls = store.state.space === 'record' ? ACTIVE_CLS : '';
   const docCls = store.state.space === 'doc' ? ACTIVE_CLS : '';
   root.innerHTML = `
@@ -85,11 +106,25 @@ function renderApp(root, store) {
 </div>
 ${renderQuickRecordBar(store)}
 ${renderDrawer(store)}
-${renderModal(store)}
-${toast}`;
+${renderModal(store)}`;
+  restoreFocusAfterRender(root, store);
 }
 
-async function handleFormSubmit(form, root, store) {
+function mountToastHost(store) {
+  let host = document.getElementById('notes-toast-root');
+  if (!host) {
+    host = document.createElement('div');
+    host.id = 'notes-toast-root';
+    document.body.appendChild(host);
+  }
+  store.subscribeToast((msg) => {
+    host.innerHTML = msg
+      ? `<div class="notes-toast" role="status">${escapeHtml(msg)}</div>`
+      : '';
+  });
+}
+
+async function handleFormSubmit(form, root, store, reconnectWs) {
   if (form.id === 'quick-record-form') {
     const inp = root.querySelector('#quick-record-input');
     if (inp && inp.value.trim()) {
@@ -102,7 +137,13 @@ async function handleFormSubmit(form, root, store) {
     const body = new FormData(form).get('body');
     const note = store.activeNote();
     if (note && body) {
-      store.addComment({ noteId: note.note_id, body: String(body) });
+      store.addComment({
+        noteId: note.note_id,
+        blockId: store.ui.commentBlockId,
+        body: String(body)
+      });
+      store.ui.commentBlockId = null;
+      store.emitUi();
     }
     return;
   }
@@ -112,34 +153,113 @@ async function handleFormSubmit(form, root, store) {
     return;
   }
   if (form.id === 'cloud-connect-form') {
-    await handleCloudSubmit(form, store);
+    await handleCloudSubmit(form, store, reconnectWs);
   }
+}
+
+function commitEditedBlock(target, store) {
+  const editId = target.dataset.editBlock;
+  const blk = (store.activeNote()?.blocks || []).find((b) => b.id === editId);
+  store.ui.editingBlockId = null;
+  if (blk) {
+    const key = blk.kind === 'diagram' ? 'content' : 'text';
+    if ((blk[key] || '') !== target.value) {
+      store.updateBlock(editId, { [key]: target.value }, '编辑正文块');
+      return;
+    }
+  }
+  store.emitUi();
 }
 
 function handleFocusOut(ev, store) {
-  if (ev.target.dataset?.noteTitle) {
-    store.renameActiveTitle(ev.target.textContent);
+  const target = ev.target;
+  if (target.dataset?.noteTitle) {
+    const txt = target.textContent;
+    setTimeout(() => store.renameActiveTitle(txt), 0);
     return;
   }
-  const editId = ev.target.dataset?.editBlock;
-  if (editId) {
-    const note = store.activeNote();
-    const blk = (note?.blocks || []).find((b) => b.id === editId);
-    if (blk) {
-      const key = blk.kind === 'diagram' ? 'content' : 'text';
-      store.updateBlock(editId, { [key]: ev.target.value }, '编辑正文块');
-    }
-    store.ui.editingBlockId = null;
-    store.emit();
+  if (target.dataset?.editBlock) {
+    const val = target.value;
+    const editId = target.dataset.editBlock;
+    setTimeout(() => {
+      if (store.ui.editingBlockId === editId) {
+        commitEditedBlock(
+          { dataset: { editBlock: editId }, value: val },
+          store
+        );
+      }
+    }, 0);
     return;
   }
-  const canvasId = ev.target.dataset?.canvasSrc;
+  const canvasId = target.dataset?.canvasSrc;
   if (canvasId) {
-    store.updateBlock(canvasId, { content: ev.target.value }, '更新画板');
+    const val = target.value;
+    setTimeout(() => {
+      const blk = (store.activeNote()?.blocks || []).find(
+        (b) => b.id === canvasId
+      );
+      if (blk && (blk.content || '') !== val) {
+        store.updateBlock(canvasId, { content: val }, '更新画板');
+      }
+    }, 0);
   }
 }
 
-function bindEvents(root, store) {
+function bindGlobalShortcuts(store) {
+  window.addEventListener('keydown', (ev) => {
+    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
+      ev.preventDefault();
+      store.ui.modal = store.ui.modal === 'search' ? null : 'search';
+      store.emitUi();
+      return;
+    }
+    if (ev.key === 'Escape') {
+      const hasOpen =
+        store.ui.modal ||
+        store.ui.drawer ||
+        store.ui.fullscreenBlockId ||
+        store.ui.editingBlockId;
+      if (!hasOpen) {
+        return;
+      }
+      store.ui.modal = null;
+      store.ui.drawer = null;
+      store.ui.commentBlockId = null;
+      store.ui.fullscreenBlockId = null;
+      store.ui.editingBlockId = null;
+      store.emitUi();
+    }
+  });
+}
+
+function createSyncCoordinator(store) {
+  let socket = null;
+  let flushTimer = null;
+  const scheduleSync = () => {
+    if (!store.cloud.baseUrl || flushTimer) {
+      return;
+    }
+    flushTimer = setTimeout(() => {
+      flushTimer = null;
+      syncCloudWorkspace(store).catch(() => {});
+    }, 450);
+  };
+  store._onQueue = scheduleSync;
+  const reconnect = () => {
+    if (socket) {
+      socket.dispose();
+      socket = null;
+    }
+    if (!store.cloud.baseUrl) {
+      return;
+    }
+    const client = new PocketNotesCloudClient(store.cloud);
+    socket = client.openSyncSocket(scheduleSync);
+  };
+  return { reconnect, scheduleSync };
+}
+
+function bindEvents(root, store, reconnectWs) {
   const voice = new VoiceRecorderController(store);
   root.addEventListener('click', (ev) => {
     if (ev.target.closest('#voice-capture-btn')) {
@@ -153,90 +273,20 @@ function bindEvents(root, store) {
   });
   root.addEventListener('submit', (ev) => {
     ev.preventDefault();
-    handleFormSubmit(ev.target, root, store);
+    handleFormSubmit(ev.target, root, store, reconnectWs);
   });
   root.addEventListener('focusout', (ev) => handleFocusOut(ev, store));
   root.addEventListener('input', (ev) => {
     if (ev.target.id === 'global-search-input') {
       store.ui.searchQuery = ev.target.value;
-      renderApp(root, store);
-      const next = root.querySelector('#global-search-input');
-      if (next) {
-        next.focus();
-        next.setSelectionRange(next.value.length, next.value.length);
+      const listEl = root.querySelector('.cmd-list');
+      if (listEl) {
+        listEl.innerHTML = renderSearchResults(store);
       }
     }
   });
   bindWhiteboardDrag(root, store);
   bindGlobalShortcuts(store);
-}
-
-function handleWhiteboardRename(ev, store) {
-  const nodeEl = ev.target.closest('.wb-node');
-  const stage = ev.target.closest('[data-wb-stage]');
-  if (!nodeEl || !stage) {
-    return;
-  }
-  const label = globalThis.prompt?.('修改白板节点名称：');
-  const blk = (store.activeNote()?.blocks || []).find(
-    (b) => b.id === stage.dataset.wbStage
-  );
-  if (blk && label) {
-    const next = renameWhiteboardNode(blk.content, nodeEl.dataset.wbEl, label);
-    store.updateBlock(blk.id, { content: next }, '编辑白板节点');
-  }
-}
-
-function bindWhiteboardDrag(root, store) {
-  let dragState = null;
-  root.addEventListener('dblclick', (ev) => handleWhiteboardRename(ev, store));
-  root.addEventListener('pointerdown', (ev) => {
-    const nodeEl = ev.target.closest('.wb-node');
-    const stage = ev.target.closest('[data-wb-stage]');
-    if (!nodeEl || !stage) {
-      return;
-    }
-    dragState = {
-      blockId: stage.dataset.wbStage,
-      nodeId: nodeEl.dataset.wbEl,
-      x: ev.clientX,
-      y: ev.clientY
-    };
-  });
-  window.addEventListener('pointerup', (ev) => {
-    if (!dragState) {
-      return;
-    }
-    const dx = ev.clientX - dragState.x;
-    const dy = ev.clientY - dragState.y;
-    const active = dragState;
-    dragState = null;
-    if (Math.hypot(dx, dy) < 4) {
-      return;
-    }
-    const note = store.activeNote();
-    const blk = (note?.blocks || []).find((b) => b.id === active.blockId);
-    if (blk) {
-      const next = moveWhiteboardNode(blk.content, active.nodeId, dx, dy);
-      store.updateBlock(active.blockId, { content: next }, '调整白板节点');
-    }
-  });
-}
-
-function bindGlobalShortcuts(store) {
-  window.addEventListener('keydown', (ev) => {
-    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
-      ev.preventDefault();
-      store.ui.modal = store.ui.modal === 'search' ? null : 'search';
-      store.emit();
-    } else if (ev.key === 'Escape') {
-      store.ui.modal = null;
-      store.ui.drawer = null;
-      store.ui.fullscreenBlockId = null;
-      store.ui.editingBlockId = null;
-      store.emit();
-    }
-  });
 }
 
 function mount() {
@@ -245,10 +295,16 @@ function mount() {
     return;
   }
   const store = new NotesStore();
+  const { reconnect, scheduleSync } = createSyncCoordinator(store);
   bindCanvasHeightListener();
+  mountToastHost(store);
   store.subscribe(() => renderApp(root, store));
-  bindEvents(root, store);
+  bindEvents(root, store, reconnect);
   renderApp(root, store);
+  if (store.cloud.baseUrl) {
+    scheduleSync();
+    reconnect();
+  }
 }
 
 mount();

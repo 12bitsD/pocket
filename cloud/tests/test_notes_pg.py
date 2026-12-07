@@ -1,13 +1,23 @@
+from base64 import b64encode
 from types import MappingProxyType
 from uuid import uuid4
 
 NS_HEADERS = MappingProxyType({"X-Pocket-Namespace": "notes-e2e"})
 
 
-async def _rpc(client, method: str, params: dict, *, write: bool = False):
+async def _rpc(
+    client,
+    method: str,
+    params: dict,
+    *,
+    write: bool = False,
+    source: str | None = None,
+):
     body: dict = dict(params=params)
     if write:
         body["request_id"] = f"req_{uuid4().hex}"
+    if source is not None:
+        body["source"] = source
     return await client.post(
         f"/v1/rpc/{method}", json=body, headers=dict(NS_HEADERS)
     )
@@ -94,14 +104,108 @@ async def test_notes_comments_proposals_and_history(client):
         ),
         headers={**NS_HEADERS, "X-Pocket-Author": "@work-agent"},
     )
-    prop_id = reply.json()["data"]["proposal"]["proposal_id"]
+    prop = reply.json()["data"]["proposal"]
+    assert prop["author"] == "@work-agent"
+    await _assert_agent_guardrails(
+        client, doc_id=doc_id, cmt_id=cmt_id, prop_id=prop["proposal_id"]
+    )
     resolved = await _rpc(
+        client,
+        "comment.resolve",
+        dict(comment_id=cmt_id, merge_proposal_id=prop["proposal_id"]),
+        write=True,
+    )
+    assert resolved.json()["data"]["merged"]["status"] == "merged"
+    hist = await _rpc(client, "note.history", dict(ref=doc_id))
+    assert len(hist.json()["data"]["commits"]) == 2
+
+
+async def _assert_agent_guardrails(
+    client, *, doc_id: str, cmt_id: str, prop_id: str
+) -> None:
+    r1 = await _rpc(
         client,
         "comment.resolve",
         dict(comment_id=cmt_id, merge_proposal_id=prop_id),
         write=True,
+        source="agent",
     )
-    assert resolved.json()["data"]["merged"]["status"] == "merged"
+    assert r1.status_code == 403
+    r2 = await _rpc(
+        client,
+        "note.update_meta",
+        dict(ref=doc_id, write_policy="direct"),
+        write=True,
+        source="agent",
+    )
+    assert r2.status_code == 403
+    r3 = await _rpc(
+        client,
+        "note.revert",
+        dict(ref=doc_id, commit_id="cmt_nonexistent"),
+        write=True,
+    )
+    assert r3.status_code == 404
+    r4 = await _rpc(
+        client,
+        "note.acl.set",
+        dict(agent_id="@work-agent", scope_kind="all", permission="write"),
+        write=True,
+        source="agent",
+    )
+    assert r4.status_code == 403
+    r5 = await _rpc(
+        client,
+        "comment.resolve",
+        dict(
+            comment_id=cmt_id,
+            merge_proposal_id=prop_id,
+            author="@work-agent",
+        ),
+        write=True,
+    )
+    assert r5.status_code == 403
 
-    hist = await _rpc(client, "note.history", dict(ref=doc_id))
-    assert len(hist.json()["data"]["commits"]) == 2
+
+async def test_notes_assets_download_and_locked_merge(client):
+    uploaded = await _rpc(
+        client,
+        "asset.upload",
+        dict(
+            kind="file",
+            mime_type="text/html",
+            filename="../evil.html",
+            data_base64=b64encode(b"<script>alert(1)</script>").decode("ascii"),
+        ),
+        write=True,
+    )
+    assert uploaded.status_code == 200
+    aid = uploaded.json()["data"]["asset_id"]
+    dl = await client.get(f"/v1/assets/{aid}", headers=dict(NS_HEADERS))
+    assert dl.status_code == 200
+    assert dl.headers["content-type"].startswith("application/octet-stream")
+    assert dl.headers["x-content-type-options"] == "nosniff"
+
+    created = await _rpc(
+        client,
+        "note.create",
+        dict(title="Locked Spec", write_policy="locked", markdown="Frozen."),
+        write=True,
+    )
+    doc_id = created.json()["data"]["note"]["note_id"]
+    prop = await _rpc(
+        client,
+        "proposal.create",
+        dict(
+            ref=doc_id,
+            ops=[dict(op="append", block=dict(kind="paragraph", text="Extra"))],
+            author="@work-agent",
+        ),
+        write=True,
+    )
+    pid = prop.json()["data"]["proposal"]["proposal_id"]
+    blocked = await _rpc(
+        client, "proposal.merge", dict(proposal_id=pid), write=True
+    )
+    assert blocked.status_code == 403
+    assert blocked.json()["error"]["code"] == "DOC_LOCKED"

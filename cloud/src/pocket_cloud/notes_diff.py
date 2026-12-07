@@ -1,10 +1,24 @@
 from difflib import SequenceMatcher
+import json
 from types import MappingProxyType
 
 from .errors import RpcError
-from .notes_blocks import BLOB_BLOCK_KINDS, normalize_block
+from .notes_blocks import (
+    BLOB_BLOCK_KINDS,
+    content_hash,
+    normalize_block,
+    normalize_blocks,
+)
 
 INVALID_PATCH = "INVALID_PATCH"
+
+
+def _safe_heading_level(blk: dict) -> int:
+    raw = (blk.get("props") or dict()).get("level", 1)
+    try:
+        return max(1, min(3, int(raw)))
+    except (TypeError, ValueError):
+        return 1
 
 
 def _find_block_index(blocks: list[dict], target_id: str) -> int:
@@ -26,7 +40,7 @@ def _find_section_end(blocks: list[dict], section_title: str) -> int:
     for idx, blk in enumerate(blocks):
         if blk["kind"] == "heading" and needle in blk.get("text", "").lower():
             start = idx
-            start_level = int((blk.get("props") or dict()).get("level", 1))
+            start_level = _safe_heading_level(blk)
             break
     if start < 0:
         raise RpcError(
@@ -38,7 +52,7 @@ def _find_section_end(blocks: list[dict], section_title: str) -> int:
     cursor = start + 1
     while cursor < len(blocks):
         blk = blocks[cursor]
-        level = int((blk.get("props") or dict()).get("level", 1))
+        level = _safe_heading_level(blk)
         if blk["kind"] == "heading" and level <= start_level:
             break
         cursor += 1
@@ -49,6 +63,8 @@ def _incoming_blocks(raw_op: dict) -> list[dict]:
     incoming = raw_op.get("blocks")
     if incoming is None:
         incoming = [raw_op["block"]] if "block" in raw_op else []
+    if not isinstance(incoming, list):
+        raise RpcError(422, INVALID_PATCH, "op.blocks must be a list")
     return [normalize_block(item) for item in incoming]
 
 
@@ -69,8 +85,15 @@ def _op_insert_after(items: list[dict], raw_op: dict) -> list[dict]:
 def _op_replace(items: list[dict], raw_op: dict) -> list[dict]:
     target_id = str(raw_op.get("block_id", ""))
     idx = _find_block_index(items, target_id)
-    updated = normalize_block({**raw_op.get("block", {}), "id": target_id})
+    raw_block = raw_op.get("block")
+    if not isinstance(raw_block, dict):
+        raise RpcError(422, INVALID_PATCH, "replace op requires block object")
+    updated = normalize_block({**raw_block, "id": target_id})
     return items[:idx] + [updated] + items[idx + 1 :]
+
+
+def _op_replace_all(_items: list[dict], raw_op: dict) -> list[dict]:
+    return normalize_blocks(_incoming_blocks(raw_op))
 
 
 def _op_delete(items: list[dict], raw_op: dict) -> list[dict]:
@@ -94,6 +117,7 @@ PATCH_HANDLERS = MappingProxyType(
         "append": _op_append,
         "insert_after": _op_insert_after,
         "replace": _op_replace,
+        "replace_all": _op_replace_all,
         "delete": _op_delete,
         "move": _op_move,
     }
@@ -117,7 +141,7 @@ def apply_patch_ops(blocks: list[dict], ops: list) -> list[dict]:
     current = list(blocks)
     for op in ops:
         current = _apply_one_op(current, op)
-    return current
+    return normalize_blocks(current)
 
 
 def word_diff_spans(old_text: str, new_text: str) -> list[dict]:
@@ -139,16 +163,22 @@ def word_diff_spans(old_text: str, new_text: str) -> list[dict]:
 
 
 def _block_signature(blk: dict) -> tuple:
-    props = blk.get("props") or dict()
+    props = dict(blk.get("props") or dict())
+    raw_content = blk.get("content")
+    digest = (
+        content_hash(str(raw_content))
+        if raw_content is not None
+        else props.get("blob_hash")
+    )
+    props.pop("blob_hash", None)
     return (
         blk.get("kind"),
         blk.get("width"),
         blk.get("text", ""),
         blk.get("caption", ""),
         blk.get("summary", ""),
-        props.get("blob_hash"),
-        props.get("title"),
-        props.get("level"),
+        digest,
+        json.dumps(props, sort_keys=True, ensure_ascii=False),
     )
 
 

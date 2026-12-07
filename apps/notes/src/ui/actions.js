@@ -1,15 +1,21 @@
 import { exportNoteMarkdown } from '../domain/blocks.js';
 import { compileBoardDsl } from '../domain/math-diagram.js';
-import { PocketNotesCloudClient } from '../state/cloud-client.js';
+import {
+  hydrateStubNote,
+  revertNoteViaCloud,
+  syncCloudWorkspace
+} from '../state/cloud-client.js';
 import { addWhiteboardNode } from './whiteboard.js';
 
 const WIDTH_CYCLE = Object.freeze(['body', 'outset', 'wide']);
 const ACTION_SELECTOR = [
   '[data-set-space]',
   '[data-open-note]',
+  '[data-new-event-note]',
   '[data-open-modal]',
   '[data-open-drawer]',
   '[data-close-overlay]',
+  '[data-close-backdrop]',
   '[data-new-doc]',
   '[data-focus-block]',
   '[data-insert-kind]',
@@ -41,11 +47,25 @@ export function downloadText(filename, text, mime) {
   a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function insertBlockPreset(store, kind) {
-  const presets = {
+const PRESET_HTML_CANVAS =
+  '<div style="padding:20px;background:var(--card);color:var(--ink);' +
+  'font-family:var(--sans)"><h3>交互画板</h3>' +
+  '<p style="color:var(--ink-2)">直接使用 Pocket 纸墨 CSS 变量。</p></div>';
+
+const PRESET_BOARD_DSL = Object.freeze({
+  title: '架构草图',
+  nodes: [
+    { id: 'n1', label: '想法输入', tone: 'default' },
+    { id: 'n2', label: 'Agent 整理', tone: 'accent' }
+  ],
+  edges: [{ from: 'n1', to: 'n2', label: 'refine' }]
+});
+
+function buildPresetBlock(kind) {
+  const simple = {
     paragraph: {
       kind: 'paragraph',
       text: '新段落，支持 **加粗**、`行内代码` 与 `$a^2 + b^2 = c^2$`。'
@@ -65,27 +85,27 @@ function insertBlockPreset(store, kind) {
       kind: 'html_canvas',
       width: 'wide',
       summary: '自定义 HTML 交互画板',
-      content: `<div style="padding:20px;background:var(--card);color:var(--ink);font-family:var(--sans)"><h3>交互画板</h3><p style="color:var(--ink-2)">直接使用 Pocket 纸墨 CSS 变量。</p></div>`,
+      content: PRESET_HTML_CANVAS,
       props: { title: '新建 HTML 画板', isolated_theme: false }
-    },
-    whiteboard: {
+    }
+  };
+  if (simple[kind]) {
+    return simple[kind];
+  }
+  if (kind === 'whiteboard') {
+    return {
       kind: 'whiteboard',
       width: 'wide',
       summary: '自由白板',
-      content: JSON.stringify(
-        compileBoardDsl({
-          title: '架构草图',
-          nodes: [
-            { id: 'n1', label: '想法输入', tone: 'default' },
-            { id: 'n2', label: 'Agent 整理', tone: 'accent' }
-          ],
-          edges: [{ from: 'n1', to: 'n2', label: 'refine' }]
-        })
-      ),
+      content: JSON.stringify(compileBoardDsl(PRESET_BOARD_DSL)),
       props: { title: '自由白板' }
-    }
-  };
-  const blk = presets[kind];
+    };
+  }
+  return null;
+}
+
+function insertBlockPreset(store, kind) {
+  const blk = buildPresetBlock(kind);
   if (blk) {
     store.appendBlock(blk, `插入 ${kind}`);
   }
@@ -93,42 +113,56 @@ function insertBlockPreset(store, kind) {
 
 const CLICK_HANDLERS = Object.freeze({
   setSpace: (d, s) => s.setSpace(d.setSpace),
-  openNote: (d, s) => s.openNote(d.openNote),
+  openNote: (d, s) => {
+    const opened = s.openNote(d.openNote);
+    if (opened?._stub) {
+      hydrateStubNote(opened, s);
+    }
+  },
+  newEventNote: (d, s) => s.createDoc(`${d.newEventNote} · 纪要`, '会议'),
   openModal: (d, s) => {
+    s.ui.fullscreenBlockId = null;
     s.ui.modal = d.openModal;
-    s.emit();
+    s.emitUi();
   },
   openDrawer: (d, s) => {
+    s.ui.fullscreenBlockId = null;
     s.ui.drawer = d.openDrawer;
-    s.emit();
+    s.emitUi();
   },
   closeOverlay: (_, s) => {
     s.ui.modal = null;
     s.ui.drawer = null;
-    s.emit();
+    s.ui.commentBlockId = null;
+    s.emitUi();
   },
   newDoc: (_, s) => s.createDoc('新研究笔记', '随笔'),
   focusBlock: (d, s) => {
     s.ui.editingBlockId = d.focusBlock;
-    s.emit();
+    s.emitUi();
   },
   insertKind: (d, s) => insertBlockPreset(s, d.insertKind),
   deleteBlock: (d, s) => s.deleteBlock(d.deleteBlock),
   extractBlock: (d, s) => s.extractBlockToDoc(d.extractBlock),
   selectCommit: (d, s) => {
     s.ui.diffCommitId = d.selectCommit;
-    s.emit();
+    s.emitUi();
   },
-  revertCommit: (d, s) => s.revertToCommit(d.revertCommit),
+  revertCommit: (d, s) => {
+    if (!s.revertToCommit(d.revertCommit)) {
+      revertNoteViaCloud(d.revertCommit, s);
+    }
+  },
   mergeProposal: (d, s) => s.mergeProposal(d.mergeProposal),
   discardProposal: (d, s) => s.discardProposal(d.discardProposal),
   resolveComment: (d, s) =>
     s.resolveComment(d.resolveComment, {
       mergeProposalId: d.mergeProp || null
     }),
-  commentBlock: (_, s) => {
+  commentBlock: (d, s) => {
+    s.ui.commentBlockId = d.commentBlock || null;
     s.ui.drawer = 'comments';
-    s.emit();
+    s.emitUi();
   },
   setPref: (d, s) => {
     const [k, v] = d.setPref.split(':');
@@ -137,7 +171,7 @@ const CLICK_HANDLERS = Object.freeze({
   toggleNumbered: (_, s) => s.updatePrefs({ numbered: !s.prefs.numbered }),
   triggerPrint: (_, s) => {
     s.ui.modal = null;
-    s.emit();
+    s.emitUi();
     setTimeout(() => window.print(), 60);
   },
   exportMd: (_, s) => {
@@ -174,12 +208,12 @@ const CANVAS_HANDLERS = Object.freeze({
     } else {
       store.ui.rawBlockIds.add(bid);
     }
-    store.emit();
+    store.emitUi();
   },
   toggleFull(bid, _, __, store) {
     store.ui.fullscreenBlockId =
       store.ui.fullscreenBlockId === bid ? null : bid;
-    store.emit();
+    store.emitUi();
   },
   downloadHtml(bid, blk) {
     downloadText(`${bid}.html`, blk.content || '', 'text/html');
@@ -193,18 +227,7 @@ const CANVAS_HANDLERS = Object.freeze({
   }
 });
 
-export function handleActionClick(target, store) {
-  const el = target.closest(ACTION_SELECTOR);
-  if (!el) {
-    return;
-  }
-  const d = el.dataset;
-  for (const [key, fn] of Object.entries(CLICK_HANDLERS)) {
-    if (key in d) {
-      fn(d, store);
-      return;
-    }
-  }
+function dispatchCanvasClick(d, store) {
   const note = store.activeNote();
   if (!note) {
     return;
@@ -221,7 +244,31 @@ export function handleActionClick(target, store) {
   }
 }
 
-export async function handleCloudSubmit(form, store) {
+export function handleActionClick(target, store) {
+  if (target.closest('a.inline-link, audio, video')) {
+    return;
+  }
+  const el = target.closest(ACTION_SELECTOR);
+  if (!el) {
+    return;
+  }
+  const d = el.dataset;
+  if ('closeBackdrop' in d) {
+    if (target === el) {
+      CLICK_HANDLERS.closeOverlay(d, store);
+    }
+    return;
+  }
+  for (const [key, fn] of Object.entries(CLICK_HANDLERS)) {
+    if (key in d) {
+      fn(d, store);
+      return;
+    }
+  }
+  dispatchCanvasClick(d, store);
+}
+
+export async function handleCloudSubmit(form, store, onSynced = null) {
   const fd = new FormData(form);
   const cfg = {
     baseUrl: String(fd.get('baseUrl') || '').trim(),
@@ -231,23 +278,18 @@ export async function handleCloudSubmit(form, store) {
   store.updateCloud(cfg);
   if (cfg.baseUrl) {
     try {
-      const client = new PocketNotesCloudClient(cfg);
-      const pending = await client.flushQueue(store.state.offlineQueue);
-      store.state.offlineQueue = pending;
-      const synced = await client.pullWorkspace();
-      if (synced.notes.length > 0) {
-        store.state.notes = synced.notes;
-        store.state.activeNoteId = synced.notes[0].note_id;
+      const synced = await syncCloudWorkspace(store, cfg);
+      if (synced) {
+        store.flash(`已同步 ${cfg.namespace} (${synced.notes.length} 篇)`);
+        if (onSynced) {
+          onSynced();
+        }
       }
-      if (synced.events.length > 0) {
-        store.state.calendarEvents = synced.events;
-      }
-      store.updateCloud({ status: 'online' });
-      store.flash(`已同步 ${cfg.namespace} (${synced.notes.length} 篇)`);
     } catch (err) {
+      store.updateCloud({ status: 'error' });
       store.flash(`连接失败: ${err.message}`);
     }
   }
   store.ui.modal = null;
-  store.emit();
+  store.emitUi();
 }

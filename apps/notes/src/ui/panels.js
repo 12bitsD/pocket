@@ -8,6 +8,8 @@ import {
 } from '../domain/blocks.js';
 import { ICONS } from './icons.js';
 
+const ON_CLS = ' is-on';
+
 export function renderMarginComments(store) {
   if (!store.prefs.showComments) {
     return '';
@@ -27,6 +29,8 @@ export function renderMarginComments(store) {
 }
 
 function renderCommentCard(cmt) {
+  const cid = escapeHtml(cmt.comment_id);
+  const resolved = cmt.status === 'resolved';
   const quote = cmt.quote_exact
     ? `<div class="cmt-quote">“${escapeHtml(cmt.quote_exact)}”</div>`
     : '';
@@ -36,22 +40,124 @@ function renderCommentCard(cmt) {
         `<div class="cmt-reply"><span class="cmt-author">${escapeHtml(r.author)}</span> ${escapeHtml(r.body)}</div>`
     )
     .join('');
-  const mergeBtn = cmt.proposal_id
-    ? `<button type="button" class="mini-btn accent" data-resolve-comment="${cmt.comment_id}" data-merge-prop="${cmt.proposal_id}">采纳并解决</button>`
-    : `<button type="button" class="mini-btn" data-resolve-comment="${cmt.comment_id}">解决</button>`;
+  let actionHtml = '<span class="policy-tag">已解决</span>';
+  if (!resolved) {
+    actionHtml = cmt.proposal_id
+      ? `<button type="button" class="mini-btn accent" data-resolve-comment="${cid}" data-merge-prop="${escapeHtml(cmt.proposal_id)}">采纳并解决</button>`
+      : `<button type="button" class="mini-btn" data-resolve-comment="${cid}">解决</button>`;
+  }
+  const replyForm = resolved
+    ? ''
+    : `<form class="cmt-reply-form" data-reply-form="${cid}"><input type="text" placeholder="回复或 @agent..." name="reply"></form>`;
   return `
-<div class="cmt-card" data-comment-id="${cmt.comment_id}">
+<div class="cmt-card${resolved ? ' is-resolved' : ''}" data-comment-id="${cid}">
   <div class="cmt-head">
     <span class="cmt-author">${escapeHtml(cmt.author)}</span>
-    <div class="cmt-head-acts">${mergeBtn}</div>
+    <div class="cmt-head-acts">${actionHtml}</div>
   </div>
   ${quote}
   <p class="cmt-body">${escapeHtml(cmt.body)}</p>
   ${replies}
-  <form class="cmt-reply-form" data-reply-form="${cmt.comment_id}">
-    <input type="text" placeholder="回复或 @agent..." name="reply">
-  </form>
+  ${replyForm}
 </div>`;
+}
+
+function renderDiffItems(diffs) {
+  if (diffs.length === 0) {
+    return '<p class="muted-note">无块级变更。</p>';
+  }
+  const opLabels = { added: '新增', removed: '删除', modified: '修改' };
+  return diffs
+    .map((d) => {
+      const blk = d.after || d.before || {};
+      const label = opLabels[d.op] || '修改';
+      const txt = blk.summary || blk.text || blk.props?.title || '';
+      return `<div class="diff-item diff-${escapeHtml(d.op)}"><span class="diff-badge">${label} · ${escapeHtml(blk.kind || '')}</span><p>${escapeHtml(txt)}</p></div>`;
+    })
+    .join('');
+}
+
+function renderCommitDiffs(note, activeId) {
+  const cur = (note.commits || []).find((c) => c.commit_id === activeId);
+  if (!cur) {
+    return '<p class="muted-note">未选择版本。</p>';
+  }
+  if (!Array.isArray(cur.blocks)) {
+    return '<p class="muted-note">云端摘要版本（点击回滚将调用云端版本恢复）。</p>';
+  }
+  const prev = cur.parent_commit_id
+    ? (note.commits || []).find((c) => c.commit_id === cur.parent_commit_id)
+    : null;
+  const diffs = diffBlockLists(prev?.blocks || [], cur.blocks);
+  return renderDiffItems(diffs);
+}
+
+function sortCommitsDesc(commits) {
+  return [...(commits || [])].sort((a, b) =>
+    String(b.created_at || '').localeCompare(String(a.created_at || ''))
+  );
+}
+
+function renderHistoryBody(note, store) {
+  const commits = sortCommitsDesc(note.commits);
+  const activeId = store.ui.diffCommitId || commits[0]?.commit_id;
+  const rows = commits
+    .map((c) => {
+      const cid = escapeHtml(c.commit_id);
+      const sel = c.commit_id === activeId ? ' is-selected' : '';
+      const isAgent = String(c.author).startsWith('@');
+      return `<div class="commit-row${sel}" data-select-commit="${cid}"><div class="commit-top"><span class="commit-dot${isAgent ? ' is-agent' : ''}"></span><code>${escapeHtml(c.commit_id.slice(0, 8))}</code><span class="commit-author">${escapeHtml(c.author)}</span><button type="button" class="mini-btn" data-revert-commit="${cid}">回滚</button></div><div class="commit-msg">${escapeHtml(c.message)}</div></div>`;
+    })
+    .join('');
+  return `<div class="commit-list">${rows}</div><div class="diff-section"><h4>块级 Diff</h4>${renderCommitDiffs(note, activeId)}</div>`;
+}
+
+function renderProposalsBody(note, store) {
+  const openProps = (store.state.proposals || []).filter(
+    (p) => p.note_id === note.note_id && p.status === 'open'
+  );
+  if (openProps.length === 0) {
+    return '<p class="muted-note">当前文档暂无待审提案。</p>';
+  }
+  return openProps
+    .map((p) => {
+      const pid = escapeHtml(p.proposal_id);
+      const target = p.preview_blocks || p.preview_tree || [];
+      const diffs = p.diff || diffBlockLists(note.blocks || [], target);
+      return `
+<div class="cmt-card">
+  <div class="cmt-head">
+    <span class="cmt-author">${escapeHtml(p.author)}</span>
+    <div class="cmt-head-acts">
+      <button type="button" class="mini-btn accent" data-merge-proposal="${pid}">采纳</button>
+      <button type="button" class="mini-btn" data-discard-proposal="${pid}">忽略</button>
+    </div>
+  </div>
+  <p class="cmt-body">${escapeHtml(p.message)}</p>
+  <div class="diff-section">${renderDiffItems(diffs)}</div>
+</div>`;
+    })
+    .join('');
+}
+
+function renderCommentsDrawerBody(note, store) {
+  const list = (store.state.comments || []).filter(
+    (c) => c.note_id === note.note_id
+  );
+  const targetHint = store.ui.commentBlockId
+    ? `<p class="muted-note">正在批注块 <code>${escapeHtml(store.ui.commentBlockId)}</code></p>`
+    : '';
+  const cards =
+    list.length === 0
+      ? '<p class="muted-note">暂无批注，下方直接发起或点击段落右侧图标批注。</p>'
+      : list.map((c) => renderCommentCard(c)).join('');
+  return `
+<form class="new-cmt-form" id="new-comment-form">
+  ${targetHint}
+  <textarea name="body" rows="2" placeholder="写一条批注，输入 @work-agent 可唤起协作..."></textarea>
+  <button type="submit" class="primary-btn">添加批注</button>
+</form>
+<div class="cmt-stack">${cards}</div>`;
 }
 
 export function renderDrawer(store) {
@@ -63,71 +169,39 @@ export function renderDrawer(store) {
   if (!note) {
     return '';
   }
-  const title = kind === 'history' ? 'Git 版本历史与 Diff' : '文档批注';
-  const body =
-    kind === 'history'
-      ? renderHistoryBody(note, store)
-      : renderCommentsDrawerBody(note, store);
+  const titles = {
+    history: 'Git 版本历史与 Diff',
+    proposals: '待审提案 Diff',
+    comments: '文档批注'
+  };
+  let body = renderCommentsDrawerBody(note, store);
+  if (kind === 'history') {
+    body = renderHistoryBody(note, store);
+  } else if (kind === 'proposals') {
+    body = renderProposalsBody(note, store);
+  }
   return `
-<div class="drawer-backdrop no-print" data-close-overlay></div>
+<div class="drawer-backdrop no-print" data-close-backdrop></div>
 <aside class="drawer-panel no-print">
   <div class="drawer-head">
-    <strong>${title}</strong>
+    <strong>${titles[kind] || '文档批注'}</strong>
     <button type="button" class="icon-btn" data-close-overlay>${ICONS.close}</button>
   </div>
   <div class="drawer-body">${body}</div>
 </aside>`;
 }
 
-const ON_CLS = ' is-on';
-
-function renderCommitDiffs(note, activeId) {
-  const cur = (note.commits || []).find((c) => c.commit_id === activeId);
-  const prev = cur?.parent_commit_id
-    ? (note.commits || []).find((c) => c.commit_id === cur.parent_commit_id)
-    : null;
-  const diffs = cur ? diffBlockLists(prev?.blocks || [], cur.blocks || []) : [];
-  if (diffs.length === 0) {
-    return '<p class="muted-note">该版本与上一版本无块级变更。</p>';
-  }
-  const opLabels = { added: '新增', removed: '删除', modified: '修改' };
-  return diffs
-    .map((d) => {
-      const blk = d.after || d.before;
-      const label = opLabels[d.op] || '修改';
-      const txt = blk.summary || blk.text || blk.props?.title || '';
-      return `<div class="diff-item diff-${d.op}"><span class="diff-badge">${label} · ${escapeHtml(blk.kind)}</span><p>${escapeHtml(txt)}</p></div>`;
-    })
+export function renderSearchResults(store) {
+  const matches = searchNotes(store.state.notes, store.ui.searchQuery);
+  const rows = matches
+    .map(
+      (n) =>
+        `<button type="button" class="cmd-row" data-open-note="${escapeHtml(n.note_id)}">` +
+        `<span class="cmd-kind">${n.kind === 'record' ? 'REC' : 'DOC'}</span>` +
+        `<span>${escapeHtml(n.title)}</span></button>`
+    )
     .join('');
-}
-
-function renderHistoryBody(note, store) {
-  const commits = [...(note.commits || [])].reverse();
-  const activeId = store.ui.diffCommitId || commits[0]?.commit_id;
-  const rows = commits
-    .map((c) => {
-      const sel = c.commit_id === activeId ? ' is-selected' : '';
-      const isAgent = String(c.author).startsWith('@');
-      return `<div class="commit-row${sel}" data-select-commit="${c.commit_id}"><div class="commit-top"><span class="commit-dot${isAgent ? ' is-agent' : ''}"></span><code>${escapeHtml(c.commit_id.slice(0, 8))}</code><span class="commit-author">${escapeHtml(c.author)}</span><button type="button" class="mini-btn" data-revert-commit="${c.commit_id}">回滚</button></div><div class="commit-msg">${escapeHtml(c.message)}</div></div>`;
-    })
-    .join('');
-  return `<div class="commit-list">${rows}</div><div class="diff-section"><h4>块级 Diff</h4>${renderCommitDiffs(note, activeId)}</div>`;
-}
-
-function renderCommentsDrawerBody(note, store) {
-  const list = (store.state.comments || []).filter(
-    (c) => c.note_id === note.note_id
-  );
-  const cards =
-    list.length === 0
-      ? '<p class="muted-note">暂无批注，下方直接发起或点击段落右侧图标批注。</p>'
-      : list.map((c) => renderCommentCard(c)).join('');
-  return `
-<form class="new-cmt-form" id="new-comment-form">
-  <textarea name="body" rows="2" placeholder="写一条批注，输入 @work-agent 可唤起协作..."></textarea>
-  <button type="submit" class="primary-btn">添加批注</button>
-</form>
-<div class="cmt-stack">${cards}</div>`;
+  return rows || '<p class="muted-note">无匹配文档</p>';
 }
 
 export function renderModal(store) {
@@ -146,7 +220,7 @@ export function renderModal(store) {
     return '';
   }
   return `
-<div class="modal-backdrop no-print" data-close-overlay>
+<div class="modal-backdrop no-print" data-close-backdrop>
   <div class="modal-card" role="dialog" aria-modal="true">
     ${fn(store)}
   </div>
@@ -154,19 +228,10 @@ export function renderModal(store) {
 }
 
 function renderSearchModal(store) {
-  const matches = searchNotes(store.state.notes, store.ui.searchQuery);
-  const rows = matches
-    .map(
-      (n) =>
-        `<button type="button" class="cmd-row" data-open-note="${n.note_id}">` +
-        `<span class="cmd-kind">${n.kind === 'record' ? 'REC' : 'DOC'}</span>` +
-        `<span>${escapeHtml(n.title)}</span></button>`
-    )
-    .join('');
   return `
 <div class="modal-head"><strong>全局搜索与命令</strong><button type="button" class="icon-btn" data-close-overlay>${ICONS.close}</button></div>
 <input id="global-search-input" class="modal-input" type="search" value="${escapeHtml(store.ui.searchQuery)}" placeholder="搜标题、正文、画板摘要或标签...">
-<div class="cmd-list">${rows || '<p class="muted-note">无匹配文档</p>'}</div>`;
+<div class="cmd-list">${renderSearchResults(store)}</div>`;
 }
 
 function optChip(isOn, attrs, label) {

@@ -3,8 +3,17 @@ from contextlib import asynccontextmanager
 import json
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
-import websockets
-from websockets.exceptions import ConnectionClosed, WebSocketException
+try:
+    import websockets
+    from websockets.exceptions import ConnectionClosed, WebSocketException
+except ImportError:
+    websockets = None
+
+    class WebSocketException(Exception):
+        pass
+
+    class ConnectionClosed(WebSocketException):
+        pass
 
 from .errors import CliError
 
@@ -106,7 +115,11 @@ async def recv_ws_frame(ws) -> dict:
 
 @asynccontextmanager
 async def open_sync_ws(target, last_seq: int):
-    connect_fn = target.ws_connect or websockets.connect
+    connect_fn = target.ws_connect or (
+        websockets.connect if websockets is not None else None
+    )
+    if connect_fn is None:
+        raise CliError("sync commands require the 'websockets' package")
     url = build_ws_url(target.base_url, target.namespace)
     hello = dict(type="HELLO", last_seq=last_seq)
     if target.token:

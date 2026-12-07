@@ -1,8 +1,9 @@
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 import re
 
-from .auth import authenticate_raw_conn
+from .auth import authenticate_raw_conn, namespace_identity
 from .errors import ERR_UNAUTHORIZED, RpcError
 from .namespace import normalize_namespace
 
@@ -167,8 +168,8 @@ async def require_bearer_or_namespace(
     # to /v1/app/latest and /v1/app/download. A present but invalid
     # bearer is never downgraded to namespace auth.
     if isinstance(authorization, str) and authorization.strip():
-        await require_bearer_auth(ctx, authorization)
-        return
+        raw_id = await require_bearer_auth(ctx, authorization)
+        return replace(raw_id, namespace=normalize_namespace(raw_namespace))
     if raw_namespace is None:
         raise RpcError(401, ERR_UNAUTHORIZED, "Valid bearer token required")
-    normalize_namespace(raw_namespace)
+    return namespace_identity(normalize_namespace(raw_namespace), "web")

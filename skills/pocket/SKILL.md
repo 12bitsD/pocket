@@ -24,7 +24,7 @@ pocket whoami
 ```bash
 pocket context today --json
 ```
-Returns today's calendar events, open todos, today's Record outline, and open `@agent` comments in a single round-trip.
+Returns today's calendar events, open todos, today's Record outline, and open comments in a single round-trip.
 
 ### B. Progressive Reading (Protect Context Window)
 1. **Outline first**: `pocket note read <ref> --view outline` (metadata + block IDs + previews).

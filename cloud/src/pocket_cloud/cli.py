@@ -6,19 +6,28 @@ import os
 import sys
 from uuid import uuid4
 
-import httpx
-
 from .cli_commands import (
     add_domain_parsers,
     format_table,
     rpc_read,
     rpc_write,
 )
+from .cli_http import (
+    HTTP_ERRORS,
+    format_notes_output,
+    open_http_client,
+    parse_rpc_data,
+)
 from .cli_notes import add_notes_parsers
-from .cli_profile import active_profile, add_profile_parsers, default_base_url
+from .cli_profile import (
+    active_profile,
+    add_profile_parsers,
+    default_base_url,
+    validate_base_url,
+)
 from .cli_skill import add_skill_parsers
 from .cli_sync import add_sync_parsers
-from .errors import CliError
+from .errors import CliError, RpcError
 from .mcp_server import run_stdio_mcp
 from .namespace import DEFAULT_NAMESPACE, NAMESPACE_PATTERN
 
@@ -39,7 +48,7 @@ class CliRuntime:
     env: dict = None
 
 
-def format_http_error(response: httpx.Response) -> str:
+def format_http_error(response) -> str:
     try:
         error = response.json().get("error", dict())
     except ValueError:
@@ -57,21 +66,28 @@ class RpcClient:
         self.client = client
         self.target = target
 
-    async def call(self, method, params, request_id=None):
+    async def call(self, method, params, request_id=None, *, source=None):
         body = dict(params=params)
         if request_id is not None:
             body["request_id"] = request_id
+        author = str(params.get("author") or "").strip() if isinstance(
+            params, dict
+        ) else ""
+        if source is not None:
+            body["source"] = source
+        elif author.startswith("@"):
+            body["source"] = "agent"
         headers = {"X-Pocket-Namespace": self.target.namespace}
         if self.target.token:
             headers["Authorization"] = f"Bearer {self.target.token}"
         url = f"{self.target.base_url}/v1/rpc/{method}"
         try:
             response = await self.client.post(url, json=body, headers=headers)
-        except httpx.HTTPError as exc:
+        except HTTP_ERRORS as exc:
             raise CliError(f"Request failed: {exc}") from exc
         if response.status_code >= 400:
             raise CliError(format_http_error(response))
-        return response.json()["data"]
+        return parse_rpc_data(response)
 
 
 def build_parser():
@@ -178,11 +194,9 @@ def _print_cli_result(data, args) -> None:
     if json_mode:
         print(json.dumps(data, ensure_ascii=False, indent=2))
         return
-    if isinstance(data, dict) and "markdown" in data:
-        print(data["markdown"], end="")
-        return
-    if isinstance(data, dict) and "skill_markdown" in data:
-        print(data["skill_markdown"], end="")
+    formatted = format_notes_output(data)
+    if formatted is not None:
+        print(formatted, end="")
         return
     print(format_table(data))
 
@@ -197,8 +211,7 @@ async def run_with_args(args, target: Target, client, env=None):
     return data
 
 
-def build_target(env, args=None, ws_connect=None) -> Target:
-    prof = active_profile(env)
+def _resolve_target_namespace(env, args, prof) -> str:
     raw_ns = (
         getattr(args, "namespace", None)
         or env.get("POCKET_NAMESPACE")
@@ -206,14 +219,30 @@ def build_target(env, args=None, ws_connect=None) -> Target:
         or DEFAULT_NAMESPACE
     )
     namespace = str(raw_ns).strip().lower()
-    if not NAMESPACE_PATTERN.fullmatch(namespace):
+    needs_strict = getattr(args, "uses_http", True) or getattr(
+        args, "is_watch", False
+    )
+    if NAMESPACE_PATTERN.fullmatch(namespace):
+        return namespace
+    if needs_strict:
         raise CliError(
             "Invalid namespace: must match [a-z0-9][a-z0-9_-]{0,31}"
         )
+    return DEFAULT_NAMESPACE
+
+
+def build_target(env, args=None, ws_connect=None) -> Target:
+    prof = active_profile(env)
+    namespace = _resolve_target_namespace(env, args, prof)
     raw_url = getattr(args, "base_url", None) or default_base_url(env, prof)
+    base_url = (
+        validate_base_url(raw_url)
+        if getattr(args, "uses_http", True)
+        else str(raw_url).rstrip("/")
+    )
     token = env.get("POCKET_TOKEN") or prof.get("token")
     return Target(
-        base_url=str(raw_url).rstrip("/"),
+        base_url=base_url,
         token=token,
         namespace=namespace,
         ws_connect=ws_connect,
@@ -223,7 +252,7 @@ def build_target(env, args=None, ws_connect=None) -> Target:
 async def run_with_client(args, target: Target, client=None, env=None):
     if client is not None or not args.uses_http:
         return await run_with_args(args, target, client, env=env)
-    async with httpx.AsyncClient(timeout=10) as owned_client:
+    async with open_http_client(timeout=10.0) as owned_client:
         return await run_with_args(args, target, owned_client, env=env)
 
 
@@ -235,7 +264,10 @@ async def run(argv, env, client=None, ws_connect=None):
 
 async def handle_mcp(args, rt: CliRuntime):
     _ = args
-    return await run_stdio_mcp(rt.rpc)
+    author = active_profile(rt.env).get("author") or "@mcp-agent"
+    if not str(author).startswith("@"):
+        author = f"@{author}"
+    return await run_stdio_mcp(rt.rpc, default_author=author)
 
 
 async def handle_status(args, rt: CliRuntime):
@@ -243,10 +275,11 @@ async def handle_status(args, rt: CliRuntime):
     try:
         response = await rt.rpc.client.get(f"{rt.target.base_url}/healthz")
         response.raise_for_status()
-    except httpx.HTTPError as exc:
+        health = response.json()
+    except (*HTTP_ERRORS, ValueError) as exc:
         raise CliError(f"Health check failed: {exc}") from exc
     identity = await rt.rpc.call("auth.status", dict())
-    return dict(health=response.json(), identity=identity)
+    return dict(health=health, identity=identity)
 
 
 async def handle_pair_claim(args, rt: CliRuntime):
@@ -322,7 +355,7 @@ def main():
             )
         else:
             asyncio.run(run_with_client(args, build_target(env, args), env=env))
-    except CliError as error:
+    except (CliError, RpcError) as error:
         print("pocket-cloud: %s" % str(error), file=sys.stderr)
         raise SystemExit(1)
     except KeyboardInterrupt:

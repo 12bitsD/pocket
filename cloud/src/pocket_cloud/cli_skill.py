@@ -1,3 +1,4 @@
+from importlib import resources
 from pathlib import Path
 from types import MappingProxyType
 
@@ -29,30 +30,49 @@ pocket whoami
 
 ## 2. Progressive Reading (Save Tokens!)
 1. Always start with `pocket context today --json` or `pocket note read <ref> --view outline`.
-2. Use `pocket note read <ref>` (default `read` view) for clean anchored Markdown where large HTML canvases & whiteboards are folded into single-line summaries.
+2. Use `pocket note read <ref>` (default `read` view; `{ref}` accepts `today`, `yesterday`, `YYYY-MM-DD`, `note_id`, or `slug`) for clean anchored Markdown where large HTML canvases & whiteboards are folded into single-line summaries.
 3. Only call `pocket note read <ref> --view raw --block <blk_id>` when modifying that specific canvas/whiteboard.
 
-## 3. Writing & Editing Discipline
+## 3. Writing, Comments & Editing Discipline
 - **Daily stream / brief**: `pocket note append today "..." -m "commit msg"`
 - **HTML interactive canvas**: `pocket note append today --html ./brief.html --title "Daily Brief" --width wide --summary "3 key takeaways" -m "Deliver brief"`
 - **Whiteboard from semantic DSL**: `pocket note append <ref> --board-dsl ./arch.yaml --title "Architecture" -m "Add architecture board"`
 - **Long-doc surgical edits**: prefer `pocket note pull <ref> -o ./draft/` -> edit locally -> `pocket note push ./draft/ -m "..." [--propose]` OR `pocket note patch`.
+- **Comments**: `pocket note comment add <ref> "..." [--block <id>] [--quote "..."]` and `pocket note comment reply <comment_id> "..." [--propose ./patch.json]`.
 - **Respect human guardrails**: if an error returns `DOC_LOCKED`, re-run with `--propose` instead of forcing an overwrite.
 
 ## 4. Pocket Paper-Ink HTML Canvas Rules
 - Never use purple/indigo gradients or cold pure black `#000`.
-- Prefer injected theme CSS variables: `var(--paper)`, `var(--card)`, `var(--ink)`, `var(--ink-2)`, `var(--border)`, `var(--vermilion)`, `var(--pine)`, `var(--sans)`, `var(--mono)`.
+- Prefer injected theme CSS variables: `var(--paper)`, `var(--subtle)`, `var(--card)`, `var(--ink)`, `var(--ink-2)`, `var(--ink-3)`, `var(--border)`, `var(--rule)`, `var(--vermilion)`, `var(--vermilion-wash)`, `var(--pine)`, `var(--sans)`, `var(--serif)`, `var(--mono)`.
 - Always supply `--summary` so search and other agents never need to parse raw HTML.
 
-## 5. Zero-CLI HTTP Fallback
+## 5. MCP Native Tools (`pocket mcp`)
+Run `pocket mcp` for a stdlib JSON-RPC 2.0 stdio MCP server exposing `pocket_context_today`, `pocket_note_search`, `pocket_note_read`, `pocket_note_append`, `pocket_note_patch`, `pocket_note_propose`, `pocket_comment_add`, and `pocket_comment_reply`.
+
+## 6. Zero-CLI HTTP Fallback
 When the CLI is unavailable, call `GET /v1/agent/guide` with `X-Pocket-Namespace: <namespace>` for live endpoint reference, `GET /v1/agent/context/today`, `GET /v1/notes/{ref}?view=read` (`Accept: text/markdown`), and `POST /v1/notes/{ref}/append` (`Content-Type: text/markdown` or `text/html`).
 """
 
 
+def _read_bundled_skill() -> str | None:
+    try:
+        bundled = resources.files("pocket_cloud").joinpath("SKILL.md")
+        if bundled.is_file():
+            return bundled.read_text(encoding="utf-8")
+        return None
+    except (OSError, TypeError, AttributeError):
+        return None
+
+
 def load_skill_text() -> str:
-    repo_skill = Path(__file__).parents[3] / "skills" / "pocket" / "SKILL.md"
-    if repo_skill.is_file():
-        return repo_skill.read_text(encoding="utf-8")
+    bundled = _read_bundled_skill()
+    if bundled is not None:
+        return bundled
+    parents = Path(__file__).resolve().parents
+    if len(parents) > 3:
+        repo_skill = parents[3] / "skills" / "pocket" / "SKILL.md"
+        if repo_skill.is_file():
+            return repo_skill.read_text(encoding="utf-8")
     return BUNDLED_SKILL_FALLBACK
 
 

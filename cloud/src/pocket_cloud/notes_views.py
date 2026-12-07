@@ -12,12 +12,16 @@ def _format_canvas_block(block: dict, *, include_raw: bool) -> str:
     return f"```{tag}\n{raw}\n```"
 
 
-def _format_block_line(block: dict, *, include_raw: bool) -> str:
-    kind = block["kind"]
-    props = block.get("props") or dict()
+def _safe_heading_level(props: dict) -> int:
+    try:
+        return max(1, min(3, int(props.get("level", 1))))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _format_structured_block(kind: str, block: dict, props: dict) -> str | None:
     if kind == "heading":
-        level = max(1, min(3, int(props.get("level", 1))))
-        return f"{'#' * level} {block.get('text', '')}"
+        return f"{'#' * _safe_heading_level(props)} {block.get('text', '')}"
     if kind == "divider":
         return "---"
     if kind == "quote":
@@ -28,17 +32,28 @@ def _format_block_line(block: dict, *, include_raw: bool) -> str:
         tone = props.get("tone", "note")
         return f"> [!{tone.upper()}] {block.get('text', '')}"
     if kind == "code":
-        lang = props.get("lang", "")
-        return f"```{lang}\n{block.get('text', '')}\n```"
+        return f"```{props.get('lang', '')}\n{block.get('text', '')}\n```"
     if kind == "math":
         return f"$$\n{block.get('text', '')}\n$$"
+    return None
+
+
+def _format_block_line(block: dict, *, include_raw: bool) -> str:
+    kind = block["kind"]
+    props = block.get("props") or dict()
+    rendered = _format_structured_block(kind, block, props)
+    if rendered is not None:
+        return rendered
     if kind == "entry_stamp":
         stamp = props.get("time", "")
         author = props.get("author", "me")
         return f"**{stamp}** `{author}` {block.get('text', '')}".strip()
     if kind in BLOB_BLOCK_KINDS:
         return _format_canvas_block(block, include_raw=include_raw)
-    return block.get("text", "")
+    text = str(block.get("text", ""))
+    if kind in ("media", "pocket_ref") and not text.strip():
+        return f"[{kind} {block['id']}]"
+    return text
 
 
 def render_read_markdown(

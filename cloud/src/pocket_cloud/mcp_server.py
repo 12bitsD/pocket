@@ -63,6 +63,7 @@ TOOL_SPECS = (
                 "markdown": {"type": "string"},
                 "html": {"type": "string"},
                 "whiteboard_dsl": {"type": "object"},
+                "section": {"type": "string"},
                 "title": {"type": "string"},
                 "width": {"type": "string"},
                 "summary": {"type": "string"},
@@ -147,6 +148,14 @@ TOOL_ROUTE_MAP = MappingProxyType(
 )
 
 
+def _rpc_error(req_id, code: int, message: str) -> dict:
+    return dict(
+        jsonrpc=JSONRPC_VERSION,
+        id=req_id,
+        error=dict(code=code, message=message),
+    )
+
+
 def list_mcp_tools() -> list[dict]:
     return [
         dict(name=name, description=desc, inputSchema=schema)
@@ -154,11 +163,17 @@ def list_mcp_tools() -> list[dict]:
     ]
 
 
-async def handle_mcp_request(rpc, req: dict) -> dict | None:
+async def handle_mcp_request(
+    rpc, req, *, default_author: str = "@mcp-agent"
+) -> dict | None:
+    if not isinstance(req, dict):
+        return _rpc_error(None, -32600, "Invalid Request: expected JSON object")
+    if "id" not in req:
+        return None
     req_id = req.get("id")
     method = req.get("method", "")
-    if method == "notifications/initialized":
-        return None
+    if method == "ping":
+        return dict(jsonrpc=JSONRPC_VERSION, id=req_id, result=dict())
     if method == "initialize":
         return dict(
             jsonrpc=JSONRPC_VERSION,
@@ -176,38 +191,49 @@ async def handle_mcp_request(rpc, req: dict) -> dict | None:
             result=dict(tools=list_mcp_tools()),
         )
     if method == "tools/call":
-        return await _handle_tool_call(rpc, req_id, req.get("params") or {})
-    return dict(
-        jsonrpc=JSONRPC_VERSION,
-        id=req_id,
-        error=dict(code=-32601, message=f"Unknown MCP method: {method}"),
-    )
+        raw_params = req.get("params")
+        if raw_params is None:
+            raw_params = dict()
+        if not isinstance(raw_params, dict):
+            return _rpc_error(req_id, -32602, "params must be an object")
+        return await _handle_tool_call(
+            rpc, req_id, raw_params, default_author=default_author
+        )
+    return _rpc_error(req_id, -32601, f"Unknown MCP method: {method}")
 
 
-async def _handle_tool_call(rpc, req_id, params: dict) -> dict:
+async def _handle_tool_call(
+    rpc, req_id, params: dict, *, default_author: str
+) -> dict:
     name = str(params.get("name", ""))
     route = TOOL_ROUTE_MAP.get(name)
     if route is None:
-        return dict(
-            jsonrpc=JSONRPC_VERSION,
-            id=req_id,
-            error=dict(code=-32602, message=f"Unknown tool: {name}"),
-        )
-    rpc_method, is_write = route
-    arguments = params.get("arguments") or dict()
-    request_id = f"mcp_{uuid4().hex}" if is_write else None
+        return _rpc_error(req_id, -32602, f"Unknown tool: {name}")
+    raw_args = params.get("arguments")
+    if raw_args is None:
+        raw_args = dict()
+    if not isinstance(raw_args, dict):
+        return _rpc_error(req_id, -32602, "arguments must be an object")
+    arguments = dict(raw_args)
+    if route[1]:
+        raw_author = str(arguments.get("author") or "").strip()
+        if not raw_author.startswith("@"):
+            arguments["author"] = default_author
     try:
-        data = await rpc.call(rpc_method, arguments, request_id)
-        text = json.dumps(data, ensure_ascii=False, indent=2)
-        result = dict(content=[dict(type="text", text=text)], isError=False)
-    except (CliError, RpcError, OSError, ValueError) as exc:
-        result = dict(
-            content=[dict(type="text", text=str(exc))], isError=True
+        data = await rpc.call(
+            route[0], arguments, f"mcp_{uuid4().hex}" if route[1] else None
         )
+        rendered = json.dumps(data, ensure_ascii=False, indent=2)
+        result = dict(
+            content=[dict(type="text", text=rendered)], isError=False
+        )
+    except (CliError, RpcError, OSError, ValueError) as exc:
+        msg = str(exc) or getattr(exc, "message", exc.__class__.__name__)
+        result = dict(content=[dict(type="text", text=msg)], isError=True)
     return dict(jsonrpc=JSONRPC_VERSION, id=req_id, result=result)
 
 
-async def run_stdio_mcp(rpc) -> dict:
+async def run_stdio_mcp(rpc, *, default_author: str = "@mcp-agent") -> dict:
     loop = asyncio.get_running_loop()
     while True:
         line = await loop.run_in_executor(None, sys.stdin.readline)
@@ -219,8 +245,11 @@ async def run_stdio_mcp(rpc) -> dict:
         try:
             req = json.loads(raw)
         except ValueError:
-            continue
-        resp = await handle_mcp_request(rpc, req)
+            resp = _rpc_error(None, -32700, "Parse error: invalid JSON")
+        else:
+            resp = await handle_mcp_request(
+                rpc, req, default_author=default_author
+            )
         if resp is not None:
             sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
             sys.stdout.flush()

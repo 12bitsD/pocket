@@ -7,10 +7,18 @@ function blobToDataUrl(blob) {
   });
 }
 
+function formatDuration(totalSeconds) {
+  const sec = Math.max(1, Math.round(totalSeconds));
+  const mins = Math.floor(sec / 60);
+  const rem = String(sec % 60).padStart(2, '0');
+  return `${mins}:${rem}`;
+}
+
 export class VoiceRecorderController {
   constructor(store) {
     this.store = store;
     this._recorder = null;
+    this._starting = false;
     this._chunks = [];
     this._startedAt = 0;
   }
@@ -19,7 +27,40 @@ export class VoiceRecorderController {
     return this._recorder !== null && this._recorder.state === 'recording';
   }
 
+  attachRecorder(rec, stream) {
+    this._chunks = [];
+    this._startedAt = Date.now();
+    rec.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        this._chunks.push(ev.data);
+      }
+    };
+    rec.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      const dur = formatDuration((Date.now() - this._startedAt) / 1000);
+      const mime = rec.mimeType || 'audio/webm';
+      const blob = new Blob(this._chunks, { type: mime });
+      const dataUrl = await blobToDataUrl(blob);
+      this._recorder = null;
+      this.store.appendBlock(
+        {
+          kind: 'media',
+          text: '语音速记已保存（联网后可由 Agent 自动转写润色）。',
+          props: { kind: 'audio', duration: dur, src: dataUrl }
+        },
+        `语音速记 (${dur})`
+      );
+      this.store.flash(`语音已保存 (${dur})`);
+    };
+    this._recorder = rec;
+    rec.start();
+    this.store.flash('正在录音，再次点击结束');
+  }
+
   async toggle() {
+    if (this._starting) {
+      return;
+    }
     if (this.isRecording()) {
       this._recorder.stop();
       return;
@@ -29,39 +70,14 @@ export class VoiceRecorderController {
       this.recordFallback();
       return;
     }
+    this._starting = true;
     try {
       const stream = await media.getUserMedia({ audio: true });
-      const rec = new globalThis.MediaRecorder(stream);
-      this._chunks = [];
-      this._startedAt = Date.now();
-      rec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          this._chunks.push(ev.data);
-        }
-      };
-      rec.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        const elapsed = Math.round((Date.now() - this._startedAt) / 1000);
-        const dur = `0:${String(Math.max(1, elapsed)).padStart(2, '0')}`;
-        const mime = rec.mimeType || 'audio/webm';
-        const blob = new Blob(this._chunks, { type: mime });
-        const dataUrl = await blobToDataUrl(blob);
-        this._recorder = null;
-        this.store.appendBlock(
-          {
-            kind: 'media',
-            text: '语音速记已保存（联网后可由 Agent 自动转写润色）。',
-            props: { kind: 'audio', duration: dur, src: dataUrl }
-          },
-          `语音速记 (${dur})`
-        );
-        this.store.flash(`语音已保存 (${dur})`);
-      };
-      this._recorder = rec;
-      rec.start();
-      this.store.flash('正在录音，再次点击结束');
+      this.attachRecorder(new globalThis.MediaRecorder(stream), stream);
     } catch {
       this.recordFallback();
+    } finally {
+      this._starting = false;
     }
   }
 

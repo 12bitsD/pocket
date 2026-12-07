@@ -1,8 +1,10 @@
 from uuid import uuid4
 
+from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
 from .errors import RpcError
+from .notes_auth import require_owner_auth
 from .notes_blocks import NOTE_KINDS, WRITE_POLICIES, normalize_blocks
 from .notes_diff import apply_patch_ops
 from .notes_read_svc import (
@@ -24,30 +26,43 @@ from .notes_store import (
     ensure_daily_record,
     fetch_commit_blocks,
     fetch_note_by_ref,
+    lock_note_for_update,
     parse_semantic_date,
     serialize_note_row,
 )
+from .notes_views import extract_search_text
 from .sync_log import log_delete, log_upsert
 from .validators import parse_iso_date, require_text
+
+
+def _clean_opt(params: dict, *, key: str, fallback: str) -> str:
+    if key not in params or params[key] is None:
+        return fallback
+    return str(params[key]).strip()
 
 
 async def _create_record_note(
     tx, identity, params: dict, *, anchor, now
 ) -> dict:
     note = await ensure_daily_record(tx, identity.namespace, anchor, now)
+    await check_note_acl(tx, identity, note, "append")
     incoming = build_incoming_blocks(params)
     if not incoming:
         return dict(note=note, commit_id=note["head_commit_id"])
+    note = await lock_note_for_update(
+        tx, namespace=identity.namespace, note_id=note["note_id"]
+    )
+    enforce_write_policy(identity, note, params)
     existing = await fetch_commit_blocks(
-        tx, identity.namespace, note["head_commit_id"]
+        tx, identity.namespace, note["head_commit_id"], note_id=note["note_id"]
     )
     req = CommitRequest(
         namespace=identity.namespace,
         note=note,
-        blocks=existing + incoming,
+        blocks=normalize_blocks(existing + incoming),
         author=resolve_author(identity, params),
         source=identity.source,
-        message=str(params.get("message", "Update daily record")),
+        message=str(params.get("message") or "Update daily record"),
     )
     updated, commit_id = await commit_note_blocks(tx, req, now)
     return dict(note=updated, commit_id=commit_id)
@@ -59,32 +74,36 @@ async def _create_doc_note(
     title = require_text(params.get("title"), "INVALID_TITLE", "title required")
     note_id = f"doc_{uuid4().hex[:10]}"
     policy = str(params.get("write_policy", "direct"))
-    await tx.execute(
-        """
-        INSERT INTO notes (
-            namespace, note_id, kind, slug, title, anchor_date,
-            collection, tags, summary, write_policy, pinned,
-            created_at, updated_at
-        ) VALUES (%s, %s, 'doc', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-        """,
-        (
-            identity.namespace,
-            note_id,
-            parse_slug(params.get("slug")),
-            title,
-            anchor,
-            str(params.get("collection", "")).strip(),
-            parse_tags(params.get("tags")),
-            str(params.get("summary", "")).strip(),
-            policy,
-            bool(params.get("pinned", False)),
-            now,
-            now,
-        ),
-    )
+    try:
+        await tx.execute(
+            """
+            INSERT INTO notes (
+                namespace, note_id, kind, slug, title, anchor_date,
+                collection, tags, summary, write_policy, pinned,
+                created_at, updated_at
+            ) VALUES (%s, %s, 'doc', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """,
+            (
+                identity.namespace,
+                note_id,
+                parse_slug(params.get("slug")),
+                title,
+                anchor,
+                _clean_opt(params, key="collection", fallback=""),
+                parse_tags(params.get("tags")),
+                _clean_opt(params, key="summary", fallback=""),
+                policy,
+                bool(params.get("pinned", False)),
+                now,
+                now,
+            ),
+        )
+    except UniqueViolation as exc:
+        raise RpcError(409, "SLUG_CONFLICT", "Slug already in use") from exc
     note = await fetch_note_by_ref(
         tx, namespace=identity.namespace, ref=note_id, today=now.date()
     )
+    await check_note_acl(tx, identity, note, "write")
     req = CommitRequest(
         namespace=identity.namespace,
         note=note,
@@ -140,13 +159,16 @@ async def append_note(ctx, tx, identity, params: dict) -> dict:
     ref = require_text(params.get("ref"), INVALID_REF, "ref is required")
     now = ctx.clock()
     note = await _resolve_append_target(tx, identity, ref, now)
+    note = await lock_note_for_update(
+        tx, namespace=identity.namespace, note_id=note["note_id"]
+    )
     await check_note_acl(tx, identity, note, "append")
-    enforce_write_policy(identity, note)
+    enforce_write_policy(identity, note, params)
     incoming = build_incoming_blocks(params)
     if not incoming:
         raise RpcError(422, "EMPTY_APPEND", "No content or blocks to append")
     existing = await fetch_commit_blocks(
-        tx, identity.namespace, note["head_commit_id"]
+        tx, identity.namespace, note["head_commit_id"], note_id=note["note_id"]
     )
     new_blocks = (
         apply_patch_ops(
@@ -154,7 +176,7 @@ async def append_note(ctx, tx, identity, params: dict) -> dict:
             [dict(op="append", section=params["section"], blocks=incoming)],
         )
         if params.get("section")
-        else existing + incoming
+        else normalize_blocks(existing + incoming)
     )
     req = CommitRequest(
         namespace=identity.namespace,
@@ -162,7 +184,7 @@ async def append_note(ctx, tx, identity, params: dict) -> dict:
         blocks=new_blocks,
         author=resolve_author(identity, params),
         source=identity.source,
-        message=str(params.get("message", "Append content")),
+        message=str(params.get("message") or "Append content"),
         base_commit_id=params.get("base_commit_id"),
         allow_rebase=True,
     )
@@ -177,10 +199,13 @@ async def append_note(ctx, tx, identity, params: dict) -> dict:
 async def patch_note(ctx, tx, identity, params: dict) -> dict:
     ref = require_text(params.get("ref"), INVALID_REF, "ref is required")
     note = await resolve_note_or_fail(ctx, tx, identity, ref)
+    note = await lock_note_for_update(
+        tx, namespace=identity.namespace, note_id=note["note_id"]
+    )
     await check_note_acl(tx, identity, note, "write")
-    enforce_write_policy(identity, note)
+    enforce_write_policy(identity, note, params)
     existing = await fetch_commit_blocks(
-        tx, identity.namespace, note["head_commit_id"]
+        tx, identity.namespace, note["head_commit_id"], note_id=note["note_id"]
     )
     new_blocks = (
         normalize_blocks(params["blocks"])
@@ -193,7 +218,7 @@ async def patch_note(ctx, tx, identity, params: dict) -> dict:
         blocks=new_blocks,
         author=resolve_author(identity, params),
         source=identity.source,
-        message=str(params.get("message", "Patch document")),
+        message=str(params.get("message") or "Patch document"),
         base_commit_id=params.get("base_commit_id"),
         milestone_tag=params.get("milestone_tag"),
     )
@@ -201,40 +226,67 @@ async def patch_note(ctx, tx, identity, params: dict) -> dict:
     return dict(note=updated, commit_id=commit_id)
 
 
-async def update_note_meta(ctx, tx, identity, params: dict) -> dict:
-    ref = require_text(params.get("ref"), INVALID_REF, "ref is required")
-    note = await resolve_note_or_fail(ctx, tx, identity, ref)
-    await check_note_acl(tx, identity, note, "write")
+def _build_meta_fields(note: dict, params: dict) -> dict:
     policy = str(params.get("write_policy", note["write_policy"]))
     if policy not in WRITE_POLICIES:
         raise RpcError(422, "INVALID_POLICY", "Invalid write_policy")
-    tags = parse_tags(params["tags"]) if "tags" in params else note["tags"]
-    slug = parse_slug(params["slug"]) if "slug" in params else note["slug"]
-    now = ctx.clock()
-    async with tx.cursor(row_factory=dict_row) as cur:
-        await cur.execute(
-            """
-            UPDATE notes
-            SET title = %s, collection = %s, summary = %s,
-                write_policy = %s, tags = %s, slug = %s, pinned = %s,
-                revision = revision + 1, updated_at = %s
-            WHERE namespace = %s AND note_id = %s
-            RETURNING *
-            """,
-            (
-                str(params.get("title", note["title"])).strip(),
-                str(params.get("collection", note["collection"])).strip(),
-                str(params.get("summary", note["summary"])).strip(),
-                policy,
-                tags,
-                slug,
-                bool(params.get("pinned", note["pinned"])),
-                now,
-                identity.namespace,
-                note["note_id"],
-            ),
-        )
-        updated = serialize_note_row(await cur.fetchone())
+    return dict(
+        title=_clean_opt(params, key="title", fallback=note["title"]),
+        collection=_clean_opt(
+            params, key="collection", fallback=note["collection"]
+        ),
+        summary=_clean_opt(params, key="summary", fallback=note["summary"]),
+        write_policy=policy,
+        tags=parse_tags(params["tags"]) if "tags" in params else note["tags"],
+        slug=parse_slug(params["slug"]) if "slug" in params else note["slug"],
+        pinned=bool(params.get("pinned", note["pinned"])),
+    )
+
+
+async def update_note_meta(ctx, tx, identity, params: dict) -> dict:
+    ref = require_text(params.get("ref"), INVALID_REF, "ref is required")
+    note = await resolve_note_or_fail(ctx, tx, identity, ref)
+    note = await lock_note_for_update(
+        tx, namespace=identity.namespace, note_id=note["note_id"]
+    )
+    await check_note_acl(tx, identity, note, "write")
+    if "write_policy" in params:
+        require_owner_auth(identity, params)
+    else:
+        enforce_write_policy(identity, note, params)
+    fields = _build_meta_fields(note, params)
+    blocks = await fetch_commit_blocks(
+        tx, identity.namespace, note["head_commit_id"], note_id=note["note_id"]
+    )
+    search_text = extract_search_text({**note, **fields}, blocks)
+    try:
+        async with tx.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                UPDATE notes
+                SET title = %s, collection = %s, summary = %s,
+                    write_policy = %s, tags = %s, slug = %s, pinned = %s,
+                    search_text = %s, revision = revision + 1, updated_at = %s
+                WHERE namespace = %s AND note_id = %s AND deleted_at IS NULL
+                RETURNING *
+                """,
+                (
+                    fields["title"],
+                    fields["collection"],
+                    fields["summary"],
+                    fields["write_policy"],
+                    fields["tags"],
+                    fields["slug"],
+                    fields["pinned"],
+                    search_text,
+                    ctx.clock(),
+                    identity.namespace,
+                    note["note_id"],
+                ),
+            )
+            updated = serialize_note_row(await cur.fetchone())
+    except UniqueViolation as exc:
+        raise RpcError(409, "SLUG_CONFLICT", "Slug already in use") from exc
     await log_upsert(
         tx, namespace=identity.namespace, entity_type="note", snapshot=updated
     )
@@ -245,6 +297,7 @@ async def delete_note(ctx, tx, identity, params: dict) -> dict:
     ref = require_text(params.get("ref"), INVALID_REF, "ref is required")
     note = await resolve_note_or_fail(ctx, tx, identity, ref)
     await check_note_acl(tx, identity, note, "write")
+    enforce_write_policy(identity, note, params)
     now = ctx.clock()
     cursor = await tx.execute(
         """
@@ -256,7 +309,9 @@ async def delete_note(ctx, tx, identity, params: dict) -> dict:
         (now, now, identity.namespace, note["note_id"]),
     )
     row = await cursor.fetchone()
-    rev = int(row[0]) if row else note["revision"] + 1
+    if row is None:
+        raise RpcError(404, NOTE_NOT_FOUND, f"Note not found: {ref}")
+    rev = int(row[0])
     await log_delete(
         tx,
         namespace=identity.namespace,

@@ -215,7 +215,14 @@ def create_app(settings: Settings) -> FastAPI:
         allow_origins=list(settings.cors_origins),
         allow_credentials=False,
         allow_methods=["GET", "POST", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Pocket-Namespace"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "X-Pocket-Namespace",
+            "X-Pocket-Author",
+            "X-Pocket-Message",
+            "X-Request-Id",
+        ],
     )
     register_core_routes(app)
     register_app_release_routes(app)

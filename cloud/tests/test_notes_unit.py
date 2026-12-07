@@ -13,7 +13,7 @@ from pocket_cloud.cli_profile import (
 from pocket_cloud.cli_skill import install_skill, load_skill_text
 from pocket_cloud.errors import CliError, RpcError
 from pocket_cloud.mcp_server import handle_mcp_request, list_mcp_tools
-from pocket_cloud.notes_blocks import markdown_to_blocks
+from pocket_cloud.notes_blocks import markdown_to_blocks, normalize_block
 from pocket_cloud.notes_views import (
     extract_search_text,
     render_outline,
@@ -276,6 +276,7 @@ async def test_cli_connect_and_note_append_mock_http(tmp_path):
     assert headers["x-pocket-namespace"] == "alpha"
     assert body["params"]["author"] == "@research"
     assert body["params"]["message"] == "Add insight"
+    assert body["source"] == "agent"
 
 
 @pytest.mark.asyncio
@@ -292,6 +293,18 @@ async def test_mcp_server_initialize_list_and_call():
         FakeRpc(), dict(jsonrpc="2.0", id=1, method="initialize")
     )
     assert init_res["result"]["serverInfo"]["name"] == "pocket-mcp"
+    assert (
+        await handle_mcp_request(
+            FakeRpc(), dict(jsonrpc="2.0", method="notifications/cancelled")
+        )
+        is None
+    )
+    ping_res = await handle_mcp_request(
+        FakeRpc(), dict(jsonrpc="2.0", id=9, method="ping")
+    )
+    assert ping_res["result"] == dict()
+    bad_req = await handle_mcp_request(FakeRpc(), [1, 2, 3])
+    assert bad_req["error"]["code"] == -32600
 
     call_res = await handle_mcp_request(
         FakeRpc(),
@@ -307,4 +320,13 @@ async def test_mcp_server_initialize_list_and_call():
     )
     assert call_res["result"]["isError"] is False
     assert seen[0][0] == "note.append"
+    assert seen[0][1]["author"] == "@mcp-agent"
     assert seen[0][2].startswith("mcp_")
+
+    with pytest.raises(RpcError):
+        normalize_block(dict(id="../../evil", kind="paragraph", text="x"))
+    canvas_diff = diff_blocks(
+        [dict(id="c1", kind="html_canvas", content="<div>v1</div>")],
+        [dict(id="c1", kind="html_canvas", content="<div>v2</div>")],
+    )
+    assert len(canvas_diff) == 1 and canvas_diff[0]["op"] == "modified"

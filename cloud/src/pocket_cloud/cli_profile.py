@@ -1,5 +1,8 @@
+from contextlib import suppress
 import json
+import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .cli_defaults import (
     BAKED_SERVER_URL,
@@ -36,10 +39,20 @@ def load_profiles(path: Path) -> dict:
 
 def save_profiles(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(payload)
+    with suppress(OSError):
+        os.chmod(path, 0o600)
+
+
+def validate_base_url(raw: str) -> str:
+    clean = str(raw or "").strip().rstrip("/")
+    parsed = urlsplit(clean)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise CliError(f"Invalid server URL (expected http/https): {raw}")
+    return clean
 
 
 def active_profile(env: dict) -> dict:
@@ -80,13 +93,13 @@ def connect_profile(
     path = resolve_config_path(env)
     store = load_profiles(path)
     prev = store["profiles"].get(clean_ns, dict())
-    resolved_url = (
+    resolved_url = validate_base_url(
         base_url
-        or prev.get("base_url")
         or env.get("POCKET_URL")
+        or prev.get("base_url")
         or BAKED_SERVER_URL
         or FALLBACK_LOCAL_URL
-    ).rstrip("/")
+    )
     entry = dict(
         namespace=clean_ns,
         base_url=resolved_url,

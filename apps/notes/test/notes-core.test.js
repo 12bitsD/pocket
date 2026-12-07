@@ -15,6 +15,7 @@ import {
   renderMermaidSvg
 } from '../src/domain/math-diagram.js';
 import { buildWsUrl } from '../src/state/cloud-client.js';
+import { groupFlatComments } from '../src/state/collab-ops.js';
 import { NotesStore } from '../src/state/store.js';
 import { buildSandboxedSrcdoc } from '../src/ui/canvas-html.js';
 import {
@@ -119,4 +120,62 @@ test('Store supports Git commits, revert, comments, and proposal merge', () => {
   const extracted = store.extractBlockToDoc(added.id);
   assert.ok(extracted);
   assert.equal(store.activeNote().note_id, extracted.note_id);
+});
+
+test('Hardened XSS, chained Mermaid, LaTeX boundaries, and cloud queue', () => {
+  const xssSvg = renderMermaidSvg('<svg onload="alert(1)"></svg>');
+  assert.doesNotMatch(xssSvg, /<svg\s+onload/);
+  assert.match(xssSvg, /&lt;svg/);
+
+  const chained = renderMermaidSvg(
+    'graph LR\nInput[输入] --> Process[处理] --> Output[交付]'
+  );
+  assert.match(chained, /输入/);
+  assert.match(chained, /处理/);
+  assert.match(chained, /交付/);
+
+  const latex = renderLatexHtml('\\left(a \\geq b\\right) \\inf \\top');
+  assert.match(latex, /\\left/);
+  assert.match(latex, /\\inf/);
+  assert.match(latex, /\\top/);
+
+  const md = renderInlineMarkdown(
+    'See `$a^2$`, $x < y$, and [link](https://example.com/a*b==c)'
+  );
+  assert.match(md, /<code class="inline-code">\$a\^2\$<\/code>/);
+  assert.match(md, /<span class="inline-math">x &lt; y<\/span>/);
+  assert.doesNotMatch(md, /&amp;lt;/);
+  assert.match(md, /href="https:\/\/example\.com\/a\*b==c"/);
+
+  const grouped = groupFlatComments([
+    { comment_id: 'c1', body: 'root', parent_comment_id: null },
+    {
+      comment_id: 'c2',
+      body: 'reply',
+      parent_comment_id: 'c1',
+      proposal_id: 'p1'
+    }
+  ]);
+  assert.equal(grouped.length, 1);
+  assert.equal(grouped[0].replies.length, 1);
+  assert.equal(grouped[0].proposal_id, 'p1');
+
+  const docBlk = parseQuickInput('Plain doc paragraph', 'doc');
+  assert.equal(docBlk.kind, 'paragraph');
+
+  const store = new NotesStore();
+  store.updateCloud({ baseUrl: 'https://pocket.example.com' });
+  store.appendQuickRecord('Queued offline');
+  assert.equal(store.state.offlineQueue.length, 1);
+  store.activeNote().commits.push({
+    commit_id: 'cmt_remote_stub',
+    message: 'remote summary only'
+  });
+  assert.equal(store.revertToCommit('cmt_remote_stub'), false);
+
+  store.state.offlineQueue = [];
+  store.openNote('doc_paper_01');
+  store.resolveComment('cmt_demo1', { mergeProposalId: 'prp_demo1' });
+  assert.equal(store.state.offlineQueue.length, 1);
+  assert.equal(store.state.offlineQueue[0].method, 'comment.resolve');
 });

@@ -1,9 +1,25 @@
-import { escapeHtml, renderInlineMarkdown } from '../domain/blocks.js';
+import {
+  escapeHtml,
+  renderInlineMarkdown,
+  safeWidth
+} from '../domain/blocks.js';
 import { renderLatexHtml, renderMermaidSvg } from '../domain/math-diagram.js';
 import { buildCalendarDeepLink } from '../state/cloud-client.js';
 import { renderHtmlCanvasBlock } from './canvas-html.js';
 import { ICONS } from './icons.js';
 import { renderWhiteboardBlock } from './whiteboard.js';
+
+const VALID_TONES = new Set(['note', 'tip', 'important', 'warning', 'accent']);
+const SAFE_MEDIA_SRC = new RegExp(
+  '^(data:(image/(png|jpeg|webp|gif)|' +
+    'audio/[a-z0-9.+-]+(?:;[a-z0-9._-]+=[a-z0-9.,_-]+)*);base64,|https://)',
+  'i'
+);
+
+function safeMediaSrc(raw) {
+  const val = String(raw ?? '').trim();
+  return SAFE_MEDIA_SRC.test(val) ? escapeHtml(val) : '';
+}
 
 function figCaption(blk) {
   return blk.caption
@@ -13,53 +29,59 @@ function figCaption(blk) {
 
 const READ_RENDERERS = Object.freeze({
   heading(blk) {
-    const lvl = Math.max(1, Math.min(3, blk.props?.level || 1));
-    return `<h${lvl} class="blk-h${lvl}" data-focus-block="${blk.id}">${renderInlineMarkdown(blk.text)}</h${lvl}>`;
+    const lvl = Math.max(1, Math.min(3, Number(blk.props?.level) || 1));
+    const bid = escapeHtml(blk.id);
+    return `<h${lvl} class="blk-h${lvl}" data-focus-block="${bid}">${renderInlineMarkdown(blk.text)}</h${lvl}>`;
   },
   quote(blk) {
-    return `<blockquote class="blk-quote" data-focus-block="${blk.id}">${renderInlineMarkdown(blk.text)}</blockquote>`;
+    return `<blockquote class="blk-quote" data-focus-block="${escapeHtml(blk.id)}">${renderInlineMarkdown(blk.text)}</blockquote>`;
   },
   callout(blk) {
-    const tone = blk.props?.tone || 'note';
-    return `<aside class="blk-callout tone-${tone}" data-focus-block="${blk.id}">${renderInlineMarkdown(blk.text)}</aside>`;
+    const tone = VALID_TONES.has(blk.props?.tone) ? blk.props.tone : 'note';
+    return `<aside class="blk-callout tone-${tone}" data-focus-block="${escapeHtml(blk.id)}">${renderInlineMarkdown(blk.text)}</aside>`;
   },
   code(blk) {
     const lang = escapeHtml(blk.props?.lang || 'text');
-    return `<pre class="blk-code width-outset" data-focus-block="${blk.id}"><span class="code-lang">${lang}</span><code>${escapeHtml(blk.text)}</code></pre>`;
+    return `<pre class="blk-code width-outset" data-focus-block="${escapeHtml(blk.id)}"><span class="code-lang">${lang}</span><code>${escapeHtml(blk.text)}</code></pre>`;
   },
   math(blk) {
-    return `<figure class="blk-math" data-focus-block="${blk.id}"><div class="math-display">${renderLatexHtml(blk.text)}</div>${figCaption(blk)}</figure>`;
+    return `<figure class="blk-math" data-focus-block="${escapeHtml(blk.id)}"><div class="math-display">${renderLatexHtml(blk.text)}</div>${figCaption(blk)}</figure>`;
   },
   diagram(blk) {
-    const w = blk.width || 'outset';
-    return `<figure class="blk-diagram-card width-${w}" data-focus-block="${blk.id}">${renderMermaidSvg(blk.content)}${figCaption(blk)}</figure>`;
+    const w = safeWidth(blk.width, 'outset');
+    return `<figure class="blk-diagram-card width-${w}" data-focus-block="${escapeHtml(blk.id)}">${renderMermaidSvg(blk.content)}${figCaption(blk)}</figure>`;
   },
   'entry_stamp': (blk) => {
     const time = escapeHtml(blk.props?.time || '');
     const author = escapeHtml(blk.props?.author || 'me');
     const cls = author.startsWith('@') ? ' is-agent' : '';
-    return `<div class="blk-entry" data-focus-block="${blk.id}"><span class="entry-time">${time}</span><span class="entry-author${cls}">${author}</span><div class="entry-body">${renderInlineMarkdown(blk.text)}</div></div>`;
+    return `<div class="blk-entry" data-focus-block="${escapeHtml(blk.id)}"><span class="entry-time">${time}</span><span class="entry-author${cls}">${author}</span><div class="entry-body">${renderInlineMarkdown(blk.text)}</div></div>`;
   },
   'pocket_ref': (blk) => {
-    const href = buildCalendarDeepLink(
-      blk.props?.entity_kind || 'event',
-      blk.props?.entity_id || ''
-    );
+    const kind = blk.props?.entity_kind || 'event';
+    const eid = String(blk.props?.entity_id || '');
     const meta = escapeHtml(blk.props?.meta || blk.props?.status || 'SYNCED');
-    return `<a class="blk-pocket-ref" href="${href}" data-cal-link="${blk.props?.entity_id || ''}"><span class="ref-dot"></span><span class="ref-title">${escapeHtml(blk.text)}</span><span class="ref-meta">${meta}</span></a>`;
+    if (kind === 'note' && eid) {
+      return `<button type="button" class="blk-pocket-ref" data-open-note="${escapeHtml(eid)}"><span class="ref-dot"></span><span class="ref-title">${escapeHtml(blk.text)}</span><span class="ref-meta">${meta}</span></button>`;
+    }
+    const href = escapeHtml(buildCalendarDeepLink(kind, eid));
+    return `<a class="blk-pocket-ref" href="${href}" data-cal-link="${escapeHtml(eid)}"><span class="ref-dot"></span><span class="ref-title">${escapeHtml(blk.text)}</span><span class="ref-meta">${meta}</span></a>`;
   },
   media(blk) {
-    if (blk.props?.kind === 'image' && blk.props?.src) {
-      return `<figure class="blk-media-img width-${blk.width || 'outset'}" data-focus-block="${blk.id}"><img src="${escapeHtml(blk.props.src)}" alt="${escapeHtml(blk.text || 'image')}">${figCaption(blk)}</figure>`;
+    const bid = escapeHtml(blk.id);
+    const src = safeMediaSrc(blk.props?.src);
+    if (blk.props?.kind === 'image' && src) {
+      const w = safeWidth(blk.width, 'outset');
+      return `<figure class="blk-media-img width-${w}" data-focus-block="${bid}"><img src="${src}" alt="${escapeHtml(blk.text || 'image')}">${figCaption(blk)}</figure>`;
     }
     const dur = escapeHtml(blk.props?.duration || '0:08');
-    const audio = blk.props?.src
-      ? `<audio class="voice-player" controls src="${escapeHtml(blk.props.src)}"></audio>`
+    const audio = src
+      ? `<audio class="voice-player" controls src="${src}"></audio>`
       : '';
     const txt = blk.text
-      ? `<p class="voice-transcript">${renderInlineMarkdown(blk.text)}</p>`
+      ? `<p class="voice-transcript" data-focus-block="${bid}">${renderInlineMarkdown(blk.text)}</p>`
       : '';
-    return `<div class="blk-media" data-focus-block="${blk.id}"><span class="media-badge">${ICONS.mic} 语音记录 · ${dur}</span>${audio}${txt}</div>`;
+    return `<div class="blk-media"><span class="media-badge" data-focus-block="${bid}">${ICONS.mic} 语音记录 · ${dur}</span>${audio}${txt}</div>`;
   },
   list(blk) {
     const items = String(blk.text || '')
@@ -69,7 +91,7 @@ const READ_RENDERERS = Object.freeze({
         return `<li>${renderInlineMarkdown(clean)}</li>`;
       })
       .join('');
-    return `<ul class="blk-list" data-focus-block="${blk.id}">${items}</ul>`;
+    return `<ul class="blk-list" data-focus-block="${escapeHtml(blk.id)}">${items}</ul>`;
   }
 });
 
@@ -88,13 +110,13 @@ function renderBlockContent(blk, store) {
   if (store.ui.editingBlockId === blk.id) {
     const raw = blk.kind === 'diagram' ? blk.content || '' : blk.text || '';
     const rows = Math.max(2, raw.split('\n').length + 1);
-    return `<textarea class="typora-input" data-edit-block="${blk.id}" rows="${rows}">${escapeHtml(raw)}</textarea>`;
+    return `<textarea class="typora-input" data-edit-block="${escapeHtml(blk.id)}" rows="${rows}">${escapeHtml(raw)}</textarea>`;
   }
   const fn = READ_RENDERERS[blk.kind];
   if (fn) {
     return fn(blk);
   }
-  return `<p class="blk-p" data-focus-block="${blk.id}">${renderInlineMarkdown(blk.text)}</p>`;
+  return `<p class="blk-p" data-focus-block="${escapeHtml(blk.id)}">${renderInlineMarkdown(blk.text)}</p>`;
 }
 
 function renderCalendarStrip(store) {
@@ -103,10 +125,12 @@ function renderCalendarStrip(store) {
     return '';
   }
   const chips = events
-    .map(
-      (ev) =>
-        `<button type="button" class="cal-pulse-chip" data-open-note="${ev.note_id || ''}"><span class="mono-num">${escapeHtml(ev.start_hhmm)}</span> ${escapeHtml(ev.title)}</button>`
-    )
+    .map((ev) => {
+      const targetAttr = ev.note_id
+        ? `data-open-note="${escapeHtml(ev.note_id)}"`
+        : `data-new-event-note="${escapeHtml(ev.title || '会议纪要')}"`;
+      return `<button type="button" class="cal-pulse-chip" ${targetAttr}><span class="mono-num">${escapeHtml(ev.start_hhmm || '')}</span> ${escapeHtml(ev.title || '')}</button>`;
+    })
     .join('');
   return `<details class="cal-pulse-strip" open><summary>今日日程脉络 · ${events.length} 场</summary><div class="cal-pulse-row">${chips}</div></details>`;
 }
@@ -119,7 +143,8 @@ function renderProposalBanner(note, store) {
     return '';
   }
   const first = openProps[0];
-  return `<div class="proposal-banner no-print"><span class="banner-dot"></span><span class="banner-text"><strong>${escapeHtml(first.author)}</strong> 提交了待审提案：${escapeHtml(first.message)}</span><button type="button" class="mini-btn accent" data-merge-proposal="${first.proposal_id}">一键采纳</button><button type="button" class="mini-btn" data-open-drawer="history">查看 Diff</button><button type="button" class="mini-btn" data-discard-proposal="${first.proposal_id}">忽略</button></div>`;
+  const pid = escapeHtml(first.proposal_id);
+  return `<div class="proposal-banner no-print"><span class="banner-dot"></span><span class="banner-text"><strong>${escapeHtml(first.author)}</strong> 提交了待审提案：${escapeHtml(first.message)}</span><button type="button" class="mini-btn accent" data-merge-proposal="${pid}">一键采纳</button><button type="button" class="mini-btn" data-open-drawer="proposals">查看 Diff</button><button type="button" class="mini-btn" data-discard-proposal="${pid}">忽略</button></div>`;
 }
 
 function countOpenCommentsByBlock(noteId, comments) {
@@ -152,19 +177,20 @@ function renderReferencesFooter(note) {
 }
 
 function renderBlockRow(blk, cmtCounts, store) {
+  const bid = escapeHtml(blk.id);
   const cCount = cmtCounts.get(blk.id) || 0;
   const cBtn = cCount
-    ? `<button type="button" class="blk-cmt-badge no-print" data-open-drawer="comments">${ICONS.comment} ${cCount}</button>`
-    : `<button type="button" class="blk-cmt-add no-print" data-comment-block="${blk.id}" title="批注">${ICONS.comment}</button>`;
+    ? `<button type="button" class="blk-cmt-badge no-print" data-comment-block="${bid}">${ICONS.comment} ${cCount}</button>`
+    : `<button type="button" class="blk-cmt-add no-print" data-comment-block="${bid}" title="批注">${ICONS.comment}</button>`;
   const extBtn =
     store.activeNote()?.kind === 'record' && blk.kind === 'entry_stamp'
-      ? `<button type="button" class="blk-del" data-extract-block="${blk.id}" title="提升为文库文档">${ICONS.docs}</button>`
+      ? `<button type="button" class="blk-del" data-extract-block="${bid}" title="提升为文库文档">${ICONS.docs}</button>`
       : '';
   return (
-    `<div class="blk-wrap" data-block-wrap="${blk.id}">` +
+    `<div class="blk-wrap" data-block-wrap="${bid}">` +
     `${renderBlockContent(blk, store)}` +
     `<div class="blk-toolbar no-print">${cBtn}${extBtn}` +
-    `<button type="button" class="blk-del" data-delete-block="${blk.id}" title="删除">${ICONS.trash}</button>` +
+    `<button type="button" class="blk-del" data-delete-block="${bid}" title="删除">${ICONS.trash}</button>` +
     `</div></div>`
   );
 }
@@ -180,7 +206,7 @@ function renderNoteHeader(note) {
   const count = (note.commits || []).length;
   return `
   <header class="note-header">
-    <h1 class="note-title" contenteditable="true" data-note-title="${note.note_id}">${escapeHtml(note.title)}</h1>
+    <h1 class="note-title" contenteditable="true" data-note-title="${escapeHtml(note.note_id)}">${escapeHtml(note.title)}</h1>
     <div class="note-meta-line">
       <span>${label}</span>
       <span>·</span>

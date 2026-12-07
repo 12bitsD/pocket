@@ -5,6 +5,7 @@ from uuid import uuid4
 from .errors import RpcError
 
 MAX_HTML_BYTES = 512 * 1024
+INVALID_DSL = "INVALID_DSL"
 BOARD_PALETTE = MappingProxyType(
     {
         "default": ("#fdfcf9", "#1a1917"),
@@ -24,9 +25,9 @@ Use `X-Pocket-Namespace: <namespace>` on every request (optional `Authorization:
 
 ## Zero-CLI HTTP Fallback Endpoints
 - `GET /v1/agent/guide` — This guide (`text/markdown`).
-- `GET /v1/agent/context/today` — Today's events, todos, Record outline, and open `@agent` comments.
+- `GET /v1/agent/context/today` — Today's events, todos, Record outline, and open comments.
 - `GET /v1/notes?q=...&kind=record|doc&tag=...` — Search & list notes.
-- `GET /v1/notes/{ref}?view=outline|read|raw&block=...` — `{ref}` accepts `today`, `yesterday`, `YYYY-MM-DD`, `note_id`, or `slug`. Send `Accept: text/markdown` for raw Markdown.
+- `GET /v1/notes/{ref}?view=outline|read|raw&block=...` — `{ref}` accepts `today`, `yesterday`, `YYYY-MM-DD`, `note_id`, or `slug`. Send `Accept: text/markdown` with `view=read` for raw Markdown.
 - `POST /v1/notes/{ref}/append` — Accepts `Content-Type: text/markdown`, `text/html`, or JSON `{ markdown | html | whiteboard_dsl, title, width, summary, message }`.
 - `POST /v1/notes/{ref}/patch` — Atomic block ops (`append`, `insert_after`, `replace`, `delete`, `move`) with optional `base_commit_id`.
 - `POST /v1/notes/{ref}/proposals` — Submit a reviewable Proposal when `write_policy` is `review` or `locked`.
@@ -173,16 +174,33 @@ def _make_edge_element(
     )
 
 
-def compile_whiteboard_dsl(dsl: dict) -> str:
-    if not isinstance(dsl, dict):
-        raise RpcError(422, "INVALID_DSL", "whiteboard_dsl must be an object")
+def _validate_nodes(dsl: dict) -> list[dict]:
     nodes = dsl.get("nodes")
     if not isinstance(nodes, list) or not nodes:
-        raise RpcError(422, "INVALID_DSL", "whiteboard_dsl.nodes is required")
+        raise RpcError(422, INVALID_DSL, "whiteboard_dsl.nodes is required")
+    for node in nodes:
+        if not isinstance(node, dict) or not str(node.get("id", "")).strip():
+            raise RpcError(
+                422, INVALID_DSL, "Each whiteboard node requires an id"
+            )
+    return nodes
+
+
+def _validate_dsl_inputs(dsl: dict) -> tuple[list[dict], list[dict], str]:
+    if not isinstance(dsl, dict):
+        raise RpcError(422, INVALID_DSL, "whiteboard_dsl must be an object")
+    nodes = _validate_nodes(dsl)
     edges = dsl.get("edges") or []
+    if not isinstance(edges, list) or any(
+        not isinstance(edge, dict) for edge in edges
+    ):
+        raise RpcError(422, INVALID_DSL, "whiteboard_dsl.edges must be list")
     direction = str(dsl.get("direction", "LR")).upper()
-    if direction not in ("LR", "TD"):
-        direction = "LR"
+    return nodes, edges, direction if direction in ("LR", "TD") else "LR"
+
+
+def compile_whiteboard_dsl(dsl: dict) -> str:
+    nodes, edges, direction = _validate_dsl_inputs(dsl)
     coords = _compute_node_positions(nodes, edges, direction)
     elements = [
         _make_node_element(node, *coords[str(node["id"])]) for node in nodes

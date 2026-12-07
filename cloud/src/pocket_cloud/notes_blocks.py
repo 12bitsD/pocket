@@ -31,7 +31,10 @@ NOTE_KINDS = frozenset({"record", "doc"})
 ACL_SCOPES = frozenset({"all", "collection", "tag", "note"})
 ACL_PERMS = frozenset({"read", "append", "propose", "write"})
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9/_-]{0,79}$")
-ANCHOR_RE = re.compile(r"^<!--\s*blk:([a-zA-Z0-9_-]{1,40})\s*-->$")
+BLOCK_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+MAX_HTML_CANVAS_BYTES = 512 * 1024
+INVALID_BLOCK = "INVALID_BLOCK"
+ANCHOR_RE = re.compile(r"^<!--\s*blk:([a-zA-Z0-9_-]{1,64})\s*-->$")
 HEADING_RE = re.compile(r"^(#{1,3})\s+(.*)$")
 FENCE_RE = re.compile(r"^```([a-zA-Z0-9_:.-]*)\s*$")
 LIST_RE = re.compile(r"^(\s*[-*+]|\s*\d+\.)\s+")
@@ -53,34 +56,50 @@ def content_hash(raw: str) -> str:
     return "sha256:" + sha256(raw.encode("utf-8")).hexdigest()
 
 
+def _parse_block_id(raw_id) -> str:
+    if not isinstance(raw_id, str) or not raw_id.strip():
+        return new_block_id()
+    bid = raw_id.strip()
+    if not BLOCK_ID_RE.fullmatch(bid):
+        raise RpcError(422, INVALID_BLOCK, f"Invalid block id: {bid}")
+    return bid
+
+
+def _parse_block_content(kind: str, raw_content) -> str:
+    content = str(raw_content)
+    if (
+        kind == "html_canvas"
+        and len(content.encode("utf-8")) > MAX_HTML_CANVAS_BYTES
+    ):
+        raise RpcError(422, "HTML_TOO_LARGE", "HTML canvas exceeds 512KB limit")
+    return content
+
+
 def normalize_block(raw: dict) -> dict:
     if not isinstance(raw, dict):
-        raise RpcError(422, "INVALID_BLOCK", "Each block must be an object")
+        raise RpcError(422, INVALID_BLOCK, "Each block must be an object")
     kind = raw.get("kind")
     if kind not in BLOCK_KINDS:
-        raise RpcError(422, "INVALID_BLOCK", f"Unknown block kind: {kind}")
+        raise RpcError(422, INVALID_BLOCK, f"Unknown block kind: {kind}")
     width = raw.get("width", "body")
     if width not in BLOCK_WIDTHS:
-        raise RpcError(422, "INVALID_BLOCK", f"Invalid block width: {width}")
-    bid = raw.get("id")
-    if not isinstance(bid, str) or not bid.strip():
-        bid = new_block_id()
+        raise RpcError(422, INVALID_BLOCK, f"Invalid block width: {width}")
     props = raw.get("props")
     if props is None:
         props = dict()
     if not isinstance(props, dict):
-        raise RpcError(422, "INVALID_BLOCK", "block.props must be an object")
+        raise RpcError(422, INVALID_BLOCK, "block.props must be an object")
     block = dict(
-        id=bid.strip(),
+        id=_parse_block_id(raw.get("id")),
         kind=kind,
         width=width,
-        text=str(raw.get("text", "")),
-        caption=str(raw.get("caption", "")),
-        summary=str(raw.get("summary", "")),
+        text="" if raw.get("text") is None else str(raw.get("text")),
+        caption="" if raw.get("caption") is None else str(raw.get("caption")),
+        summary="" if raw.get("summary") is None else str(raw.get("summary")),
         props=dict(props),
     )
-    if "content" in raw and raw["content"] is not None:
-        block["content"] = str(raw["content"])
+    if raw.get("content") is not None:
+        block["content"] = _parse_block_content(kind, raw["content"])
     return block
 
 

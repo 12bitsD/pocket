@@ -264,13 +264,11 @@ async def _complete_delivery(tx, row, completion: DeliveryCompletion) -> None:
 def _merge_note_into_payload(payload_json, note_id: str | None):
     if note_id is None:
         return payload_json
-    merged = (
-        dict(payload_json.obj)
-        if payload_json is not None and isinstance(payload_json.obj, dict)
-        else dict()
-    )
-    merged["note_id"] = note_id
-    return Jsonb(merged)
+    if payload_json is None:
+        return Jsonb(dict(note_id=note_id))
+    if isinstance(payload_json.obj, dict):
+        return Jsonb({**payload_json.obj, "note_id": note_id})
+    return Jsonb(dict(value=payload_json.obj, note_id=note_id))
 
 
 async def _fetch_delivery_row(tx, delivery_id: str) -> dict | None:
@@ -279,7 +277,7 @@ async def _fetch_delivery_row(tx, delivery_id: str) -> dict | None:
             """
             SELECT status, expires_at, callback_token_hash, todo_id,
                    agent_id, namespace, result_summary
-            FROM deliveries WHERE delivery_id = %s
+            FROM deliveries WHERE delivery_id = %s FOR UPDATE
             """,
             (delivery_id,),
         )
