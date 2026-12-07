@@ -8,4 +8,13 @@
     <string name="shortcut_new_event_long">新建 Pocket 日程</string>
     <string name="shortcut_new_alarm_short">定闹钟</string>
     <string name="shortcut_new_alarm_long">快速定一个本机闹钟</string>
+    <string name="shortcut_new_todo_short">记待办</string>
+    <string name="shortcut_new_todo_long">快速记一条 Pocket 待办</string>
+    <string name="widget_next_alarm_label">Pocket 下个提醒</string>
+    <string name="widget_next_alarm_desc">显示下一个待响提醒、日期标签、实时倒计时与快捷新建</string>
+    <string name="fgs_fluid_subtype">贪睡倒计时与流体云实时提醒预览</string>
+    <string name="channel_ringing_name">Pocket 准点响铃</string>
+    <string name="channel_ringing_desc">锁屏全屏唤醒与系统级闹钟提醒</string>
+    <string name="channel_fluid_name">Pocket 流体云提醒</string>
+    <string name="channel_fluid_desc">贪睡倒计时与实时提醒状态胶囊</string>
 </resources>

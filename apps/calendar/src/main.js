@@ -2,6 +2,7 @@ import '../../../packages/design-system/fonts.css';
 import '../../../packages/design-system/terminal.css';
 
 import { createAppStore } from './state/app-store.js';
+import { resolveLaunchRoute } from './native/native-alarm-mapper.js';
 import { parseUrlBootstrap } from './state/sync-reducer.js';
 import {
   renderAgendaView,
@@ -276,6 +277,22 @@ export function createCalendarApp(doc, store) {
   return ui;
 }
 
+function openNativeLaunchCard(app, action) {
+  const target = resolveLaunchRoute(action);
+  if (!app || !target) {
+    return;
+  }
+  const dialog = app.doc.querySelector('#form-dialog');
+  if (dialog?.open) {
+    dialog.close();
+  }
+  const mainPages = ['agenda', 'month', 'todo'];
+  if (!mainPages.includes(app.store.getState().page)) {
+    navigateToPage(app, target.page, { replaceHistory: true });
+  }
+  openQuickCard(app, target.kind, null, target.route);
+}
+
 function bootBrowserApp() {
   if (typeof document === 'undefined' || !document.querySelector('#content')) {
     return;
@@ -283,11 +300,17 @@ function bootBrowserApp() {
   const hasWin = typeof window !== 'undefined';
   const rawSearch = hasWin ? window.location.search : '';
   const boot = parseUrlBootstrap(rawSearch);
+  let app = null;
+  let pendingAction = '';
   const store = createAppStore({
     storage: typeof localStorage !== 'undefined' ? localStorage : null,
-    initialQuery: rawSearch
+    initialQuery: rawSearch,
+    onLaunchAction: (action) => {
+      pendingAction = action;
+      openNativeLaunchCard(app, action);
+    }
   });
-  const app = createCalendarApp(document, store);
+  app = createCalendarApp(document, store);
   if (hasWin) {
     window.addEventListener('popstate', (ev) => {
       store.setViewState({ page: ev.state?.page || 'agenda' });
@@ -299,15 +322,9 @@ function bootBrowserApp() {
   if (boot.createKind) {
     const kind = boot.createKind === 'todo' ? 'todo' : 'event';
     openModalByKind(app, kind, null);
+  } else if (pendingAction) {
+    openNativeLaunchCard(app, pendingAction);
   }
-  const plugin = globalThis.Capacitor?.Plugins?.PocketAlarm;
-  plugin?.consumeLaunchAction?.().then((res) => {
-    if (res?.action === 'alarm') {
-      openQuickCard(app, 'todo', null, '@me');
-    } else if (res?.action === 'event') {
-      openQuickCard(app, 'event', null);
-    }
-  }).catch(() => null);
 }
 
 bootBrowserApp();

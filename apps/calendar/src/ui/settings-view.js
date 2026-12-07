@@ -119,7 +119,11 @@ export function renderSettingsView(state, uiPrefs) {
         ${heroBody}
       </details>
     </article>
-    ${buildPermissionsCardHtml(state.nativePermissions, openFolds)}
+    ${buildPermissionsCardHtml(
+      state.nativePermissions,
+      openFolds,
+      state.fluidPreviewEndMs
+    )}
     ${buildExternalCalendarsFoldHtml(state, openFolds)}
     <div class="rows">
       ${buildThemeRowHtml(state.theme)}
@@ -151,9 +155,13 @@ export function renderSettingsView(state, uiPrefs) {
         </div>
         <div class="row compact">
           <span>
-            <span class="row-title">桌面小组件与快捷指令</span>
-            <span class="row-meta">长按桌面图标可快速新建日程/闹钟；长按桌面空白添加 Pocket 小组件</span>
+            <span class="row-title">桌面卡片与快捷指令</span>
+            <span class="row-meta">工单式卡片展示下个提醒与日期标签，支持快捷新建闹钟/日程/待办</span>
           </span>
+          ${state.nativePermissions ? `<div class="inline-actions">
+            <button class="cmd-quiet outlined mini" type="button"
+              data-pin-widget>添加卡片</button>
+          </div>` : ''}
         </div>
       </div>
     </details>
