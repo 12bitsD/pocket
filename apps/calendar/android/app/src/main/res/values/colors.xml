@@ -15,4 +15,5 @@
     <color name="pine">#2D6A4F</color>
     <color name="widget_paper">#F6F2E9</color>
     <color name="widget_line">#D8D0C1</color>
+    <color name="widget_accent">#C44326</color>
 </resources>

@@ -31,12 +31,34 @@ export function resolveAlarmPlugin(options) {
   return null;
 }
 
+export function resolveSurfacePlugin(options) {
+  if (options?.nativeSurfacePlugin) {
+    return options.nativeSurfacePlugin;
+  }
+  if (isCapacitorAndroidRuntime()) {
+    return registerPlugin('PocketSurface');
+  }
+  return null;
+}
+
+const LAUNCH_ROUTES = Object.freeze({
+  alarm: Object.freeze({ kind: 'todo', route: '@me', page: 'todo' }),
+  todo: Object.freeze({ kind: 'todo', route: null, page: 'todo' }),
+  event: Object.freeze({ kind: 'event', route: null, page: 'agenda' })
+});
+
+export function resolveLaunchRoute(action) {
+  return LAUNCH_ROUTES[String(action || '').trim()] || null;
+}
+
 export function normalizePermissions(raw) {
   return {
     exactAlarm: Boolean(raw?.exactAlarm),
     notifications: Boolean(raw?.notifications),
     fullScreenIntent: Boolean(raw?.fullScreenIntent),
-    batteryOptimization: Boolean(raw?.batteryOptimization)
+    batteryOptimization: Boolean(raw?.batteryOptimization),
+    liveUpdatesSupported: Boolean(raw?.liveUpdatesSupported),
+    liveUpdates: Boolean(raw?.liveUpdates)
   };
 }
 

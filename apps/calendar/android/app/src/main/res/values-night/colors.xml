@@ -3,4 +3,5 @@
     <color name="paperLight">#191816</color>
     <color name="widget_paper">#211F1C</color>
     <color name="widget_line">#3D3A34</color>
+    <color name="widget_accent">#F07158</color>
 </resources>
