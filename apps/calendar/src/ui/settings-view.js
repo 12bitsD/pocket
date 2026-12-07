@@ -82,7 +82,10 @@ function buildThemeRowHtml(theme) {
     `aria-pressed="${cur === val}">${label}</button>`
   )).join('');
   return `<div class="row compact">
-    <span class="row-title">纸面主题</span>
+    <span>
+      <span class="row-title">纸面主题</span>
+      <span class="row-meta kbd-only-hint">桌面端按 b 快速切换</span>
+    </span>
     <div class="seg-bar compact-seg">${btns}</div>
   </div>`;
 }
@@ -100,6 +103,52 @@ function buildMotionRowHtml(motionOff) {
   </div>`;
 }
 
+function buildDefaultsRowsHtml(state, uiPrefs) {
+  const dur = Number(state.defaultDuration ?? uiPrefs?.defaultDuration ?? 60);
+  const rem = state.defaultReminder ?? uiPrefs?.defaultReminder ?? 'notify';
+  const durBtns = [[30, '30分钟'], [60, '1小时'], [120, '2小时']]
+    .map(([val, label]) => (
+      `<button type="button" data-set-duration="${val}" ` +
+      `aria-pressed="${dur === val}">${label}</button>`
+    )).join('');
+  const remBtns = [['none', '不提醒'], ['notify', '提前10分'], ['alarm', '响铃']]
+    .map(([val, label]) => (
+      `<button type="button" data-set-default-reminder="${val}" ` +
+      `aria-pressed="${rem === val}">${label}</button>`
+    )).join('');
+  return `<div class="row compact">
+    <span class="row-title">默认日程时长</span>
+    <div class="seg-bar compact-seg">${durBtns}</div>
+  </div>
+  <div class="row compact">
+    <span class="row-title">默认提醒方式</span>
+    <div class="seg-bar compact-seg">${remBtns}</div>
+  </div>`;
+}
+
+function buildSpaceSummaryHtml(state) {
+  const host = state.mode === 'cloud'
+    ? formatEndpointHost(state.baseUrl)
+    : '本机离线';
+  const device = state.identity?.label || '本机设备';
+  return `<div class="space-summary" aria-label="当前空间摘要">` +
+    `<span class="space-host">${escapeHtml(host)}</span>` +
+    `<span class="space-ns">空间 ${escapeHtml(state.namespace || 'local')}</span>` +
+    `<span class="space-device">${escapeHtml(device)}</span></div>`;
+}
+
+export function buildWeekStartRowHtml(weekStart) {
+  const cur = weekStart === 'sun' ? 'sun' : 'mon';
+  const btns = [['mon', '周一'], ['sun', '周日']].map(([val, label]) => (
+    `<button type="button" data-set-week-start="${val}" ` +
+    `aria-pressed="${cur === val}">${label}</button>`
+  )).join('');
+  return `<div class="row compact">
+    <span class="row-title">每周起始日</span>
+    <div class="seg-bar compact-seg">${btns}</div>
+  </div>`;
+}
+
 export function renderSettingsView(state, uiPrefs) {
   const openFolds = uiPrefs?.openFolds || null;
   const connected = state.mode === 'cloud' &&
@@ -110,6 +159,7 @@ export function renderSettingsView(state, uiPrefs) {
     : `<div class="stack-sm fold-body">${buildCloudLinkFormHtml(state)}</div>`;
   const cloudOpen = openFolds?.has('cloud') ? 'open' : '';
   return `<div class="foreground-stack">
+    ${buildSpaceSummaryHtml(state)}
     <article class="hero">
       <details class="fold hero-fold" data-fold-id="cloud" ${cloudOpen}>
         <summary>
@@ -121,11 +171,19 @@ export function renderSettingsView(state, uiPrefs) {
     </article>
     ${buildPermissionsCardHtml(state.nativePermissions, openFolds)}
     ${buildExternalCalendarsFoldHtml(state, openFolds)}
-    <div class="rows">
-      ${buildThemeRowHtml(state.theme)}
-      ${buildMotionRowHtml(state.motionOff)}
-      ${buildAppUpdateRowHtml(state)}
-    </div>
+    <section class="settings-group" aria-label="外观与偏好">
+      <div class="col-head settings-group-head"><span>外观与偏好</span></div>
+      <div class="rows">
+        ${buildThemeRowHtml(state.theme)}
+        ${buildMotionRowHtml(state.motionOff)}
+        ${buildDefaultsRowsHtml(state, uiPrefs)}
+        ${buildWeekStartRowHtml(uiPrefs?.weekStart)}
+      </div>
+    </section>
+    <section class="settings-group" aria-label="应用更新">
+      <div class="col-head settings-group-head"><span>应用更新</span></div>
+      <div class="rows">${buildAppUpdateRowHtml(state)}</div>
+    </section>
     <details class="fold" data-fold-id="data" ${openFolds?.has('data') ? 'open' : ''}>
       <summary><span>数据与桌面</span><span class="fold-badge">备份 / 小组件</span></summary>
       <div class="rows fold-body">
@@ -149,10 +207,18 @@ export function renderSettingsView(state, uiPrefs) {
           <button class="cmd-quiet outlined mini" type="button"
             data-purge-old>立即清理</button>
         </div>
+        ${state.mode !== 'cloud' ? `<div class="row compact">
+          <span>
+            <span class="row-title">清空演示数据</span>
+            <span class="row-meta">移除内置示例日程与待办，从空白开始</span>
+          </span>
+          <button class="cmd-quiet outlined mini" type="button"
+            data-reset-demo>清空示例</button>
+        </div>` : ''}
         <div class="row compact">
           <span>
-            <span class="row-title">桌面小组件与快捷指令</span>
-            <span class="row-meta">长按桌面图标可快速新建日程/闹钟；长按桌面空白添加 Pocket 小组件</span>
+            <span class="row-title">桌面卡片与快捷指令</span>
+            <span class="row-meta">长按桌面图标可添加下个闹钟卡片，或快捷新建日程/闹钟</span>
           </span>
         </div>
       </div>
@@ -166,5 +232,9 @@ export function renderSettingsView(state, uiPrefs) {
     <p class="man-line kbd-hint">
       快捷键：[d] 今日 · [m] 月历 · [t] 待办 · [c] 设置 · [n] 新建 · [b] 主题
     </p>
+    <footer class="settings-footer">
+      Pocket Calendar v0.2.8 · 数据仅保存在本机与你的自有服务器<br>
+      界面字体 IBM Plex（SIL Open Font License 1.1）
+    </footer>
   </div>`;
 }

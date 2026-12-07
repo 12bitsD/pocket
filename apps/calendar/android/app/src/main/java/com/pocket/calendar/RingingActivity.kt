@@ -3,6 +3,7 @@ package com.pocket.calendar
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -12,15 +13,22 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.util.TypedValue
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 class RingingActivity : Activity() {
     private val clockHandler = Handler(Looper.getMainLooper())
@@ -29,6 +37,8 @@ class RingingActivity : Activity() {
     private lateinit var clockView: TextView
     private lateinit var titleView: TextView
     private lateinit var subtitleView: TextView
+    private lateinit var lockBadgeView: TextView
+    private lateinit var gestureDetector: GestureDetector
 
     private val clockTicker = object : Runnable {
         override fun run() {
@@ -90,6 +100,19 @@ class RingingActivity : Activity() {
         super.onStop()
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::clockView.isInitialized) {
+            clockView.text = LocalTime.now().format(HH_MM_FMT)
+        }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val handled = ::gestureDetector.isInitialized &&
+            gestureDetector.onTouchEvent(ev)
+        return super.dispatchTouchEvent(ev) || handled
+    }
+
     override fun onDestroy() {
         active = false
         clockHandler.removeCallbacks(clockTicker)
@@ -118,9 +141,10 @@ class RingingActivity : Activity() {
             )
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        val carbon = getColor(R.color.paperCarbon)
-        window.statusBarColor = carbon
-        window.navigationBarColor = carbon
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val ctrl = WindowCompat.getInsetsController(window, window.decorView)
+        ctrl.isAppearanceLightStatusBars = false
+        ctrl.isAppearanceLightNavigationBars = false
     }
 
     private fun applyIntentPayload(source: Intent?) {
@@ -132,20 +156,59 @@ class RingingActivity : Activity() {
         titleView.text = rawTitle?.takeIf { it.isNotBlank() }
             ?: "Pocket 准点闹钟"
         subtitleView.text = rawSub?.takeIf { it.isNotBlank() }
-            ?: "本机准点唤醒 · 按音量键可贪睡 10 分钟"
+            ?: "本机准点唤醒 · 上滑贪睡 10 分钟 · 下滑关闭"
+        val locked = source?.getBooleanExtra(EXTRA_LOCKED, false) == true
+        lockBadgeView.visibility = if (locked) View.VISIBLE else View.GONE
     }
 
     private fun buildPaperTeletypeRoot(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(getColor(R.color.paperCarbon))
-            setPadding(dp(26), dp(36), dp(26), dp(34))
+            setPadding(dp(26), dp(24), dp(26), dp(20))
             gravity = Gravity.CENTER_VERTICAL
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(
+                dp(26) + bars.left,
+                dp(24) + bars.top,
+                dp(26) + bars.right,
+                dp(20) + bars.bottom
+            )
+            insets
         }
         appendHeaderAndClock(root)
         appendRuleAndMetadata(root)
         appendActionButtons(root)
+        gestureDetector = GestureDetector(this, buildSwipeListener())
         return root
+    }
+
+    private fun buildSwipeListener(): GestureDetector.SimpleOnGestureListener {
+        return object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onFling(
+                e1: MotionEvent?,
+                e2: MotionEvent,
+                velocityX: Float,
+                velocityY: Float
+            ): Boolean {
+                val startY = e1?.y ?: return false
+                val dy = e2.y - startY
+                if (kotlin.math.abs(dy) < dp(72)) {
+                    return false
+                }
+                val action = if (dy < 0) {
+                    AlarmRingingService.ACTION_SNOOZE_RINGING
+                } else {
+                    AlarmRingingService.ACTION_DISMISS_RINGING
+                }
+                dispatchServiceAction(action)
+                return true
+            }
+        }
     }
 
     private fun monoText(
@@ -165,9 +228,9 @@ class RingingActivity : Activity() {
 
     private fun appendHeaderAndClock(root: LinearLayout) {
         val ttyHeader = monoText(
-            12f,
+            13f,
             R.color.paperMuted,
-            "POCKET CLOCK"
+            LocalDate.now().format(DATE_HEADER_FMT)
         )
         val stampBadge = monoText(
             11.5f,
@@ -200,9 +263,20 @@ class RingingActivity : Activity() {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
             setTextColor(getColor(R.color.paperInk))
             setLineSpacing(0f, 1.35f)
+            maxLines = 3
+            ellipsize = android.text.TextUtils.TruncateAt.END
         }
         subtitleView = monoText(13f, R.color.paperMuted)
+        lockBadgeView = monoText(
+            11.5f, R.color.vermilionTextDark, "LOCKED · 本机锁"
+        )
+            .apply {
+                visibility = View.GONE
+                background = buildVermilionStampBackground()
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+            }
         root.addView(ruleTop, linearParams(MATCH, dp(1), 18))
+        root.addView(lockBadgeView, linearParams(WRAP, WRAP, 8))
         root.addView(titleView, linearParams(MATCH, WRAP, 6))
         root.addView(subtitleView, linearParams(MATCH, WRAP, 36))
     }
@@ -237,8 +311,48 @@ class RingingActivity : Activity() {
             snoozeStyle,
             AlarmRingingService.ACTION_SNOOZE_RINGING
         ).apply { fontFeatureSettings = "tnum" }
-        root.addView(dismissBtn, linearParams(MATCH, dp(50), 12))
-        root.addView(snoozeBtn, linearParams(MATCH, dp(50), 0))
+        val detailBtn = Button(this).apply {
+            text = "查看详情"
+            isAllCaps = false
+            stateListAnimator = null
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(getColor(R.color.paperMuted))
+            background = null
+            contentDescription = "停止响铃并查看事项详情"
+            setOnClickListener { openItemDetail() }
+        }
+        root.addView(dismissBtn, linearParams(MATCH, dp(52), 16))
+        root.addView(snoozeBtn, linearParams(MATCH, dp(52), 8))
+        root.addView(detailBtn, linearParams(MATCH, dp(48), 0))
+    }
+
+    private fun openItemDetail() {
+        startService(
+            AlarmRingingService.buildServiceIntent(
+                this,
+                AlarmRingingService.ACTION_DISMISS_RINGING,
+                alarmKey,
+                null
+            )
+        )
+        val record = DirectBootAlarmStore.getInstance(this).getAlarm(alarmKey)
+        val kind = record?.entityType ?: "todo"
+        val id = record?.entityId ?: alarmKey.substringAfter(':')
+        val uri = Uri.parse("pocket://open")
+            .buildUpon()
+            .appendQueryParameter("kind", kind)
+            .appendQueryParameter("id", id)
+            .build()
+        val mainIntent = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            data = uri
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+        }
+        startActivity(mainIntent)
+        finish()
     }
 
     private fun roundedRectDrawable(
@@ -325,8 +439,11 @@ class RingingActivity : Activity() {
             "com.pocket.calendar.ACTION_FINISH_RINGING"
         private val HH_MM_FMT: DateTimeFormatter =
             DateTimeFormatter.ofPattern("HH:mm")
+        private val DATE_HEADER_FMT: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA)
         private const val COLOR_VERMILION_WASH = 0x2AE05A3F
         private const val AUTO_DISMISS_MS = 10 * 60 * 1_000L
+        const val EXTRA_LOCKED = "alarm_locked"
 
         internal fun millisUntilNextMinute(now: LocalTime): Long {
             val elapsedMs = now.second * 1_000L + now.nano / 1_000_000L

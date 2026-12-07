@@ -77,7 +77,7 @@ test('tomorrow preview caps at three rows with overflow link', () => {
   }));
   const st = { ...makeAgendaState([]), monthEvents: tomorrowEvents };
   const html = renderAgendaView(st, NOW);
-  assert.equal((html.match(/明日事项/g) || []).length, 3);
+  assert.equal((html.match(/<span class="row-title">明日事项/g) || []).length, 3);
   assert.ok(html.includes('查看明天全部 5 项'));
   assert.ok(html.includes('data-goto-date="2026-12-05"'));
 });

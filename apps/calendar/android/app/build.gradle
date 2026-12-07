@@ -89,7 +89,7 @@ android {
             storePassword resolvedStorePassword
             keyAlias resolvedKeyAlias
             keyPassword resolvedKeyPassword
-            enableV1Signing true
+            enableV1Signing false
             enableV2Signing true
         }
     }

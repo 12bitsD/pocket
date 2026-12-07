@@ -8,6 +8,23 @@ function closeFormDialog(ui) {
   ui.doc.querySelector('#form-dialog')?.close();
 }
 
+export function normalizeAgentHandle(raw) {
+  const body = String(raw || '')
+    .replace(/^@+/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-{2,}/g, '-');
+  return `@${body}`;
+}
+
+export function handleDialogInput(ui, event) {
+  ui.dialogDirty = true;
+  const el = event.target;
+  if (el?.id === 'ag-id' && !el.readOnly) {
+    el.value = normalizeAgentHandle(el.value);
+  }
+}
+
 export function handleDialogClick(ui, event) {
   const form = ui.doc.querySelector('#active-form');
   const secretBtn = event.target.closest('[data-toggle-secret]');

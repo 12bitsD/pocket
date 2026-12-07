@@ -147,14 +147,16 @@ function markOrderedConflicts(ordered) {
   for (const target of ordered) {
     if (target.instance_date !== curDay) {
       curDay = target.instance_date;
-      maxItem = target;
+      maxItem = null;
+    }
+    if (target.all_day) {
       continue;
     }
-    if (target.start_hhmm < maxItem.end_hhmm) {
+    if (maxItem && target.start_hhmm < maxItem.end_hhmm) {
       target.has_conflict = true;
       maxItem.has_conflict = true;
     }
-    if (target.end_hhmm > maxItem.end_hhmm) {
+    if (!maxItem || target.end_hhmm > maxItem.end_hhmm) {
       maxItem = target;
     }
   }
@@ -171,6 +173,36 @@ export function annotateConflicts(instances) {
   return ordered;
 }
 
+function normalizeExcludedDates(raw) {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const valid = raw
+    .map(String)
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+  return [...new Set(valid)].sort();
+}
+
+function normalizeEventExtras(raw) {
+  const allDay = Boolean(raw.all_day ?? raw.allDay ?? false);
+  return {
+    start_hhmm: allDay
+      ? '00:00'
+      : pickField(raw.start_hhmm, raw.start, '09:00'),
+    end_hhmm: allDay
+      ? '23:59'
+      : pickField(raw.end_hhmm, raw.end, '10:00'),
+    all_day: allDay,
+    notes: String(raw.notes || ''),
+    repeat_until: raw.repeat_until || raw.repeatUntil || null,
+    excluded_dates: normalizeExcludedDates(
+      raw.excluded_dates ?? raw.excludedDates
+    ),
+    original_event_id: raw.original_event_id || null,
+    exception_date: raw.exception_date || null
+  };
+}
+
 export function toMasterEvent(raw) {
   const policy = pickField(raw.reminder_policy, raw.reminder, 'notify');
   const defaultOffset = REMINDER_OFFSETS[policy] ?? 10;
@@ -179,8 +211,6 @@ export function toMasterEvent(raw) {
   return {
     event_id: String(pickField(raw.event_id, raw.id, '')),
     event_date: pickField(raw.event_date, raw.date, ''),
-    start_hhmm: pickField(raw.start_hhmm, raw.start, '09:00'),
-    end_hhmm: pickField(raw.end_hhmm, raw.end, '10:00'),
     title: String(raw.title || '').trim(),
     location: String(raw.location || '').trim(),
     repeat_rule: normalizeRepeatRule(ruleRaw),
@@ -190,6 +220,7 @@ export function toMasterEvent(raw) {
     ),
     alarm_status: raw.alarm_status || fallbackAlarm,
     source: raw.source || 'local',
+    ...normalizeEventExtras(raw),
     revision: Number(raw.revision || 1),
     updated_at: raw.updated_at || ''
   };
@@ -218,6 +249,11 @@ function isNormalizedMaster(raw) {
 }
 
 function compareSameDay(left, right) {
+  const allDayDiff = Number(Boolean(right.all_day)) -
+    Number(Boolean(left.all_day));
+  if (allDayDiff !== 0) {
+    return allDayDiff;
+  }
   if (left.start_hhmm !== right.start_hhmm) {
     return left.start_hhmm < right.start_hhmm ? -1 : 1;
   }
@@ -261,16 +297,21 @@ function resolveEventOffset(draft, existing, policy) {
   return REMINDER_OFFSETS[policy] ?? 10;
 }
 
-export function buildEventSetParams(draft, existing) {
-  const start = pickField(
-    draft.start_hhmm, draft.start, existing?.start_hhmm || '09:00'
-  );
-  let end = pickField(
-    draft.end_hhmm, draft.end, existing?.end_hhmm || '10:00'
-  );
-  if (toMinutes(end) <= toMinutes(start)) {
+function resolveEventWindow(draft, existing, allDay) {
+  const start = allDay
+    ? '00:00'
+    : pickField(draft.start_hhmm, draft.start, existing?.start_hhmm || '09:00');
+  let end = allDay
+    ? '23:59'
+    : pickField(draft.end_hhmm, draft.end, existing?.end_hhmm || '10:00');
+  if (!allDay && toMinutes(end) <= toMinutes(start)) {
     end = minutesToHhmm(toMinutes(start) + 30);
   }
+  return { start_hhmm: start, end_hhmm: end };
+}
+
+export function buildEventSetParams(draft, existing) {
+  const allDay = Boolean(draft.all_day ?? draft.allDay ?? existing?.all_day);
   const policy = pickField(
     draft.reminder_policy, draft.reminder, existing?.reminder_policy || 'notify'
   );
@@ -282,17 +323,31 @@ export function buildEventSetParams(draft, existing) {
   );
   const payload = {
     event_date: dateVal,
-    start_hhmm: start,
-    end_hhmm: end,
+    ...resolveEventWindow(draft, existing, allDay),
+    all_day: allDay,
     title: String(pickField(draft.title, existing?.title, '')).trim(),
     location: String(draft.location ?? existing?.location ?? '').trim(),
+    notes: String(draft.notes ?? existing?.notes ?? ''),
     repeat_rule: normalizeRepeatRule(ruleRaw),
+    repeat_until: draft.repeat_until ?? existing?.repeat_until ?? null,
+    excluded_dates: normalizeExcludedDates(
+      draft.excluded_dates ?? existing?.excluded_dates
+    ),
     reminder_policy: policy,
     reminder_offset_minutes: resolveEventOffset(draft, existing, policy)
   };
+  if (draft.scope && draft.scope !== 'all') {
+    payload.scope = draft.scope;
+    payload.instance_date = draft.instance_date;
+  }
   if (existing?.event_id) {
     payload.event_id = existing.event_id;
     payload.base_revision = existing.revision;
+  } else if (draft.event_id) {
+    payload.event_id = String(draft.event_id);
+  }
+  if (draft.restore) {
+    payload.restore = true;
   }
   return payload;
 }

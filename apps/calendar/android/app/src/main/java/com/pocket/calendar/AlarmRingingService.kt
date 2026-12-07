@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -19,6 +20,13 @@ class AlarmRingingService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var hardware: AlarmHardwareController
     private var activeAlarmKey: String? = null
+    private data class QueuedAlarm(
+        val key: String,
+        val title: String,
+        val subtitle: String
+    )
+    private val queuedAlarms = ArrayDeque<QueuedAlarm>()
+    private val snoozeCounts = mutableMapOf<String, Int>()
     private val timeoutRunnable = Runnable { handleUnansweredTimeout() }
 
     override fun onCreate() {
@@ -36,9 +44,12 @@ class AlarmRingingService : Service() {
         val key = intent?.getStringExtra(ExactAlarmScheduler.EXTRA_ALARM_KEY)
         when (intent?.action) {
             ACTION_START_RINGING -> handleStartCommand(intent, key)
-            ACTION_DISMISS_RINGING -> finishAlarmCommand(
-                key ?: activeAlarmKey
-            ) { persistRingOutcome(it, EVENT_DISMISSED) }
+            ACTION_DISMISS_RINGING -> {
+                (key ?: activeAlarmKey)?.let { snoozeCounts.remove(it) }
+                finishAlarmCommand(
+                    key ?: activeAlarmKey
+                ) { persistRingOutcome(it, EVENT_DISMISSED) }
+            }
             ACTION_SNOOZE_RINGING -> finishAlarmCommand(
                 key ?: activeAlarmKey
             ) { persistSnooze(it) }
@@ -57,12 +68,16 @@ class AlarmRingingService : Service() {
             stopSelf()
             return
         }
-        val prevKey = activeAlarmKey
-        if (prevKey != null && prevKey != key) {
-            persistRingOutcome(prevKey, EVENT_MISSED)
-        }
         val title = intent.getStringExtra(EXTRA_TITLE) ?: "Pocket 闹钟"
         val subtitle = intent.getStringExtra(EXTRA_SUBTITLE) ?: ""
+        val prevKey = activeAlarmKey
+        if (prevKey != null && prevKey != key) {
+            if (queuedAlarms.none { it.key == key }) {
+                queuedAlarms.addLast(QueuedAlarm(key, title, subtitle))
+            }
+            ExactAlarmScheduler.releaseHandoffWakeLock()
+            return
+        }
         startRingingSession(key, title, subtitle)
     }
 
@@ -74,6 +89,7 @@ class AlarmRingingService : Service() {
             stopRingingAndFinish(null)
             return
         }
+        queuedAlarms.removeAll { it.key == key }
         persist(key)
         if (activeAlarmKey == null || activeAlarmKey == key) {
             stopRingingAndFinish(key)
@@ -87,16 +103,22 @@ class AlarmRingingService : Service() {
     ) {
         stopAlertSession()
         activeAlarmKey = alarmKey
+        val snoozedTimes = snoozeCounts[alarmKey] ?: 0
+        val snoozeTag = if (snoozedTimes > 0) " · 已贪睡 $snoozedTimes 次" else ""
+        val fullSubtitle = subtitle + snoozeTag
         hardware.acquireSessionWakeLock(RING_TIMEOUT_MS + 30_000L)
         ExactAlarmScheduler.releaseHandoffWakeLock()
         ensureAlarmChannel()
-        val notification = buildAlarmNotification(alarmKey, title, subtitle)
-        startAlarmForeground(notification)
+        startAlarmForeground(
+            buildAlarmNotification(alarmKey, title, fullSubtitle)
+        )
+        clearSnoozeState(this, alarmKey)
         scheduleNextIfRecurring(alarmKey)
         hardware.startAudioAndVibration()
         mainHandler.postDelayed(timeoutRunnable, RING_TIMEOUT_MS)
-        launchLockscreenActivity(alarmKey, title, subtitle)
+        launchLockscreenActivity(alarmKey, title, fullSubtitle)
     }
+
 
     private fun startAlarmForeground(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -153,19 +175,11 @@ class AlarmRingingService : Service() {
     }
 
     private fun persistRingOutcome(alarmKey: String, eventKind: String) {
-        val nowMs = System.currentTimeMillis()
-        val store = DirectBootAlarmStore.getInstance(this)
-        val record = store.getAlarm(alarmKey) ?: return
-        store.appendRingingEvent(
-            entityType = record.entityType,
-            entityId = record.entityId,
-            eventKind = eventKind,
-            occurredAtMs = nowMs
-        )
-        ExactAlarmScheduler.advanceAfterRing(this, store, record, nowMs)
+        recordOutcome(this, alarmKey, eventKind)
     }
 
     private fun persistSnooze(alarmKey: String) {
+        snoozeCounts[alarmKey] = (snoozeCounts[alarmKey] ?: 0) + 1
         val nowMs = System.currentTimeMillis()
         val snoozeMs = AlarmTimeCalculator.computeSnoozeTriggerMillis(nowMs)
         val store = DirectBootAlarmStore.getInstance(this)
@@ -190,6 +204,7 @@ class AlarmRingingService : Service() {
     }
 
     private fun handleUnansweredTimeout() {
+        activeAlarmKey?.let { snoozeCounts.remove(it) }
         finishAlarmCommand(activeAlarmKey) {
             persistRingOutcome(it, EVENT_MISSED)
         }
@@ -198,6 +213,11 @@ class AlarmRingingService : Service() {
     private fun stopRingingAndFinish(finishedKey: String?) {
         activeAlarmKey = null
         stopAlertSession()
+        if (queuedAlarms.isNotEmpty()) {
+            val next = queuedAlarms.removeFirst()
+            startRingingSession(next.key, next.title, next.subtitle)
+            return
+        }
         RingingActivity.requestFinish(this, finishedKey)
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -209,6 +229,7 @@ class AlarmRingingService : Service() {
             hardware.stopAll()
         }
     }
+
 
     private fun ensureAlarmChannel() {
         val nm = getSystemService(NotificationManager::class.java) ?: return
@@ -230,12 +251,14 @@ class AlarmRingingService : Service() {
         title: String,
         subtitle: String
     ): Notification {
+        val locked = DirectBootAlarmStore.getInstance(this)
+            .getAlarm(alarmKey)?.locked == true
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
             PendingIntent.FLAG_IMMUTABLE
         val fullPending = PendingIntent.getActivity(
             this,
             1001,
-            buildRingingActivityIntent(alarmKey, title, subtitle),
+            buildRingingActivityIntent(alarmKey, title, subtitle, locked),
             piFlags
         )
         val dismissPending = PendingIntent.getService(
@@ -270,15 +293,18 @@ class AlarmRingingService : Service() {
     private fun buildRingingActivityIntent(
         alarmKey: String,
         title: String,
-        subtitle: String
+        subtitle: String,
+        locked: Boolean
     ): Intent {
         return Intent(this, RingingActivity::class.java).apply {
+            data = Uri.parse("pocket://ring/$alarmKey")
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(ExactAlarmScheduler.EXTRA_ALARM_KEY, alarmKey)
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_SUBTITLE, subtitle)
+            putExtra(RingingActivity.EXTRA_LOCKED, locked)
         }
     }
 
@@ -287,8 +313,13 @@ class AlarmRingingService : Service() {
         title: String,
         subtitle: String
     ) {
+        val locked = DirectBootAlarmStore.getInstance(this)
+            .getAlarm(alarmKey)?.locked == true
+        val intent = buildRingingActivityIntent(
+            alarmKey, title, subtitle, locked
+        )
         try {
-            startActivity(buildRingingActivityIntent(alarmKey, title, subtitle))
+            startActivity(intent)
         } catch (err: Exception) {
             Log.w(TAG, "FullScreenIntent handles lockscreen presentation", err)
         }
@@ -309,7 +340,41 @@ class AlarmRingingService : Service() {
         const val EVENT_SNOOZED = "SNOOZED"
         const val EVENT_MISSED = "MISSED"
         private const val NOTIFICATION_ID = 4201
-        private const val RING_TIMEOUT_MS = 5 * 60_000L
+        const val RING_TIMEOUT_MS = 5 * 60_000L
+
+        fun recordOutcome(
+            context: Context,
+            alarmKey: String,
+            eventKind: String
+        ) {
+            val nowMs = System.currentTimeMillis()
+            val store = DirectBootAlarmStore.getInstance(context)
+            val record = store.getAlarm(alarmKey) ?: return
+            store.appendRingingEvent(
+                entityType = record.entityType,
+                entityId = record.entityId,
+                eventKind = eventKind,
+                occurredAtMs = nowMs
+            )
+            ExactAlarmScheduler.advanceAfterRing(context, store, record, nowMs)
+        }
+
+        fun clearSnoozeState(context: Context, alarmKey: String) {
+            val store = DirectBootAlarmStore.getInstance(context)
+            val record = store.getAlarm(alarmKey) ?: return
+            if (record.snoozeUntilMs == null) {
+                return
+            }
+            ExactAlarmScheduler.cancelAlarm(context, alarmKey)
+            store.updateScheduleState(
+                alarmKey,
+                ScheduleStatePatch(
+                    activeState = AlarmActiveState.ENABLED,
+                    snoozeUntilMs = null,
+                    nextTriggerMs = null
+                )
+            )
+        }
 
         fun buildServiceIntent(
             context: Context,
@@ -319,6 +384,7 @@ class AlarmRingingService : Service() {
         ): Intent {
             return Intent(context, AlarmRingingService::class.java).apply {
                 this.action = action
+                data = Uri.parse("pocket://ring-svc/$alarmKey")
                 putExtra(ExactAlarmScheduler.EXTRA_ALARM_KEY, alarmKey)
                 if (record != null) {
                     putExtra(EXTRA_TITLE, record.title)

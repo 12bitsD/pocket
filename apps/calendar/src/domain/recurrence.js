@@ -34,6 +34,12 @@ function toOccurrence(master, instanceDate) {
     reminder_offset_minutes: master.reminder_offset_minutes,
     alarm_status: master.alarm_status,
     source: master.source,
+    all_day: Boolean(master.all_day),
+    notes: master.notes || '',
+    repeat_until: master.repeat_until || null,
+    excluded_dates: master.excluded_dates || [],
+    original_event_id: master.original_event_id || null,
+    exception_date: master.exception_date || null,
     revision: master.revision,
     updated_at: master.updated_at,
     instance_date: instanceDate,
@@ -41,11 +47,15 @@ function toOccurrence(master, instanceDate) {
   };
 }
 
-function emitIntoBuckets(buckets, startDay, master) {
+function emitIntoBuckets(buckets, startDay, master, excluded) {
   return (day) => {
+    const iso = isoFromDayNumber(day);
+    if (excluded.has(iso)) {
+      return;
+    }
     const idx = day - startDay;
     const bucket = buckets[idx] || (buckets[idx] = []);
-    bucket.push(toOccurrence(master, isoFromDayNumber(day)));
+    bucket.push(toOccurrence(master, iso));
   };
 }
 
@@ -55,20 +65,32 @@ function expandByStep(cursor, endDay, stepFn, emit) {
   }
 }
 
+function effectiveEndDay(master, endDate) {
+  const endDay = dayNumberFromIso(endDate);
+  if (!master.repeat_until) {
+    return endDay;
+  }
+  return Math.min(endDay, dayNumberFromIso(master.repeat_until));
+}
+
 export function expandSingleMaster(master, startDate, endDate, buckets) {
   if (master.event_date > endDate) {
     return;
   }
   const startDay = dayNumberFromIso(startDate);
-  const emit = emitIntoBuckets(buckets, startDay, master);
+  const endDay = effectiveEndDay(master, endDate);
+  const anchorDay = dayNumberFromIso(master.event_date);
+  if (anchorDay > endDay) {
+    return;
+  }
+  const excluded = new Set(master.excluded_dates || []);
+  const emit = emitIntoBuckets(buckets, startDay, master, excluded);
   if (master.repeat_rule === 'none') {
-    if (master.event_date >= startDate) {
-      emit(dayNumberFromIso(master.event_date));
+    if (master.event_date >= startDate && !excluded.has(master.event_date)) {
+      emit(anchorDay);
     }
     return;
   }
-  const anchorDay = dayNumberFromIso(master.event_date);
-  const endDay = dayNumberFromIso(endDate);
   const first = Math.max(anchorDay, startDay);
   if (master.repeat_rule === 'daily') {
     expandByStep(first, endDay, (d) => d + 1, emit);
@@ -79,6 +101,9 @@ export function expandSingleMaster(master, startDate, endDate, buckets) {
     return;
   }
   expandByStep(
-    firstWeeklyOnOrAfter(anchorDay, startDay), endDay, (d) => d + 7, emit
+    firstWeeklyOnOrAfter(anchorDay, startDay),
+    endDay,
+    (d) => d + 7,
+    emit
   );
 }

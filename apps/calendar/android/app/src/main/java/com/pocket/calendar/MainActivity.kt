@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import androidx.activity.OnBackPressedCallback
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -16,6 +17,8 @@ import com.getcapacitor.BridgeActivity
 class MainActivity : BridgeActivity() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private var pendingCreateAction: String? = null
+    private var pendingSharedText: String? = null
+    private var pendingOpenItem: Pair<String, String>? = null
 
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
@@ -45,8 +48,11 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         registerPlugin(PocketAlarmPlugin::class.java)
         super.onCreate(savedInstanceState)
+        bridge?.webView?.importantForAccessibility =
+            View.IMPORTANT_FOR_ACCESSIBILITY_YES
         captureCreateAction(intent)
         applySystemBars(dark = false)
         onBackPressedDispatcher.addCallback(this, backCallback)
@@ -56,13 +62,47 @@ class MainActivity : BridgeActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         captureCreateAction(intent)
+        notifyWebIntentArrived()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (pendingSharedText != null || pendingOpenItem != null) {
+            notifyWebIntentArrived()
+        }
+    }
+
+    private fun notifyWebIntentArrived() {
+        bridge?.webView?.post {
+            bridge?.webView?.evaluateJavascript(
+                "window.dispatchEvent(new Event('pocket-native-intent'))",
+                null
+            )
+        }
     }
 
     private fun captureCreateAction(source: Intent?) {
+        val isTextShare = source?.action == Intent.ACTION_SEND &&
+            source.type == "text/plain"
+        if (isTextShare) {
+            pendingSharedText = source.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+            return
+        }
         val uri = source?.data ?: return
+        if (uri.scheme == "pocket" && uri.host == "open") {
+            val kind = uri.getQueryParameter("kind").orEmpty()
+            val id = uri.getQueryParameter("id").orEmpty()
+            if (kind.isNotEmpty() && id.isNotEmpty()) {
+                pendingOpenItem = kind to id
+            }
+            return
+        }
         if (uri.scheme == "pocket" && uri.host == "create") {
-            val seg = uri.pathSegments.firstOrNull().orEmpty()
-            pendingCreateAction = if (seg == "alarm") "alarm" else "event"
+            pendingCreateAction = when (uri.pathSegments.firstOrNull()) {
+                "alarm" -> "alarm"
+                "todo" -> "todo"
+                else -> "event"
+            }
         }
     }
 
@@ -72,14 +112,22 @@ class MainActivity : BridgeActivity() {
         return action
     }
 
+    fun consumePendingSharedText(): String? {
+        val text = pendingSharedText
+        pendingSharedText = null
+        return text
+    }
+
+    fun consumePendingOpenItem(): Pair<String, String>? {
+        val target = pendingOpenItem
+        pendingOpenItem = null
+        return target
+    }
+
     fun applySystemBars(dark: Boolean) {
-        val barColor = getColor(
-            if (dark) R.color.paperCarbon else R.color.paperLight
-        )
-        @Suppress("DEPRECATION")
-        window.statusBarColor = barColor
-        @Suppress("DEPRECATION")
-        window.navigationBarColor = barColor
+        if (isFinishing || isDestroyed) {
+            return
+        }
         val ctrl = WindowCompat.getInsetsController(window, window.decorView)
         ctrl.isAppearanceLightStatusBars = !dark
         ctrl.isAppearanceLightNavigationBars = !dark
@@ -92,31 +140,37 @@ class MainActivity : BridgeActivity() {
 
     fun requestNotificationPermissionIfNeeded(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            return true
+            return false
         }
         val granted = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
-        if (!granted) {
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                REQ_NOTIF_PERMISSION
-            )
+        if (granted) {
+            return false
         }
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            REQ_NOTIF_PERMISSION
+        )
         return true
     }
 
     private fun dispatchSystemBack() {
+        if (isFinishing || isDestroyed) {
+            return
+        }
         backCallback.isEnabled = false
         onBackPressedDispatcher.onBackPressed()
-        backCallback.isEnabled = true
+        if (!isFinishing && !isDestroyed) {
+            backCallback.isEnabled = true
+        }
     }
 
     companion object {
         private const val REQ_NOTIF_PERMISSION = 4210
-        private const val BACK_EVAL_TIMEOUT_MS = 250L
+        private const val BACK_EVAL_TIMEOUT_MS = 600L
         private const val JS_HANDLE_BACK =
             "(typeof window.__pocketHandleBack==='function'&&" +
                 "window.__pocketHandleBack())?'1':'0'"

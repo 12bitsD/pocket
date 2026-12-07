@@ -1,3 +1,5 @@
+import { disposeTimeWheels } from './pickers.js';
+
 const KEY_ATTRS = Object.freeze([
   'id',
   'data-item-key',
@@ -138,6 +140,7 @@ function reconcileChildren(parent, nextParent, activeEl) {
   while (cursor) {
     const stale = cursor;
     cursor = cursor.nextSibling;
+    disposeTimeWheels(stale);
     stale.remove();
   }
 }
@@ -174,6 +177,9 @@ export function replayEnterAnimation(content, anim) {
   }
   if (content.classList.contains(anim) && content.getAnimations) {
     for (const animInst of content.getAnimations()) {
+      if (animInst.target && animInst.target !== content) {
+        continue;
+      }
       animInst.cancel();
       animInst.play();
     }

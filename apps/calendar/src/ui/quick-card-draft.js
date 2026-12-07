@@ -68,10 +68,35 @@ function defaultStartEnd(now) {
   return { start: minutesToHhmm(start), end: minutesToHhmm(start + 60) };
 }
 
+function resolveDefaultDuration(state) {
+  return [30, 60, 120].includes(Number(state.defaultDuration))
+    ? Number(state.defaultDuration)
+    : 60;
+}
+
+function resolveDefaultReminder(state) {
+  return ['none', 'notify', 'alarm'].includes(state.defaultReminder)
+    ? state.defaultReminder
+    : 'notify';
+}
+
+function defaultEventWindow(state, fallbackDate) {
+  const dur = resolveDefaultDuration(state);
+  if (fallbackDate > state.todayIso) {
+    return { start: '09:00', end: minutesToHhmm(9 * 60 + dur) };
+  }
+  const base = defaultStartEnd(new Date());
+  const startMins = toMinutes(base.start);
+  const end = Math.min(
+    MAX_END_MINS, Math.max(startMins + 15, startMins + dur)
+  );
+  return { start: base.start, end: minutesToHhmm(end) };
+}
+
 function buildEventDraft(state, existing) {
-  const fallbackDate = state.page === 'agenda'
-    ? state.todayIso
-    : state.selectedDate;
+  const fallbackDate = state.page === 'month'
+    ? state.selectedDate
+    : state.todayIso;
   if (existing) {
     return {
       title: existing.title,
@@ -80,6 +105,8 @@ function buildEventDraft(state, existing) {
       date: existing.event_date,
       start: existing.start_hhmm,
       end: existing.end_hhmm,
+      allDay: Boolean(existing.all_day),
+      notes: existing.notes || '',
       timeless: false,
       reminder: existing.reminder_policy || 'notify',
       reminderOffset: existing.reminder_offset_minutes ?? 10,
@@ -95,9 +122,11 @@ function buildEventDraft(state, existing) {
     route: 'event',
     todayIso: state.todayIso,
     date: fallbackDate,
-    ...defaultStartEnd(new Date()),
+    ...defaultEventWindow(state, fallbackDate),
+    allDay: false,
+    notes: '',
     timeless: false,
-    reminder: 'notify',
+    reminder: resolveDefaultReminder(state),
     reminderOffset: 10,
     repeat: '不重复',
     weeklyDow: isoWeekday(fallbackDate),

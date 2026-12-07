@@ -4,9 +4,14 @@ import {
 } from '../domain/date-time.js';
 import { reconcileFragment } from './dom-reconcile.js';
 import { closeMoreMenu } from './extra-handlers.js';
-import { setShellInert } from './mobile-ux.js';
-import { showToast } from './mobile-ux.js';
-import { handlePickerClick } from './pickers.js';
+import { shouldAutoFocusDialog } from './dialogs.js';
+import {
+  requestActionConfirm,
+  setShellInert,
+  showToast
+} from './mobile-ux.js';
+import { handleDatePanelKeyDown, handlePickerClick } from './pickers.js';
+import { resolveQuickDateToken } from './gesture-actions.js';
 import { handlePowerClick } from './power-actions.js';
 import {
   buildQuickCardModel,
@@ -59,6 +64,7 @@ export function syncQuickCardDom(ui) {
 
 export function openQuickCard(ui, kind, editId, presetRoute) {
   closeMoreMenu(ui);
+  ui.quickCardReturnFocus = ui.doc.activeElement || null;
   const state = ui.store.getState();
   const card = buildQuickCardModel(state, kind, editId, presetRoute);
   if (!editId) {
@@ -70,11 +76,19 @@ export function openQuickCard(ui, kind, editId, presetRoute) {
   ui.quickCard = card;
   ui.render();
   syncQuickCardDom(ui);
+  if (shouldAutoFocusDialog(ui.doc)) {
+    ui.doc.querySelector('#qc-title')?.focus?.();
+  }
 }
 
 export function closeQuickCard(ui) {
+  const target = ui.quickCardReturnFocus;
+  ui.quickCardReturnFocus = null;
   ui.quickCard = null;
   syncQuickCardDom(ui);
+  const fallback = ui.doc.querySelector('#create-button');
+  const el = target?.isConnected ? target : fallback;
+  el?.focus?.({ preventScroll: true });
 }
 
 function applyRouteChange(ui, route) {
@@ -94,11 +108,29 @@ function applyRouteChange(ui, route) {
   card.routeMenuOpen = false;
 }
 
-function applyDateOffset(ui, offset) {
+function applyDateToken(ui, token) {
   const todayIso = ui.store.getState().todayIso;
   const draft = ui.quickCard.draft;
-  draft.date = addDaysIso(todayIso, Number(offset));
+  draft.date = /^\d+$/.test(String(token))
+    ? addDaysIso(todayIso, Number(token))
+    : resolveQuickDateToken(token, todayIso);
   syncTodoRepeatFromDate(draft, todayIso);
+}
+
+function resetCardForAnother(ui) {
+  const card = ui.quickCard;
+  card.editId = null;
+  card.draft.title = '';
+  card.submitting = false;
+  ui.doc.querySelector('#qc-title')?.focus?.();
+}
+
+export function saveQuickCardAndReopen(ui) {
+  return submitQuickCard(ui, () => {
+    clearQuickCardDraft(getSessionStorage(ui.doc), ui.quickCard?.kind);
+    resetCardForAnother(ui);
+    syncQuickCardDom(ui);
+  });
 }
 
 function applyRepeatChange(ui, label) {
@@ -129,8 +161,33 @@ function applyReminderChange(ui, policy) {
   draft.reminderOffset = POLICY_OFFSETS[policy] ?? 10;
 }
 
+function isQuickCardDirty(ui) {
+  const card = ui.quickCard;
+  if (!card) {
+    return false;
+  }
+  if (!card.editId) {
+    return Boolean(card.draft.title.trim() || card.draft.notes?.trim());
+  }
+  return Boolean(card.dirty);
+}
+
+export function closeQuickCardWithGuard(ui, force = false) {
+  if (force || !isQuickCardDirty(ui)) {
+    closeQuickCard(ui);
+    return true;
+  }
+  requestActionConfirm(ui, {
+    key: 'discard-quick-card',
+    title: '放弃未保存的修改？',
+    text: '已输入的标题或设置尚未保存，关闭后将丢弃。',
+    run: () => closeQuickCard(ui)
+  });
+  return false;
+}
+
 const QC_ACTIONS = Object.freeze({
-  close: (ui) => closeQuickCard(ui),
+  close: (ui) => closeQuickCardWithGuard(ui),
   route: (ui) => { ui.quickCard.routeMenuOpen = !ui.quickCard.routeMenuOpen; },
   time: (ui) => {
     if (ui.quickCard.draft.route === 'none') {
@@ -154,11 +211,20 @@ const QC_ACTIONS = Object.freeze({
     ui.quickCard.draft.date = null;
     ui.quickCard.calendarOpen = false;
   },
+  'clear-title': (ui) => {
+    ui.quickCard.draft.title = '';
+    ui.doc.querySelector('#qc-title')?.focus?.();
+  },
+  'save-more': (ui) => { saveQuickCardAndReopen(ui); },
   more: (ui) => { ui.quickCard.moreOpen = !ui.quickCard.moreOpen; },
   'toggle-lock': (ui) => {
     ui.quickCard.draft.locked = !ui.quickCard.draft.locked;
   },
-  'cycle-dur': (ui) => cycleQuickCardDuration(ui.quickCard.draft)
+  'cycle-dur': (ui) => cycleQuickCardDuration(ui.quickCard.draft),
+  'toggle-all-day': (ui) => {
+    ui.quickCard.draft.allDay = !ui.quickCard.draft.allDay;
+    ui.quickCard.timeOpen = false;
+  }
 });
 
 const QC_CLICK_HANDLERS = Object.freeze([
@@ -169,7 +235,10 @@ const QC_CLICK_HANDLERS = Object.freeze([
     applyRouteChange(ui, btn.dataset.qcRoute);
   }]),
   Object.freeze(['[data-qc-date]', (ui, btn) => {
-    applyDateOffset(ui, btn.dataset.qcDate);
+    applyDateToken(ui, btn.dataset.qcDate);
+  }]),
+  Object.freeze(['[data-qc-date-token]', (ui, btn) => {
+    applyDateToken(ui, btn.dataset.qcDateToken);
   }]),
   Object.freeze(['[data-qc-time-target]', (ui, btn) => {
     const target = btn.dataset.qcTimeTarget;
@@ -226,17 +295,18 @@ export function handleQuickCardClick(ui, event) {
   const todayIso = ui.store.getState().todayIso;
   let timePicked = false;
   const picked = handlePickerClick(form, event, todayIso, {
-    onChange: (tid, val) => {
+    onChange: (tid, val, kind) => {
       if (tid === 'qc-date') {
         card.draft.date = val;
         syncTodoRepeatFromDate(card.draft, todayIso);
-        card.calendarOpen = false;
+        card.calendarOpen = kind === 'date-step' || kind === 'date-nav';
       } else if (tid === QC_TIME_ID) {
         applyQuickCardWheelValue(ui, val);
         timePicked = true;
       }
     },
-    getTimeValue: (tid) => readQuickCardWheelTime(card, tid)
+    getTimeValue: (tid) => readQuickCardWheelTime(card, tid),
+    getDateValue: (tid) => (tid === 'qc-date' ? card.draft.date : '')
   });
   if (timePicked) {
     return true;
@@ -249,11 +319,31 @@ export function handleQuickCardClick(ui, event) {
     const btn = target.closest(selector);
     if (btn) {
       handler(ui, btn);
+      if (btn.dataset.qcAction !== 'close') {
+        card.dirty = true;
+      }
       syncQuickCardDom(ui);
       return true;
     }
   }
   return false;
+}
+
+export function handleQuickCardKeyDown(ui, event) {
+  const card = ui.quickCard;
+  if (!card) {
+    return false;
+  }
+  const todayIso = ui.store.getState().todayIso;
+  return handleDatePanelKeyDown(
+    ui.doc.querySelector('#quick-card'),
+    event,
+    todayIso,
+    (_tid, val) => {
+      card.draft.date = val;
+      syncTodoRepeatFromDate(card.draft, todayIso);
+    }
+  );
 }
 
 export function handleQuickCardInput(ui, event) {
@@ -262,6 +352,9 @@ export function handleQuickCardInput(ui, event) {
 
 export function handleQuickCardSubmit(ui, event) {
   event.preventDefault();
+  if (event.isComposing) {
+    return null;
+  }
   const kind = ui.quickCard?.kind;
   return submitQuickCard(ui, () => {
     clearQuickCardDraft(getSessionStorage(ui.doc), kind);

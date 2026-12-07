@@ -1,4 +1,23 @@
 import { escapeHtml } from '../domain/date-time.js';
+import { ARROW_RIGHT_ICON } from './icons.js';
+
+export function buildPermissionAlertHtml(perms) {
+  if (!perms) {
+    return '';
+  }
+  const missing = PERMISSION_ITEMS
+    .slice(0, 3)
+    .filter(([key]) => !perms[key])
+    .map(([, label]) => label);
+  if (missing.length === 0) {
+    return '';
+  }
+  return `<div class="perm-alert-bar" role="status">
+    <span>缺少权限：${missing.join('、')}，可能无法准点响铃</span>
+    <button class="cmd-quiet outlined mini with-icon" type="button"
+      data-open-settings>去开启 ${ARROW_RIGHT_ICON}</button>
+  </div>`;
+}
 
 const PERMISSION_ITEMS = Object.freeze([
   Object.freeze(['exactAlarm', '精确闹钟', '整点准时触发，不被系统省电延迟']),
@@ -24,11 +43,25 @@ export function formatEndpointHost(rawUrl) {
   }
 }
 
+function resolvePermissionRowStatus(ready, blockedByBase) {
+  if (ready) {
+    return { text: '已就绪', dotCls: 'ok', actionable: false };
+  }
+  if (blockedByBase) {
+    return { text: '需先开启通知', dotCls: 'off', actionable: false };
+  }
+  return { text: '待开启', dotCls: 'mark', actionable: true };
+}
+
 function buildPermissionRowHtml(perms, item) {
   const [key, label, hint] = item;
   const ready = Boolean(perms[key]);
-  const btnText = ready ? '已就绪' : '去开启';
-  const aria = escapeHtml(`${btnText}：${label}`);
+  const status = resolvePermissionRowStatus(ready, false);
+  const aria = escapeHtml(`去开启：${label}`);
+  const btn = status.actionable
+    ? `<button class="cmd-quiet outlined mini" type="button"
+        aria-label="${aria}" data-perm-jump="${key}">去开启</button>`
+    : '';
   return `<div class="row compact">
     <span>
       <span class="row-title">${label}</span>
@@ -36,12 +69,19 @@ function buildPermissionRowHtml(perms, item) {
     </span>
     <div class="inline-actions">
       <span class="receipt-code">` +
-        `<i class="dot ${ready ? 'ok' : 'mark'}" aria-hidden="true"></i>` +
-        `${ready ? '已就绪' : '待开启'}</span>
-      <button class="cmd-quiet outlined mini" type="button"
-        aria-label="${aria}" data-perm-jump="${key}"` +
-        `${ready ? ' disabled' : ''}>${btnText}</button>
+        `<i class="dot ${status.dotCls}" aria-hidden="true"></i>` +
+        `${status.text}</span>
+      ${btn}
     </div>
+  </div>`;
+}
+
+function buildPreviewActionsHtml() {
+  return `<div class="inline-actions">
+    <button class="cmd-quiet outlined mini" type="button"
+      data-perm-test-ring>测试响铃</button>
+    <button class="cmd-quiet mini" type="button"
+      aria-label="重新自检设备响铃权限" data-perm-refresh>重新自检</button>
   </div>`;
 }
 
@@ -49,16 +89,19 @@ export function buildPermissionsCardHtml(perms, openFolds) {
   if (!perms) {
     return '';
   }
-  const readyCount = PERMISSION_ITEMS.filter(([k]) => Boolean(perms[k])).length;
-  const allReady = readyCount === PERMISSION_ITEMS.length;
-  const badgeText = allReady ? '全部就绪' : `${readyCount}/4 已就绪`;
-  const rowsHtml = PERMISSION_ITEMS
+  const items = PERMISSION_ITEMS;
+  const readyCount = items.filter(([k]) => Boolean(perms[k])).length;
+  const allReady = readyCount === items.length;
+  const badgeText = allReady
+    ? '全部就绪'
+    : `${readyCount}/${items.length} 已就绪`;
+  const rowsHtml = items
     .map((item) => buildPermissionRowHtml(perms, item))
     .join('');
   const openAttr = openFolds?.has('perms') ? 'open' : '';
   return `<details class="fold" data-fold-id="perms" ${openAttr}>
     <summary>
-      <span>设备闹钟权限 (4)</span>
+      <span>设备闹钟权限 (${items.length})</span>
       <span class="fold-badge">` +
         `<i class="dot ${allReady ? 'ok' : 'mark'}"></i>${badgeText}</span>
     </summary>
@@ -66,18 +109,24 @@ export function buildPermissionsCardHtml(perms, openFolds) {
       <div class="rows" role="group" aria-label="设备闹钟权限自检">
         ${rowsHtml}
       </div>
-      <p class="row-meta">
-        ColorOS / OPPO 提示：请在系统设置中允许 Pocket
-        「自启动」与「后台弹出界面」，防止锁屏后闹钟被后台冻结。
+      <p class="jc-spec fold-note">
+        ColorOS / OPPO：建议允许「自启动」与「后台弹出界面」，并在系统通知设置中确认「闹钟通知渠道」已开启响铃与震动。
       </p>
-      <div class="inline-actions">
-        <button class="cmd-quiet outlined mini" type="button"
-          data-perm-test-ring>测试响铃</button>
-        <button class="cmd-quiet outlined mini" type="button"
-          aria-label="重新自检设备响铃权限" data-perm-refresh>重新自检</button>
-      </div>
+      ${buildPreviewActionsHtml()}
     </div>
   </details>`;
+}
+
+function buildAgentStateBtnHtml(inactive, canAdmin, id) {
+  if (!canAdmin) {
+    return '';
+  }
+  if (inactive) {
+    return `<button class="cmd-quiet outlined mini" type="button" ` +
+      `data-enable-agent="${id}">重新启用</button>`;
+  }
+  return `<button class="cmd-quiet mini danger" type="button" ` +
+    `data-revoke-agent="${id}">停用</button>`;
 }
 
 function buildAgentRowHtml(ag, canAdmin) {
@@ -86,10 +135,7 @@ function buildAgentRowHtml(ag, canAdmin) {
   const id = escapeHtml(ag.agent_id);
   const host = formatEndpointHost(ag.endpoint_url);
   const urlText = escapeHtml(host || '未配置地址');
-  const revokeBtn = inactive || !canAdmin
-    ? ''
-    : `<button class="cmd-quiet mini danger" type="button" ` +
-      `data-revoke-agent="${id}">停用</button>`;
+  const stateBtn = buildAgentStateBtnHtml(inactive, canAdmin, id);
   return `<div class="row compact${inactive ? ' past' : ''}">
     <span>
       <span class="row-title"><b>${id}</b> · ${escapeHtml(ag.name)}</span>
@@ -98,16 +144,20 @@ function buildAgentRowHtml(ag, canAdmin) {
     <div class="inline-actions">
       <button class="cmd-quiet outlined mini" type="button"
         data-edit-agent="${id}">编辑</button>
-      ${revokeBtn}
+      ${stateBtn}
     </div>
   </div>`;
 }
 
 export function buildAgentsSectionHtml(state, canAdmin) {
+  if (state.adminLoading) {
+    return '<div class="rows agent-skeleton" aria-busy="true" ' +
+      'aria-label="正在加载 Agent 列表">' +
+      '<div class="skeleton-row"></div><div class="skeleton-row"></div></div>';
+  }
   if (state.agents.length === 0) {
-    return '<div class="empty unboxed">尚未绑定外部 Agent<br>' +
-      '<button class="cmd-quiet outlined mini" type="button" ' +
-      'data-open-agent>+ 绑定首个 Agent</button></div>';
+    return '<div class="empty unboxed">尚未绑定外部 Agent，' +
+      '绑定后即可将待办投递给 Agent 执行</div>';
   }
   const rows = state.agents
     .map((ag) => buildAgentRowHtml(ag, canAdmin))

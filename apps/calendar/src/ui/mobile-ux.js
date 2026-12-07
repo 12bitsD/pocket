@@ -1,64 +1,14 @@
-import { escapeHtml } from '../domain/date-time.js';
 import { bindDialogBackdropAndSwipe } from './dialog-gestures.js';
 import { formatUiError } from './error-messages.js';
+import { syncDocumentMotionFlag } from './flip-motion.js';
+import { bindPullToRefresh } from './gesture-actions.js';
 import { SWIPE_MIN_PX, SWIPE_RATIO } from './gesture-constants.js';
-
-const ARIA_BUSY = 'aria-busy';
-
-function syncDialogStatus(doc, message, visible) {
-  const dialog = doc.querySelector('#form-dialog');
-  const isOpen = Boolean(dialog?.open || dialog?.hasAttribute?.('open'));
-  const box = dialog?.querySelector?.('.dialog-status');
-  if (!box || (!isOpen && visible)) {
-    return;
-  }
-  box.textContent = visible ? message : '';
-  box.hidden = !visible;
-}
-
-export function showToast(ui, message) {
-  const el = ui.doc.querySelector('#toast');
-  if (!el) {
-    return;
-  }
-  ui.undoAction = null;
-  el.classList.remove('interactive');
-  el.textContent = message;
-  el.classList.add('show');
-  syncDialogStatus(ui.doc, message, true);
-  clearTimeout(ui.toastTimer);
-  ui.toastTimer = setTimeout(() => {
-    el.classList.remove('show');
-    syncDialogStatus(ui.doc, '', false);
-  }, 2200);
-}
+import { showToast } from './toast.js';
 
 export { formatUiError } from './error-messages.js';
+export { showToast, showUndoToast, notifySyncConflict } from './toast.js';
 
-export function showUndoToast(ui, message, onUndo) {
-  const el = ui.doc.querySelector('#toast');
-  if (!el) {
-    return;
-  }
-  ui.undoAction = onUndo;
-  el.classList.add('interactive', 'show');
-  el.innerHTML = `<span>${escapeHtml(message)}</span>` +
-    '<button class="toast-undo" type="button" data-toast-undo>撤销</button>';
-  clearTimeout(ui.toastTimer);
-  ui.toastTimer = setTimeout(() => {
-    ui.undoAction = null;
-    el.classList.remove('show', 'interactive');
-  }, 4500);
-}
-
-export function notifySyncConflict(ui, snapshot) {
-  const stamp = snapshot?.lastSyncConflict || 0;
-  if (!stamp || ui.seenSyncConflict === stamp) {
-    return;
-  }
-  ui.seenSyncConflict = stamp;
-  showToast(ui, '部分离线修改与云端冲突，已恢复为最新数据');
-}
+const ARIA_BUSY = 'aria-busy';
 
 export function toggleSecretInput(container, btn) {
   const id = btn.dataset.toggleSecret;
@@ -101,7 +51,7 @@ export function runSafely(ui, promise, okMessage, opts) {
     })
     .catch((err) => {
       if (err?.name !== 'AbortError') {
-        showToast(ui, formatUiError(err));
+        showToast(ui, formatUiError(err), { kind: 'error' });
       }
       return null;
     })
@@ -154,22 +104,80 @@ export function setShellInert(doc, inert) {
   }
 }
 
-export function closeTopOverlays(ui) {
-  if (ui.quickCard) {
-    ui.quickCard = null;
-    const layer = ui.doc.querySelector('#quick-card-layer');
-    if (layer) {
-      layer.hidden = true;
-    }
-    setShellInert(ui.doc, false);
+export function isCreateAnchorHit(doc, x, y) {
+  const rect = doc.querySelector('#create-button')?.getBoundingClientRect?.();
+  if (!rect || rect.width === 0) {
+    return false;
+  }
+  return x >= rect.left - 8 && x <= rect.right + 8 &&
+    y >= rect.top - 8 && y <= rect.bottom + 8;
+}
+
+function restoreFocus(target, fallback) {
+  const el = target && target.isConnected !== false && target.focus
+    ? target
+    : fallback;
+  el?.focus?.({ preventScroll: true });
+}
+
+function closeQuickCardOverlay(ui) {
+  const card = ui.quickCard;
+  if (!card) {
+    return false;
+  }
+  if (card.timeOpen || card.calendarOpen || card.routeMenuOpen) {
+    card.timeOpen = false;
+    card.calendarOpen = false;
+    card.routeMenuOpen = false;
+    ui.syncQuickCard?.();
     return true;
   }
-  if (ui.expandedItemKey || ui.inlineEdit) {
-    ui.expandedItemKey = '';
-    ui.inlineEdit = null;
+  if (ui.requestCloseQuickCard) {
+    ui.requestCloseQuickCard();
+    return true;
+  }
+  ui.quickCard = null;
+  const layer = ui.doc.querySelector('#quick-card-layer');
+  if (layer) {
+    layer.hidden = true;
+  }
+  setShellInert(ui.doc, false);
+  restoreFocus(ui.quickCardReturnFocus, ui.doc.querySelector('#create-button'));
+  return true;
+}
+
+function closeInlineOverlay(ui) {
+  if (ui.inlineEdit?.wheelOpen) {
+    ui.inlineEdit.wheelOpen = false;
     ui.render?.();
     return true;
   }
+  if (ui.inlineEdit || ui.pendingConfirm) {
+    ui.inlineEdit = null;
+    ui.pendingConfirm = null;
+    ui.render?.();
+    return true;
+  }
+  if (!ui.expandedItemKey) {
+    return false;
+  }
+  ui.expandedItemKey = '';
+  ui.render?.();
+  return true;
+}
+
+function closeComposerPickers(ui) {
+  const content = ui.doc.querySelector('#content');
+  if (!content?.querySelector?.('[data-picker-slot]:not([hidden])')) {
+    return false;
+  }
+  for (const slot of content.querySelectorAll('[data-picker-slot]')) {
+    slot.hidden = true;
+  }
+  return true;
+}
+
+function closeMenuOverlay(ui) {
   if (!ui.menuOpen) {
     return false;
   }
@@ -178,16 +186,114 @@ export function closeTopOverlays(ui) {
   if (menu) {
     menu.hidden = true;
   }
-  ui.doc.querySelector('#more-button')?.setAttribute('aria-expanded', 'false');
+  const btn = ui.doc.querySelector('#more-button');
+  btn?.setAttribute('aria-expanded', 'false');
+  btn?.focus?.({ preventScroll: true });
   return true;
 }
 
+export function requestActionConfirm(ui, spec) {
+  ui.pendingActionConfirm = spec;
+  const dlg = ui.doc.querySelector('#confirm-dialog');
+  if (!dlg) {
+    return;
+  }
+  ui.doc.querySelector('#confirm-dialog-title').textContent = spec.title;
+  ui.doc.querySelector('#confirm-dialog-text').textContent = spec.text;
+  if (typeof dlg.showModal === 'function') {
+    dlg.showModal();
+  } else {
+    dlg.setAttribute('open', '');
+  }
+}
+
+export function resolveActionConfirm(ui, accept) {
+  const pending = ui.pendingActionConfirm;
+  ui.pendingActionConfirm = null;
+  const dlg = ui.doc.querySelector('#confirm-dialog');
+  if (dlg?.open || dlg?.hasAttribute?.('open')) {
+    dlg.close?.();
+    dlg.removeAttribute?.('open');
+  }
+  if (!accept || !pending) {
+    return false;
+  }
+  pending.run();
+  return true;
+}
+
+function closeConfirmOverlay(ui) {
+  const dlg = ui.doc.querySelector('#confirm-dialog');
+  if (!ui.pendingActionConfirm && !dlg?.open) {
+    return false;
+  }
+  resolveActionConfirm(ui, false);
+  return true;
+}
+
+export function closeTopOverlays(ui) {
+  return closeConfirmOverlay(ui) ||
+    closeQuickCardOverlay(ui) ||
+    closeInlineOverlay(ui) ||
+    closeComposerPickers(ui) ||
+    closeMenuOverlay(ui);
+}
+
+export function isFlickSwipe(dx, dy, dtMs) {
+  const speed = Math.abs(dx) / Math.max(1, dtMs);
+  return Math.abs(dx) >= 28 && speed >= 0.45 &&
+    Math.abs(dx) > Math.abs(dy) * SWIPE_RATIO;
+}
+
+export function dismissSoftKeyboard(doc) {
+  const active = doc?.activeElement;
+  const tag = active?.tagName?.toUpperCase?.();
+  if (tag === 'INPUT' || tag === 'TEXTAREA') {
+    active.blur?.();
+  }
+}
+
+export function resetContentScrollOnPageChange(doc, fromPage, toPage) {
+  const content = doc?.querySelector?.('#content');
+  if (content && fromPage !== toPage) {
+    content.scrollTop = 0;
+  }
+}
+
+export function handleBrowserPopState(ui, evState) {
+  const page = ui.store.getState().page || 'agenda';
+  if (closeTopOverlays(ui)) {
+    const win = ui.doc.defaultView;
+    win?.history?.pushState?.({ page }, '', `?page=${page}`);
+    return true;
+  }
+  ui.store.setViewState({ page: evState?.page || 'agenda' });
+  return false;
+}
+
+function requestFormDialogClose(dialog) {
+  const win = dialog.ownerDocument?.defaultView || globalThis;
+  const eventClass = win.Event;
+  if (typeof dialog.dispatchEvent === 'function' &&
+      typeof eventClass === 'function') {
+    const ev = new eventClass('cancel', { cancelable: true });
+    dialog.dispatchEvent(ev);
+    if (ev.defaultPrevented) {
+      return;
+    }
+  }
+  dialog.close?.();
+  dialog.removeAttribute?.('open');
+}
+
 export function handleAppBack(ui, onNavigate) {
+  if (closeConfirmOverlay(ui)) {
+    return true;
+  }
   const dialog = ui.doc.querySelector('#form-dialog');
   const isOpen = Boolean(dialog?.open || dialog?.hasAttribute?.('open'));
   if (isOpen) {
-    dialog.close?.();
-    dialog.removeAttribute?.('open');
+    requestFormDialogClose(dialog);
     return true;
   }
   if (closeTopOverlays(ui)) {
@@ -206,23 +312,66 @@ export function handleAppBack(ui, onNavigate) {
   return false;
 }
 
-function isInteractiveSwipeOrigin(target) {
-  if (!target || typeof target.closest !== 'function') {
+const EDGE_GUARD_PX = 20;
+
+export function shouldAcceptMonthSwipe(startX, _endX, target, viewportWidth) {
+  const width = viewportWidth || 390;
+  if (startX < EDGE_GUARD_PX || startX > width - EDGE_GUARD_PX) {
     return false;
   }
-  return Boolean(target.closest('input, select, textarea, [contenteditable]'));
+  const blockedSel = 'input, select, textarea, [contenteditable], ' +
+    '.picker-wheel-col';
+  return !target?.closest?.(blockedSel);
+}
+
+export function shouldAcceptAgendaSwipe(startX, endX, target, viewportWidth) {
+  if (!shouldAcceptMonthSwipe(startX, endX, target, viewportWidth)) {
+    return false;
+  }
+  return !target?.closest?.('.cal-surface, .inline-actions, .switch-thin');
+}
+
+function bindAgendaSwipeGesture(ui, content, onDayDelta) {
+  let start = null;
+  content.addEventListener('touchstart', (ev) => {
+    const touch = ev.touches?.[0];
+    const width = ui.doc?.defaultView?.innerWidth || content.clientWidth;
+    const x = touch?.clientX ?? 0;
+    const ok = touch && ui.store.getState().page === 'agenda' &&
+      !ui.quickCard && !ev.target.closest?.('.cal-surface') &&
+      shouldAcceptAgendaSwipe(x, x, ev.target, width);
+    start = ok ? { x: touch.clientX, y: touch.clientY } : null;
+  }, { passive: true });
+  content.addEventListener('touchend', (ev) => {
+    const touch = ev.changedTouches?.[0];
+    if (!start || !touch || ui.store.getState().page !== 'agenda') {
+      start = null;
+      return;
+    }
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    start = null;
+    const horiz = Math.abs(dx) >= SWIPE_MIN_PX &&
+      Math.abs(dx) > Math.abs(dy) * SWIPE_RATIO;
+    if (horiz) {
+      onDayDelta(dx < 0 ? 1 : -1);
+    }
+  }, { passive: true });
 }
 
 function bindMonthSwipeGesture(ui, content, onMonthDelta) {
   let start = null;
   content.addEventListener('touchstart', (ev) => {
     const touch = ev.touches?.[0];
-    if (!touch || isInteractiveSwipeOrigin(ev.target) ||
-        !ev.target.closest?.('.cal-surface')) {
+    const width = ui.doc?.defaultView?.innerWidth || content.clientWidth;
+    const x = touch?.clientX ?? 0;
+    const ok = touch && ev.target.closest?.('.cal-surface') &&
+      shouldAcceptMonthSwipe(x, x, ev.target, width);
+    if (!ok) {
       start = null;
       return;
     }
-    start = { x: touch.clientX, y: touch.clientY };
+    start = { x: touch.clientX, y: touch.clientY, t: Date.now() };
   }, { passive: true });
   content.addEventListener('touchend', (ev) => {
     const touch = ev.changedTouches?.[0];
@@ -232,10 +381,11 @@ function bindMonthSwipeGesture(ui, content, onMonthDelta) {
     }
     const dx = touch.clientX - start.x;
     const dy = touch.clientY - start.y;
+    const dt = Date.now() - start.t;
     start = null;
     const validHoriz = Math.abs(dx) >= SWIPE_MIN_PX &&
       Math.abs(dx) > Math.abs(dy) * SWIPE_RATIO;
-    if (validHoriz) {
+    if (validHoriz || isFlickSwipe(dx, dy, dt)) {
       onMonthDelta(dx < 0 ? 1 : -1);
     }
   }, { passive: true });
@@ -264,11 +414,19 @@ export function attachMobileUx(ui, hooks) {
   const content = ui.doc.querySelector('#content');
   if (content) {
     bindMonthSwipeGesture(ui, content, hooks.onMonthDelta);
+    if (hooks.onAgendaDayDelta) {
+      bindAgendaSwipeGesture(ui, content, hooks.onAgendaDayDelta);
+    }
+    if (hooks.onPullRefresh) {
+      bindPullToRefresh(content, ui, hooks.onPullRefresh);
+    }
   }
   bindDialogBackdropAndSwipe(ui.doc);
   const ctrl = { ui, timer: null, disposed: false };
   const unsub = ui.store.subscribe(() => scheduleNextMinuteTick(ctrl));
+  syncDocumentMotionFlag(ui.doc);
   const onVis = () => {
+    syncDocumentMotionFlag(ui.doc);
     if (typeof document !== 'undefined' &&
         document.visibilityState !== 'hidden') {
       if (ui.store.getState().page === 'agenda') {

@@ -82,6 +82,11 @@ export function buildAlarmEditorHtml(draft, todayIso, edit = draft) {
       </div>
     </div>
     ${buildAlarmDatePickerHtml(draft)}
+    <div class="inline-actions alarm-rel-row">
+      <button class="ghost-chip" type="button" data-alarm-rel="15">+15m 后</button>
+      <button class="ghost-chip" type="button" data-alarm-rel="30">+30m 后</button>
+      <button class="ghost-chip" type="button" data-alarm-rel="60">+1h 后</button>
+    </div>
     <div class="stepper-line">
       ${buildStepBtnHtml(INLINE_STEP_ATTR, -15, Boolean(edit.wheelOpen))}
       <button class="stepper-val inline-time-toggle" type="button"
@@ -90,7 +95,7 @@ export function buildAlarmEditorHtml(draft, todayIso, edit = draft) {
         `${CARET_DOWN_ICON}</button>
       ${buildStepBtnHtml(INLINE_STEP_ATTR, 15, Boolean(edit.wheelOpen))}
       <button class="cmd-primary mini" type="button"
-        data-detail-action="alarm-confirm">确定</button>
+        data-detail-action="alarm-confirm">设为闹钟</button>
     </div>
     ${buildInlineWheelSlotHtml(edit, draft.time_hhmm, false)}
   </div>`;
@@ -144,11 +149,24 @@ export function buildReminderEditorHtml(current, offset) {
     `${btns}</div></div>`;
 }
 
+function buildTitleEditorHtml(draft) {
+  return `<form class="inline-editor inline-title-form" ` +
+    `data-inline-title-form>
+    <input id="inline-title-input" name="title" maxlength="200" required
+      aria-label="修改标题" value="${escapeHtml(draft.title)}">
+    <button class="cmd-primary mini" type="submit"
+      data-detail-action="title-confirm">保存</button>
+  </form>`;
+}
+
 export function buildInlineEditorHtml(kind, item, state, ui) {
   const edit = ui?.inlineEdit;
   const idKey = kind === 'event' ? 'event_id' : 'todo_id';
   if (!edit || edit.key !== `${kind}:${item[idKey]}`) {
     return '';
+  }
+  if (edit.mode === 'title') {
+    return buildTitleEditorHtml(edit.draft);
   }
   if (edit.mode === 'alarm') {
     return buildAlarmEditorHtml(edit.draft, state.todayIso, edit);

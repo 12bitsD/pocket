@@ -13,6 +13,8 @@ import {
   toggleItemExpansion
 } from './item-detail.js';
 import {
+  requestActionConfirm,
+  resolveActionConfirm,
   runSafely,
   showToast,
   showUndoToast,
@@ -20,21 +22,26 @@ import {
 } from './mobile-ux.js';
 import { handlePickerClick } from './pickers.js';
 import { handlePowerClick } from './power-actions.js';
-import { buildDiagnosticsText } from './settings-device.js';
+import { SETTINGS_CLICK_HANDLERS } from './settings-actions.js';
+import {
+  describeTodoToggleFeedback,
+  shouldOfferPauseUndo
+} from './todo-feedback.js';
 
 export { handleComposerInput, handleContentSubmit };
 export { runSafely, showToast, showUndoToast, toggleSecretInput };
 
-function handleCopyDiagnostics(ui, btn) {
-  const st = ui.store.getState();
-  const ver = st.installedApp?.versionName || '0.2.8';
-  const text = buildDiagnosticsText(st, ver);
-  const nav = ui.doc?.defaultView?.navigator;
-  const clip = nav?.clipboard;
-  const call = clip?.writeText
-    ? clip.writeText(text)
-    : Promise.reject(new Error('当前环境不支持剪贴板'));
-  runSafely(ui, call, '诊断信息已复制（已脱敏）', { trigger: btn });
+function refreshComposerFutureSlot(ui) {
+  const now = new Date();
+  const hhmm = `${String(now.getHours()).padStart(2, '0')}:` +
+    String(now.getMinutes()).padStart(2, '0');
+  if (ui.composer.schedule === '今天' && ui.composer.time <= hhmm) {
+    ui.composer.schedule = '明天';
+    ui.composer.date = addDaysIso(ui.store.getState().todayIso, 1);
+    if (ui.composer.time <= hhmm) {
+      ui.composer.time = '07:30';
+    }
+  }
 }
 
 export function stepMonthView(ui, delta) {
@@ -64,42 +71,85 @@ export function stepCalendarRange(ui, delta, expanded) {
   selectCalendarDate(ui, nextIso);
 }
 
-function handleCheckAppUpdate(ui, btn) {
-  runSafely(ui, ui.store.checkAppUpdate(), '', {
-    trigger: btn,
-    onOk: (res) => {
-      const msg = res?.available
-        ? `发现新版 v${res.release.version_name}`
-        : '当前已是最新版本';
-      showToast(ui, msg);
-    }
+function handleCopySummary(ui, btn) {
+  const key = ui.expandedItemKey || '';
+  const id = key.startsWith('todo:') ? key.slice(5) : '';
+  const td = (ui.store.getState().todos || []).find((t) => t.todo_id === id);
+  const win = ui.doc?.defaultView;
+  const clip = win?.navigator?.clipboard;
+  if (!td?.result_summary || !clip?.writeText) {
+    showToast(ui, '暂无可复制的摘要或剪贴板不可用', { kind: 'error' });
+    return;
+  }
+  runSafely(ui, clip.writeText(td.result_summary), '摘要已复制', {
+    trigger: btn
   });
 }
 
-function handleInstallAppUpdate(ui, btn) {
-  runSafely(ui, ui.store.installAppUpdate(), '', {
-    trigger: btn,
-    onOk: (res) => {
-      const msg = res?.status === 'PERMISSION_REQUIRED'
-        ? '请开启「允许安装未知应用」后再次点击更新'
-        : '下载校验完成，正在调起系统安装器…';
-      showToast(ui, msg);
-    }
+function handleOpenRelease(ui) {
+  const st = ui.store.getState();
+  const path = st.appUpdate?.download_path || '/v1/app/releases/latest';
+  const url = `${st.baseUrl || ''}${path}`;
+  const win = ui.doc?.defaultView;
+  if (win?.open) {
+    win.open(url, '_blank', 'noopener');
+  } else {
+    showToast(ui, `请前往 ${url} 下载`);
+  }
+}
+
+function handleResetDemo(ui) {
+  const st = ui.store.getState();
+  const demos = [
+    ...st.masterEvents.filter((e) => String(e.event_id).startsWith('demo_')),
+    ...st.todos.filter((t) => String(t.todo_id).startsWith('demo_'))
+  ];
+  requestActionConfirm(ui, {
+    key: 'reset-demo',
+    title: '清空演示数据',
+    text: `将移除 ${demos.length} 条内置演示日程与待办，开始你的空白日程。`,
+    run: () => runSafely(
+      ui,
+      Promise.all(demos.map((d) => (
+        d.event_id
+          ? ui.store.removeEvent(d.event_id)
+          : ui.store.removeTodo(d.todo_id)
+      ))),
+      '演示数据已清空'
+    )
   });
+}
+
+function handleTodoToggleWithFeedback(ui, btn) {
+  const id = btn.dataset.toggleTodo || btn.dataset.switchTodo;
+  const todo = ui.store.getState().todos.find((t) => t.todo_id === id);
+  if (!todo) {
+    return;
+  }
+  if (btn.dataset.switchTodo && shouldOfferPauseUndo(todo)) {
+    runSafely(ui, ui.store.toggleTodo(id), '', {
+      trigger: btn,
+      onOk: () => showUndoToast(ui, '已暂停周期响铃', () => (
+        ui.store.saveTodo({ todo_id: id, enabled: true })
+      ))
+    });
+    return;
+  }
+  const msg = btn.dataset.toggleTodo
+    ? describeTodoToggleFeedback(todo, !todo.done)
+    : '';
+  runSafely(ui, ui.store.toggleTodo(id), msg, { trigger: btn });
 }
 
 const CLICK_HANDLERS = [
-  ['[data-check-app-update]', handleCheckAppUpdate],
-  ['[data-install-app-update]', handleInstallAppUpdate],
-  ['[data-dismiss-app-update]', (ui) => ui.store.dismissAppUpdate()],
-  ['[data-open-settings]', (ui) => ui.navigate?.('settings')],
-  ['[data-set-theme]', (ui, btn) => ui.store.setTheme(btn.dataset.setTheme)],
-  ['[data-toggle-motion]', (ui) => {
-    ui.store.setViewState({ motionOff: !ui.store.getState().motionOff });
+  ['[data-clear-composer]', (ui) => {
+    ui.composer.text = '';
+    ui.render();
   }],
-  ['[data-copy-diagnostics]', (ui, btn) => {
-    handleCopyDiagnostics(ui, btn);
-  }],
+  ['[data-copy-summary]', handleCopySummary],
+  ['[data-open-release]', handleOpenRelease],
+  ['[data-reset-demo]', handleResetDemo],
+  ...SETTINGS_CLICK_HANDLERS,
   ['[data-toggle-month-mode]', (ui) => {
     ui.prefs.monthExpanded = !ui.prefs.monthExpanded;
     saveUiPrefs(ui.storage, ui.prefs);
@@ -115,58 +165,44 @@ const CLICK_HANDLERS = [
     ui.navigate?.('month');
     selectCalendarDate(ui, iso);
   }],
+  ['[data-agenda-shift]', (ui, btn) => {
+    const val = btn.dataset.agendaShift;
+    ui.shiftAgendaDay?.(val === 'reset' ? 0 : Number(val));
+  }],
+  ['[data-action-confirm-ok]', (ui) => resolveActionConfirm(ui, true)],
+  ['[data-action-confirm-cancel]', (ui) => resolveActionConfirm(ui, false)],
   ['[data-clear-done]', (ui) => {
     const done = ui.store.getState().todos.filter((t) => !isTodoActive(t));
     if (done.length === 0) {
       return;
     }
-    runSafely(
-      ui,
-      Promise.all(done.map((t) => ui.store.removeTodo(t.todo_id))),
-      '',
-      {
-        onOk: () => showUndoToast(
-          ui,
-          `已清空 ${done.length} 项`,
-          () => Promise.all(done.map((t) => {
-            const snap = { ...t };
-            delete snap.todo_id;
-            delete snap.base_revision;
-            return ui.store.saveTodo(snap);
-          }))
-        )
-      }
-    );
+    requestActionConfirm(ui, {
+      key: 'clear-done',
+      title: '清空已完成与暂停',
+      text: `将移除 ${done.length} 项已完成或暂停的事项，可在 4.5 秒内撤销。`,
+      run: () => runSafely(
+        ui,
+        Promise.all(done.map((t) => ui.store.removeTodo(t.todo_id))),
+        '',
+        {
+          onOk: () => showUndoToast(
+            ui,
+            `已清空 ${done.length} 项`,
+            () => Promise.all(done.map((t) => {
+              const snap = { ...t, restore: true };
+              delete snap.base_revision;
+              delete snap.revision;
+              return ui.store.saveTodo(snap);
+            }))
+          )
+        }
+      )
+    });
   }],
   ['[data-toggle-composer-when]', (ui) => {
     ui.composer.whenOpen = !ui.composer.whenOpen;
     ui.render();
   }],
-  ['[data-perm-test-ring]', (ui, btn) => runSafely(
-    ui, ui.store.triggerTestAlarm(), '已触发测试响铃', { trigger: btn }
-  )],
-  ['[data-perm-refresh]', (ui, btn) => runSafely(
-    ui, ui.store.refreshNativePermissions(), '已完成权限自检', { trigger: btn }
-  )],
-  ['[data-perm-jump]', (ui, btn) => runSafely(
-    ui, ui.store.openNativePermission(btn.dataset.permJump), '',
-    { trigger: btn }
-  )],
-  ['[data-toggle-secret]', (ui, btn) => toggleSecretInput(
-    ui.doc.querySelector('#content'), btn
-  )],
-  ['[data-disconnect-cloud]', (ui) => {
-    ui.store.disconnectCloud();
-    showToast(ui, '已切回本地演示模式');
-  }],
-  ['[data-open-agent]', (ui) => ui.openModal('agent', null)],
-  ['[data-edit-agent]', (ui, btn) => ui.openModal(
-    'agent', btn.dataset.editAgent
-  )],
-  ['[data-revoke-agent]', (ui, btn) => runSafely(
-    ui, ui.store.revokeAgent(btn.dataset.revokeAgent), '已停用',
-    { trigger: btn }
-  )],
   ['[data-toggle-item]', (ui, btn) => toggleItemExpansion(
     ui, btn.dataset.toggleItem, btn.dataset.itemId
   )],
@@ -185,11 +221,21 @@ const CLICK_HANDLERS = [
     ui, ui.store.getState().todayIso
   )],
   ['[data-quick-target]', (ui, btn) => {
-    ui.composer.target = btn.dataset.quickTarget;
+    const nextTarget = btn.dataset.quickTarget;
+    if (ui.composer.target === 'none' && nextTarget !== 'none') {
+      refreshComposerFutureSlot(ui);
+    }
+    ui.composer.target = nextTarget;
     ui.prefs.agentMenuOpen = false;
     ui.render();
   }],
   ['[data-agent-route]', (ui) => {
+    const agents = ui.store.getState().agents || [];
+    if (!agents.some((ag) => ag.active !== false)) {
+      ui.prefs.agentMenuOpen = false;
+      ui.openModal?.('agent', null);
+      return;
+    }
     ui.prefs.agentMenuOpen = !ui.prefs.agentMenuOpen;
     ui.render();
   }],
@@ -201,9 +247,18 @@ const CLICK_HANDLERS = [
     ui.composer.weeklyDow = Number(btn.dataset.quickDow);
     ui.render();
   }],
+  ['[data-sort-todos]', (ui, btn) => {
+    ui.prefs.todoSort = btn.dataset.sortTodos;
+    saveUiPrefs(ui.storage, ui.prefs);
+    ui.render();
+  }],
+  ['[data-set-week-start]', (ui, btn) => {
+    ui.prefs.weekStart = btn.dataset.setWeekStart === 'sun' ? 'sun' : 'mon';
+    saveUiPrefs(ui.storage, ui.prefs);
+    ui.render();
+  }],
   ['[data-toggle-todo], [data-switch-todo]', (ui, btn) => {
-    const id = btn.dataset.toggleTodo || btn.dataset.switchTodo;
-    runSafely(ui, ui.store.toggleTodo(id), '', { trigger: btn });
+    handleTodoToggleWithFeedback(ui, btn);
   }],
   ['[data-trigger-todo]', (ui, btn) => runSafely(
     ui,

@@ -177,6 +177,7 @@ class DirectBootAlarmStore private constructor(deviceCtx: Context) {
             put("enabled", if (rec.enabled) 1 else 0)
             putNullableLong("snooze_until_ms", rec.snoozeUntilMs)
             putNullableLong("next_trigger_ms", rec.nextTriggerMs)
+            put("locked", if (rec.locked) 1 else 0)
         }
     }
 
@@ -203,7 +204,8 @@ class DirectBootAlarmStore private constructor(deviceCtx: Context) {
             skipTargetMs = cur.optLong("skip_target_ms"),
             enabled = cur.getInt(enCol) != 0,
             snoozeUntilMs = cur.optLong("snooze_until_ms"),
-            nextTriggerMs = cur.optLong("next_trigger_ms")
+            nextTriggerMs = cur.optLong("next_trigger_ms"),
+            locked = cur.getInt(cur.getColumnIndexOrThrow("locked")) != 0
         )
     }
 
@@ -266,13 +268,18 @@ class DirectBootAlarmStore private constructor(deviceCtx: Context) {
                     "ADD COLUMN skip_target_ms INTEGER"
                 db.execSQL(sql)
             }
+            if (oldVersion < 3) {
+                val sql = "ALTER TABLE $TABLE_ALARMS " +
+                    "ADD COLUMN locked INTEGER NOT NULL DEFAULT 0"
+                db.execSQL(sql)
+            }
             onCreate(db)
         }
     }
 
     companion object {
         const val DB_NAME = "pocket_direct_boot.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val TABLE_ALARMS = "scheduled_alarms"
         private const val TABLE_RINGING_EVENTS = "ringing_events"
 
@@ -296,7 +303,8 @@ class DirectBootAlarmStore private constructor(deviceCtx: Context) {
                 skip_target_ms INTEGER,
                 enabled INTEGER NOT NULL DEFAULT 1,
                 snooze_until_ms INTEGER,
-                next_trigger_ms INTEGER
+                next_trigger_ms INTEGER,
+                locked INTEGER NOT NULL DEFAULT 0
             )
         """.trimIndent()
 
