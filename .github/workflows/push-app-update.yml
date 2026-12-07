@@ -92,26 +92,27 @@ jobs:
       - name: Register APK into Pocket Cloud in-app updater
         run: |
           NOTES_B64="$(printf '%s' "$NOTES" | base64 | tr -d '\n')"
-          UPLOAD_PY='import base64, os, sys, httpx
-notes = base64.b64decode(os.environ.get("RELEASE_NOTES_B64", "")).decode("utf-8")
-res = httpx.post(
-    "http://127.0.0.1:8787/v1/app/releases",
-    params={
-        "app": os.environ.get("RELEASE_APP", "calendar"),
-        "version": os.environ["RELEASE_VERSION"],
-        "notes": notes,
-    },
-    headers={
-        "Authorization": "Bearer " + os.environ["POCKET_BOOTSTRAP_KEY"],
-        "Content-Type": "application/vnd.android.package-archive",
-    },
-    content=sys.stdin.buffer.read(),
-    timeout=60.0,
-)
-res.raise_for_status()
-print(res.text)
-'
-          SCRIPT_B64="$(printf '%s' "$UPLOAD_PY" | base64 | tr -d '\n')"
+          SCRIPT_B64="$(base64 <<'PYEOF' | tr -d '\n'
+          import base64, os, sys, httpx
+          notes = base64.b64decode(os.environ.get("RELEASE_NOTES_B64", "")).decode("utf-8")
+          res = httpx.post(
+              "http://127.0.0.1:8787/v1/app/releases",
+              params={
+                  "app": os.environ.get("RELEASE_APP", "calendar"),
+                  "version": os.environ["RELEASE_VERSION"],
+                  "notes": notes,
+              },
+              headers={
+                  "Authorization": "Bearer " + os.environ["POCKET_BOOTSTRAP_KEY"],
+                  "Content-Type": "application/vnd.android.package-archive",
+              },
+              content=sys.stdin.buffer.read(),
+              timeout=60.0,
+          )
+          res.raise_for_status()
+          print(res.text)
+          PYEOF
+          )"
           cat "/tmp/pocket-${APP_NAME}-${VERSION}.apk" | ssh \
             -o BatchMode=yes -o ConnectTimeout=10 \
             -o StrictHostKeyChecking=yes \
@@ -138,21 +139,22 @@ print(res.text)
             echo "No pocket-${VERSION}.pyz artifact found, skipping CLI upload"
             exit 0
           fi
-          CLI_PY='import os, sys, httpx
-res = httpx.post(
-    "http://127.0.0.1:8787/v1/cli/releases",
-    params={"version": os.environ["RELEASE_VERSION"]},
-    headers={
-        "Authorization": "Bearer " + os.environ["POCKET_BOOTSTRAP_KEY"],
-        "Content-Type": "application/octet-stream",
-    },
-    content=sys.stdin.buffer.read(),
-    timeout=60.0,
-)
-res.raise_for_status()
-print(res.text)
-'
-          CLI_B64="$(printf '%s' "$CLI_PY" | base64 | tr -d '\n')"
+          CLI_B64="$(base64 <<'PYEOF' | tr -d '\n'
+          import os, sys, httpx
+          res = httpx.post(
+              "http://127.0.0.1:8787/v1/cli/releases",
+              params={"version": os.environ["RELEASE_VERSION"]},
+              headers={
+                  "Authorization": "Bearer " + os.environ["POCKET_BOOTSTRAP_KEY"],
+                  "Content-Type": "application/octet-stream",
+              },
+              content=sys.stdin.buffer.read(),
+              timeout=60.0,
+          )
+          res.raise_for_status()
+          print(res.text)
+          PYEOF
+          )"
           cat "$CLI_FILE" | ssh \
             -o BatchMode=yes -o ConnectTimeout=10 \
             -o StrictHostKeyChecking=yes \
