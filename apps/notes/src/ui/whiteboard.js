@@ -111,6 +111,16 @@ export function addWhiteboardNode(rawContent, shape = 'rectangle') {
   return JSON.stringify(scene);
 }
 
+export function renameWhiteboardNode(rawContent, nodeId, newLabel) {
+  const scene = parseBoardScene(rawContent);
+  const target = scene.elements.find((e) => e.id === nodeId);
+  if (!target || !String(newLabel || '').trim()) {
+    return rawContent;
+  }
+  target.label = String(newLabel).trim();
+  return JSON.stringify(scene);
+}
+
 export function moveWhiteboardNode(rawContent, nodeId, dx, dy) {
   const scene = parseBoardScene(rawContent);
   const target = scene.elements.find((e) => e.id === nodeId);

@@ -49,11 +49,17 @@ const READ_RENDERERS = Object.freeze({
     return `<a class="blk-pocket-ref" href="${href}" data-cal-link="${blk.props?.entity_id || ''}"><span class="ref-dot"></span><span class="ref-title">${escapeHtml(blk.text)}</span><span class="ref-meta">${meta}</span></a>`;
   },
   media(blk) {
+    if (blk.props?.kind === 'image' && blk.props?.src) {
+      return `<figure class="blk-media-img width-${blk.width || 'outset'}" data-focus-block="${blk.id}"><img src="${escapeHtml(blk.props.src)}" alt="${escapeHtml(blk.text || 'image')}">${figCaption(blk)}</figure>`;
+    }
     const dur = escapeHtml(blk.props?.duration || '0:08');
+    const audio = blk.props?.src
+      ? `<audio class="voice-player" controls src="${escapeHtml(blk.props.src)}"></audio>`
+      : '';
     const txt = blk.text
       ? `<p class="voice-transcript">${renderInlineMarkdown(blk.text)}</p>`
       : '';
-    return `<div class="blk-media" data-focus-block="${blk.id}"><span class="media-badge">${ICONS.mic} 语音记录 · ${dur}</span>${txt}</div>`;
+    return `<div class="blk-media" data-focus-block="${blk.id}"><span class="media-badge">${ICONS.mic} 语音记录 · ${dur}</span>${audio}${txt}</div>`;
   },
   list(blk) {
     const items = String(blk.text || '')
@@ -131,15 +137,33 @@ const POLICY_BADGES = Object.freeze({
   locked: '<span class="policy-tag">已锁定</span>'
 });
 
+function renderReferencesFooter(note) {
+  const refs = (note.blocks || []).filter((b) => b.kind === 'pocket_ref');
+  if (refs.length === 0) {
+    return '';
+  }
+  const items = refs
+    .map(
+      (r, idx) =>
+        `<li><span class="ref-idx">[${idx + 1}]</span> ${escapeHtml(r.text)} <code>${escapeHtml(r.props?.entity_id || '')}</code></li>`
+    )
+    .join('');
+  return `<footer class="note-references"><div class="rail-kicker">REFERENCES &amp; LINKS</div><ol>${items}</ol></footer>`;
+}
+
 function renderBlockRow(blk, cmtCounts, store) {
   const cCount = cmtCounts.get(blk.id) || 0;
   const cBtn = cCount
     ? `<button type="button" class="blk-cmt-badge no-print" data-open-drawer="comments">${ICONS.comment} ${cCount}</button>`
     : `<button type="button" class="blk-cmt-add no-print" data-comment-block="${blk.id}" title="批注">${ICONS.comment}</button>`;
+  const extBtn =
+    store.activeNote()?.kind === 'record' && blk.kind === 'entry_stamp'
+      ? `<button type="button" class="blk-del" data-extract-block="${blk.id}" title="提升为文库文档">${ICONS.docs}</button>`
+      : '';
   return (
     `<div class="blk-wrap" data-block-wrap="${blk.id}">` +
     `${renderBlockContent(blk, store)}` +
-    `<div class="blk-toolbar no-print">${cBtn}` +
+    `<div class="blk-toolbar no-print">${cBtn}${extBtn}` +
     `<button type="button" class="blk-del" data-delete-block="${blk.id}" title="删除">${ICONS.trash}</button>` +
     `</div></div>`
   );
@@ -191,6 +215,7 @@ export function renderArticle(store) {
   ${renderNoteHeader(note)}
   ${abstractHtml}
   <div class="note-blocks">${blocksHtml}</div>
+  ${renderReferencesFooter(note)}
   <div class="insert-strip no-print">
     <button type="button" class="mini-btn" data-insert-kind="paragraph">+ 段落</button>
     <button type="button" class="mini-btn" data-insert-kind="math">+ 公式</button>

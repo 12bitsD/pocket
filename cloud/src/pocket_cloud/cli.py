@@ -19,6 +19,7 @@ from .cli_profile import active_profile, add_profile_parsers, default_base_url
 from .cli_skill import add_skill_parsers
 from .cli_sync import add_sync_parsers
 from .errors import CliError
+from .mcp_server import run_stdio_mcp
 from .namespace import DEFAULT_NAMESPACE, NAMESPACE_PATTERN
 
 
@@ -105,6 +106,7 @@ def build_parser():
     add_domain_parsers(groups, json_parent)
     add_notes_parsers(groups, json_parent)
     add_sync_parsers(groups, json_parent)
+    groups.add_parser("mcp").set_defaults(handler=handle_mcp, is_watch=True)
     return parser
 
 
@@ -229,6 +231,11 @@ async def run(argv, env, client=None, ws_connect=None):
     args = parse_cli_args(argv)
     target = build_target(env, args, ws_connect)
     return await run_with_client(args, target, client, env=env)
+
+
+async def handle_mcp(args, rt: CliRuntime):
+    _ = args
+    return await run_stdio_mcp(rt.rpc)
 
 
 async def handle_status(args, rt: CliRuntime):

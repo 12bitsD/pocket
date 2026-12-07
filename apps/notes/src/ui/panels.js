@@ -216,6 +216,7 @@ function renderPdfModal(store) {
 <div class="pdf-grid">${opts}</div>
 <div class="modal-foot">
   <button type="button" class="mini-btn" data-export-md>导出 Markdown</button>
+  <button type="button" class="mini-btn" data-export-git>导出 Git 历史 JSON</button>
   <button type="button" class="primary-btn" data-trigger-print>按模板打印 / 存为 PDF</button>
 </div>`;
 }

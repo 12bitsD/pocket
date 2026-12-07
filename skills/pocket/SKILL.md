@@ -83,3 +83,7 @@ If `pocket` CLI is unavailable in your environment, use the built-in Agent HTTP 
 - `POST /v1/notes/{ref}/append` (`Content-Type: text/markdown`, `text/html`, or JSON)
 - `POST /v1/notes/{ref}/patch` / `POST /v1/notes/{ref}/proposals`
 - `GET /v1/notes/{ref}/comments` / `POST /v1/notes/{ref}/comments` / `POST /v1/comments/{id}/reply`
+
+## 5. MCP Stdio Server (Claude Desktop / Cursor / IDE)
+
+Run `pocket mcp` (after `pocket connect <namespace>`) to expose native MCP tools (`pocket_context_today`, `pocket_note_search`, `pocket_note_read`, `pocket_note_append`, `pocket_note_patch`, `pocket_note_propose`, `pocket_comment_add`, `pocket_comment_reply`).

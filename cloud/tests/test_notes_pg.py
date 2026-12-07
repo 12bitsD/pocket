@@ -1,8 +1,16 @@
 from types import MappingProxyType
-
-from helpers import make_request_id, rpc_call
+from uuid import uuid4
 
 NS_HEADERS = MappingProxyType({"X-Pocket-Namespace": "notes-e2e"})
+
+
+async def _rpc(client, method: str, params: dict, *, write: bool = False):
+    body: dict = dict(params=params)
+    if write:
+        body["request_id"] = f"req_{uuid4().hex}"
+    return await client.post(
+        f"/v1/rpc/{method}", json=body, headers=dict(NS_HEADERS)
+    )
 
 
 async def test_notes_http_record_and_locked_hint(client):
@@ -36,7 +44,7 @@ async def test_notes_http_record_and_locked_hint(client):
 
 
 async def _create_review_doc(client) -> str:
-    created = await rpc_call(
+    created = await _rpc(
         client,
         "note.create",
         dict(
@@ -45,8 +53,7 @@ async def _create_review_doc(client) -> str:
             write_policy="review",
             markdown="# Goals\n\nShip Pocket Notes.\n",
         ),
-        headers=dict(NS_HEADERS),
-        request_id=make_request_id(),
+        write=True,
     )
     assert created.status_code == 200
     return created.json()["data"]["note"]["note_id"]
@@ -88,16 +95,13 @@ async def test_notes_comments_proposals_and_history(client):
         headers={**NS_HEADERS, "X-Pocket-Author": "@work-agent"},
     )
     prop_id = reply.json()["data"]["proposal"]["proposal_id"]
-    resolved = await rpc_call(
+    resolved = await _rpc(
         client,
         "comment.resolve",
         dict(comment_id=cmt_id, merge_proposal_id=prop_id),
-        headers=dict(NS_HEADERS),
-        request_id=make_request_id(),
+        write=True,
     )
     assert resolved.json()["data"]["merged"]["status"] == "merged"
 
-    hist = await rpc_call(
-        client, "note.history", dict(ref=doc_id), headers=dict(NS_HEADERS)
-    )
+    hist = await _rpc(client, "note.history", dict(ref=doc_id))
     assert len(hist.json()["data"]["commits"]) == 2

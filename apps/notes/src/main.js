@@ -8,7 +8,14 @@ import {
   renderMarginComments,
   renderModal
 } from './ui/panels.js';
-import { moveWhiteboardNode } from './ui/whiteboard.js';
+import {
+  VoiceRecorderController,
+  handleImagePaste
+} from './ui/media-capture.js';
+import {
+  moveWhiteboardNode,
+  renameWhiteboardNode
+} from './ui/whiteboard.js';
 
 const ACTIVE_CLS = ' is-active';
 
@@ -110,6 +117,10 @@ async function handleFormSubmit(form, root, store) {
 }
 
 function handleFocusOut(ev, store) {
+  if (ev.target.dataset?.noteTitle) {
+    store.renameActiveTitle(ev.target.textContent);
+    return;
+  }
   const editId = ev.target.dataset?.editBlock;
   if (editId) {
     const note = store.activeNote();
@@ -129,20 +140,16 @@ function handleFocusOut(ev, store) {
 }
 
 function bindEvents(root, store) {
+  const voice = new VoiceRecorderController(store);
   root.addEventListener('click', (ev) => {
     if (ev.target.closest('#voice-capture-btn')) {
-      store.appendBlock(
-        {
-          kind: 'media',
-          text: '语音速记已落盘（联网后自动转写，当前为演示记录）。',
-          props: { kind: 'audio', duration: '0:06' }
-        },
-        '语音速记'
-      );
-      store.flash('已记录一条语音速记');
+      voice.toggle();
       return;
     }
     handleActionClick(ev.target, store);
+  });
+  root.addEventListener('paste', (ev) => {
+    handleImagePaste(ev, store);
   });
   root.addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -164,8 +171,25 @@ function bindEvents(root, store) {
   bindGlobalShortcuts(store);
 }
 
+function handleWhiteboardRename(ev, store) {
+  const nodeEl = ev.target.closest('.wb-node');
+  const stage = ev.target.closest('[data-wb-stage]');
+  if (!nodeEl || !stage) {
+    return;
+  }
+  const label = globalThis.prompt?.('修改白板节点名称：');
+  const blk = (store.activeNote()?.blocks || []).find(
+    (b) => b.id === stage.dataset.wbStage
+  );
+  if (blk && label) {
+    const next = renameWhiteboardNode(blk.content, nodeEl.dataset.wbEl, label);
+    store.updateBlock(blk.id, { content: next }, '编辑白板节点');
+  }
+}
+
 function bindWhiteboardDrag(root, store) {
   let dragState = null;
+  root.addEventListener('dblclick', (ev) => handleWhiteboardRename(ev, store));
   root.addEventListener('pointerdown', (ev) => {
     const nodeEl = ev.target.closest('.wb-node');
     const stage = ev.target.closest('[data-wb-stage]');

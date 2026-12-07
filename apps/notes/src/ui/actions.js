@@ -20,6 +20,7 @@ const ACTION_SELECTOR = [
   '[data-wb-add]',
   '[data-wb-export]',
   '[data-delete-block]',
+  '[data-extract-block]',
   '[data-set-pref]',
   '[data-toggle-numbered]',
   '[data-select-commit]',
@@ -29,7 +30,8 @@ const ACTION_SELECTOR = [
   '[data-resolve-comment]',
   '[data-comment-block]',
   '[data-trigger-print]',
-  '[data-export-md]'
+  '[data-export-md]',
+  '[data-export-git]'
 ].join(',');
 
 export function downloadText(filename, text, mime) {
@@ -112,6 +114,7 @@ const CLICK_HANDLERS = Object.freeze({
   },
   insertKind: (d, s) => insertBlockPreset(s, d.insertKind),
   deleteBlock: (d, s) => s.deleteBlock(d.deleteBlock),
+  extractBlock: (d, s) => s.extractBlockToDoc(d.extractBlock),
   selectCommit: (d, s) => {
     s.ui.diffCommitId = d.selectCommit;
     s.emit();
@@ -144,6 +147,16 @@ const CLICK_HANDLERS = Object.freeze({
         `${note.note_id}.md`,
         exportNoteMarkdown(note),
         'text/markdown'
+      );
+    }
+  },
+  exportGit: (_, s) => {
+    const note = s.activeNote();
+    if (note) {
+      downloadText(
+        `${note.note_id}.git-bundle.json`,
+        JSON.stringify(note, null, 2),
+        'application/json'
       );
     }
   }
@@ -219,9 +232,18 @@ export async function handleCloudSubmit(form, store) {
   if (cfg.baseUrl) {
     try {
       const client = new PocketNotesCloudClient(cfg);
-      await client.pullWorkspace();
+      const pending = await client.flushQueue(store.state.offlineQueue);
+      store.state.offlineQueue = pending;
+      const synced = await client.pullWorkspace();
+      if (synced.notes.length > 0) {
+        store.state.notes = synced.notes;
+        store.state.activeNoteId = synced.notes[0].note_id;
+      }
+      if (synced.events.length > 0) {
+        store.state.calendarEvents = synced.events;
+      }
       store.updateCloud({ status: 'online' });
-      store.flash(`已连接 ${cfg.namespace}`);
+      store.flash(`已同步 ${cfg.namespace} (${synced.notes.length} 篇)`);
     } catch (err) {
       store.flash(`连接失败: ${err.message}`);
     }

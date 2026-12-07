@@ -18,6 +18,7 @@ CLI_MODULES = (
     "cli_skill.py",
     "cli_sync.py",
     "errors.py",
+    "mcp_server.py",
     "namespace.py",
     "notes_blocks.py",
     "notes_diff.py",

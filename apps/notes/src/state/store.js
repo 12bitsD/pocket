@@ -1,6 +1,12 @@
 import { createSeedState } from '../domain/seed.js';
 import { parseQuickInput, uid } from '../domain/blocks.js';
 import {
+  buildCommentRecord,
+  buildExtractedRef,
+  buildNewDoc,
+  buildReplyRecord
+} from './collab-ops.js';
+import {
   CLOUD_KEY,
   DEFAULT_PREFS,
   PREFS_KEY,
@@ -15,6 +21,7 @@ export class NotesStore {
   constructor(initialState = null) {
     const saved = initialState || safeReadJson(STORAGE_KEY, null);
     this.state = saved || createSeedState();
+    this.state.offlineQueue = this.state.offlineQueue || [];
     this.prefs = { ...DEFAULT_PREFS, ...safeReadJson(PREFS_KEY, {}) };
     this.cloud = {
       baseUrl: '',
@@ -174,44 +181,9 @@ export class NotesStore {
   }
 
   createDoc(title, collection = '') {
-    const nowIso = new Date().toISOString();
-    const noteId = uid('doc');
-    const initBlocks = [
-      {
-        id: uid('blk'),
-        kind: 'paragraph',
-        width: 'body',
-        text: '在这里开始写作，支持 Markdown 实时渲染、`$公式$`、HTML 交互画板与自由白板。',
-        props: {}
-      }
-    ];
-    const doc = {
-      note_id: noteId,
-      kind: 'doc',
-      slug: null,
-      title: title.trim() || '未命名文档',
-      anchor_date: null,
-      collection,
-      tags: [],
-      summary: '',
-      write_policy: 'direct',
-      pinned: false,
-      head_commit_id: uid('cmt'),
-      updated_at: nowIso,
-      blocks: initBlocks,
-      commits: []
-    };
-    doc.commits.push({
-      commit_id: doc.head_commit_id,
-      parent_commit_id: null,
-      author: 'me',
-      source: 'web',
-      message: '创建文档',
-      created_at: nowIso,
-      blocks: structuredClone(initBlocks)
-    });
+    const doc = buildNewDoc(title, collection);
     this.state.notes.unshift(doc);
-    this.openNote(noteId);
+    this.openNote(doc.note_id);
     return doc;
   }
 
@@ -257,30 +229,11 @@ export class NotesStore {
     this.flash('已忽略该提案');
   }
 
-  addComment({ noteId, blockId = null, quote = '', body, author = 'me' }) {
-    const clean = String(body ?? '').trim();
-    if (!clean) {
+  addComment(spec) {
+    const cmt = buildCommentRecord(spec);
+    if (!cmt) {
       return null;
     }
-    let anchorKind = 'doc';
-    if (quote) {
-      anchorKind = 'range';
-    } else if (blockId) {
-      anchorKind = 'block';
-    }
-    const cmt = {
-      comment_id: uid('cmt'),
-      note_id: noteId,
-      anchor_kind: anchorKind,
-      block_id: blockId,
-      quote_exact: quote,
-      author,
-      body: clean,
-      status: 'open',
-      proposal_id: null,
-      replies: [],
-      created_at: new Date().toISOString()
-    };
     this.state.comments = [...(this.state.comments || []), cmt];
     this.emit();
     return cmt;
@@ -290,18 +243,54 @@ export class NotesStore {
     const target = (this.state.comments || []).find(
       (c) => c.comment_id === commentId
     );
-    if (!target || !String(body ?? '').trim()) {
+    const rep = buildReplyRecord(body, author);
+    if (!target || !rep) {
       return;
     }
-    target.replies = [
-      ...(target.replies || []),
-      {
-        comment_id: uid('rep'),
-        author,
-        body: String(body).trim(),
-        created_at: new Date().toISOString()
-      }
+    target.replies = [...(target.replies || []), rep];
+    this.emit();
+  }
+
+  renameActiveTitle(nextTitle) {
+    const note = this.activeNote();
+    const clean = String(nextTitle || '').trim();
+    if (!note || !clean || clean === note.title) {
+      return;
+    }
+    note.title = clean;
+    this.commitActive(`重命名: ${clean.slice(0, 24)}`);
+  }
+
+  extractBlockToDoc(blockId) {
+    const src = this.activeNote();
+    const blk = (src?.blocks || []).find((b) => b.id === blockId);
+    if (!src || !blk) {
+      return null;
+    }
+    const created = this.createDoc(
+      String(blk.text || '提炼文档').slice(0, 28),
+      '从记录提炼'
+    );
+    created.blocks = [
+      { id: uid('blk'), kind: 'paragraph', width: 'body', text: blk.text }
     ];
+    this.commitActive(`从 ${src.note_id} 提炼`);
+    this.state.activeNoteId = src.note_id;
+    src.blocks.push(buildExtractedRef(created));
+    this.commitActive(`提炼块至 ${created.note_id}`);
+    this.openNote(created.note_id);
+    this.flash(`已提炼为文库文档「${created.title}」`);
+    return created;
+  }
+
+  enqueueMutation(method, params) {
+    const entry = {
+      requestId: uid('req'),
+      method,
+      params,
+      queuedAt: Date.now()
+    };
+    this.state.offlineQueue = [...(this.state.offlineQueue || []), entry];
     this.emit();
   }
 

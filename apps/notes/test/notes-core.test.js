@@ -14,9 +14,14 @@ import {
   renderLatexHtml,
   renderMermaidSvg
 } from '../src/domain/math-diagram.js';
+import { buildWsUrl } from '../src/state/cloud-client.js';
 import { NotesStore } from '../src/state/store.js';
 import { buildSandboxedSrcdoc } from '../src/ui/canvas-html.js';
-import { addWhiteboardNode, moveWhiteboardNode } from '../src/ui/whiteboard.js';
+import {
+  addWhiteboardNode,
+  moveWhiteboardNode,
+  renameWhiteboardNode
+} from '../src/ui/whiteboard.js';
 
 test('Typora inline markdown & quick input parser handle prose', () => {
   const html = renderInlineMarkdown('**bold** `$x^2$` ==hi== @work-agent #ai');
@@ -62,6 +67,15 @@ test('Academic math, Mermaid SVG, and Whiteboard DSL render cleanly', () => {
   const movedJson = moveWhiteboardNode(nextJson, 'a', 40, 20);
   const movedA = JSON.parse(movedJson).elements.find((e) => e.id === 'a');
   assert.equal(movedA.x, 76);
+  const renamed = renameWhiteboardNode(movedJson, 'a', 'Gateway');
+  assert.equal(
+    JSON.parse(renamed).elements.find((e) => e.id === 'a').label,
+    'Gateway'
+  );
+  assert.equal(
+    buildWsUrl('https://pocket.example.com/', 'work'),
+    'wss://pocket.example.com/v1/link?namespace=work'
+  );
 });
 
 test('Sandboxed HTML canvas injects theme vars and height bridge', () => {
@@ -99,4 +113,10 @@ test('Store supports Git commits, revert, comments, and proposal merge', () => {
     ]
   );
   assert.equal(diffs.length, 2);
+
+  store.openNote('rec_today');
+  const added = store.appendQuickRecord('Standalone insight');
+  const extracted = store.extractBlockToDoc(added.id);
+  assert.ok(extracted);
+  assert.equal(store.activeNote().note_id, extracted.note_id);
 });

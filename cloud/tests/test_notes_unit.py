@@ -12,6 +12,7 @@ from pocket_cloud.cli_profile import (
 )
 from pocket_cloud.cli_skill import install_skill, load_skill_text
 from pocket_cloud.errors import CliError, RpcError
+from pocket_cloud.mcp_server import handle_mcp_request, list_mcp_tools
 from pocket_cloud.notes_blocks import markdown_to_blocks
 from pocket_cloud.notes_views import (
     extract_search_text,
@@ -275,3 +276,35 @@ async def test_cli_connect_and_note_append_mock_http(tmp_path):
     assert headers["x-pocket-namespace"] == "alpha"
     assert body["params"]["author"] == "@research"
     assert body["params"]["message"] == "Add insight"
+
+
+@pytest.mark.asyncio
+async def test_mcp_server_initialize_list_and_call():
+    assert len(list_mcp_tools()) >= 8
+    seen: list[tuple[str, dict, str | None]] = []
+
+    class FakeRpc:
+        async def call(self, method, params, request_id=None):
+            seen.append((method, params, request_id))
+            return dict(ok=True, method=method)
+
+    init_res = await handle_mcp_request(
+        FakeRpc(), dict(jsonrpc="2.0", id=1, method="initialize")
+    )
+    assert init_res["result"]["serverInfo"]["name"] == "pocket-mcp"
+
+    call_res = await handle_mcp_request(
+        FakeRpc(),
+        dict(
+            jsonrpc="2.0",
+            id=2,
+            method="tools/call",
+            params=dict(
+                name="pocket_note_append",
+                arguments=dict(ref="today", markdown="From MCP"),
+            ),
+        ),
+    )
+    assert call_res["result"]["isError"] is False
+    assert seen[0][0] == "note.append"
+    assert seen[0][2].startswith("mcp_")
