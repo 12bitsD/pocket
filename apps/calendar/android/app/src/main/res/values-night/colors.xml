@@ -4,4 +4,6 @@
     <color name="widget_paper">#211F1C</color>
     <color name="widget_line">#3D3A34</color>
     <color name="widget_accent">#F07158</color>
+    <color name="widget_ink">#EDE8DF</color>
+    <color name="widget_muted">#A39D93</color>
 </resources>
