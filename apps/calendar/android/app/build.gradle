@@ -102,6 +102,22 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
+
+    def isLinuxArm64 = System.getProperty('os.name', '').toLowerCase().contains('linux') &&
+        System.getProperty('os.arch', '').toLowerCase() in ['aarch64', 'arm64']
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+            all {
+                if (isLinuxArm64) {
+                    logger.warn('Skipping Robolectric tests: no Linux arm64 native runtime')
+                    filter {
+                        excludeTestsMatching 'com.pocket.calendar.PocketWidgetProviderTest'
+                    }
+                }
+            }
+        }
+    }
 }
 
 tasks.matching {
@@ -124,6 +140,7 @@ dependencies {
     implementation project(':capacitor-android')
     implementation project(':capacitor-cordova-android-plugins')
     testImplementation "junit:junit:$junitVersion"
+    testImplementation "org.robolectric:robolectric:$robolectricVersion"
 }
 
 apply from: 'capacitor.build.gradle'

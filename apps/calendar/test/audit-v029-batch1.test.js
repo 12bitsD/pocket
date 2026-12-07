@@ -357,7 +357,7 @@ test('android widget and ringing screen honest copy and back guard', () => {
     '../android/app/src/main/res/layout/pocket_widget.xml'
   );
   const todoBtn = /id="@\+id\/widget_new_todo"[\s\S]*?\/>/.exec(xml)?.[0] || '';
-  assert.match(todoBtn, /textColorPrimary/);
+  assert.match(todoBtn, /@color\/widget_ink/);
   const ringing = readKt('RingingActivity.kt');
   assert.match(ringing, /OnBackPressedCallback|moveTaskToBack/);
 });

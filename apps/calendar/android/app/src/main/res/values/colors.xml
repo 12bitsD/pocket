@@ -16,4 +16,6 @@
     <color name="widget_paper">#F6F2E9</color>
     <color name="widget_line">#D8D0C1</color>
     <color name="widget_accent">#C44326</color>
+    <color name="widget_ink">#191816</color>
+    <color name="widget_muted">#5E584F</color>
 </resources>
