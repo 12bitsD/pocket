@@ -41,6 +41,9 @@ jobs:
   push-update:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: pocket-production
+      cancel-in-progress: false
     environment:
       name: production
     env:
@@ -91,6 +94,7 @@ jobs:
           chmod 644 ~/.ssh/known_hosts
       - name: Register APK into Pocket Cloud in-app updater
         run: |
+          set -euo pipefail
           NOTES_B64="$(printf '%s' "$NOTES" | base64 | tr -d '\n')"
           RELEASE_SCRIPT_B64='aW1wb3J0IGJhc2U2NCwgb3MsIHN5cywgaHR0cHgKbm90ZXMgPSBiYXNlNjQuYjY0ZGVjb2RlKG9zLmVudmlyb24uZ2V0KCJSRUxFQVNFX05PVEVTX0I2NCIsICIiKSkuZGVjb2RlKCJ1dGYtOCIpCnJlcyA9IGh0dHB4LnBvc3QoCiAgICAiaHR0cDovLzEyNy4wLjAuMTo4Nzg3L3YxL2FwcC9yZWxlYXNlcyIsCiAgICBwYXJhbXM9ewogICAgICAgICJhcHAiOiBvcy5lbnZpcm9uLmdldCgiUkVMRUFTRV9BUFAiLCAiY2FsZW5kYXIiKSwKICAgICAgICAidmVyc2lvbiI6IG9zLmVudmlyb25bIlJFTEVBU0VfVkVSU0lPTiJdLAogICAgICAgICJub3RlcyI6IG5vdGVzLAogICAgfSwKICAgIGhlYWRlcnM9ewogICAgICAgICJBdXRob3JpemF0aW9uIjogIkJlYXJlciAiICsgb3MuZW52aXJvblsiUE9DS0VUX0JPT1RTVFJBUF9LRVkiXSwKICAgICAgICAiQ29udGVudC1UeXBlIjogImFwcGxpY2F0aW9uL3ZuZC5hbmRyb2lkLnBhY2thZ2UtYXJjaGl2ZSIsCiAgICB9LAogICAgY29udGVudD1zeXMuc3RkaW4uYnVmZmVyLnJlYWQoKSwKICAgIHRpbWVvdXQ9NjAuMCwKKQpyZXMucmFpc2VfZm9yX3N0YXR1cygpCnByaW50KHJlcy50ZXh0KQo='
           cat "/tmp/pocket-${APP_NAME}-${VERSION}.apk" | ssh \
@@ -102,12 +106,13 @@ jobs:
               -e RELEASE_APP='$APP_NAME' \
               -e RELEASE_VERSION='$VERSION' \
               -e RELEASE_NOTES_B64='$NOTES_B64' \
-              -e RELEASE_SCRIPT_B64='$SCRIPT_B64' \
+              -e RELEASE_SCRIPT_B64='$RELEASE_SCRIPT_B64' \
               pocket-cloud uv run --no-sync python -c \
               \"import base64,os;exec(base64.b64decode(os.environ['RELEASE_SCRIPT_B64']))\""
       - if: env.APP_NAME == 'notes'
         name: Build & register production-baked pocket.pyz CLI into Pocket Cloud
         run: |
+          set -euo pipefail
           CLI_FILE="/tmp/pocket-${VERSION}.pyz"
           if [[ -n "$DEPLOY_HOST" ]]; then
             python3 scripts/build-pocket-cli.py \
@@ -127,6 +132,29 @@ jobs:
             "cd /opt/pocket && sudo docker compose \
               -f cloud/docker-compose.yml --env-file cloud/.env exec -T \
               -e RELEASE_VERSION='$VERSION' \
-              -e CLI_SCRIPT_B64='$CLI_B64' \
+              -e CLI_SCRIPT_B64='$CLI_SCRIPT_B64' \
               pocket-cloud uv run --no-sync python -c \
               \"import base64,os;exec(base64.b64decode(os.environ['CLI_SCRIPT_B64']))\""
+          touch /tmp/pocket-cli-uploaded
+      - name: Verify live release matches uploaded artifacts
+        run: |
+          set -euo pipefail
+          APK_SHA256="$(sha256sum "/tmp/pocket-${APP_NAME}-${VERSION}.apk" | awk '{print $1}')"
+          VERIFY_CLI="false"
+          if [[ -f /tmp/pocket-cli-uploaded ]]; then
+            VERIFY_CLI="true"
+          fi
+          VERIFY_SCRIPT_B64='aW1wb3J0IG9zLCBodHRweApoZWFkZXJzID0geyJBdXRob3JpemF0aW9uIjogIkJlYXJlciAiICsgb3MuZW52aXJvblsiUE9DS0VUX0JPT1RTVFJBUF9LRVkiXX0KZXhwZWN0ZWRfdmVyID0gb3MuZW52aXJvblsiVkVSSUZZX1ZFUlNJT04iXQpleHBlY3RlZF9zaGEgPSBvcy5lbnZpcm9uWyJWRVJJRllfQVBLX1NIQTI1NiJdCnJlcyA9IGh0dHB4LmdldCgKICAgICJodHRwOi8vMTI3LjAuMC4xOjg3ODcvdjEvYXBwL2xhdGVzdCIsCiAgICBwYXJhbXM9eyJhcHAiOiBvcy5lbnZpcm9uWyJWRVJJRllfQVBQIl19LAogICAgaGVhZGVycz1oZWFkZXJzLAogICAgdGltZW91dD0xNS4wLAopCnJlcy5yYWlzZV9mb3Jfc3RhdHVzKCkKZGF0YSA9IHJlcy5qc29uKCkuZ2V0KCJkYXRhIikgb3Ige30KaWYgZGF0YS5nZXQoInZlcnNpb25fbmFtZSIpICE9IGV4cGVjdGVkX3ZlciBvciBkYXRhLmdldCgic2hhMjU2IikgIT0gZXhwZWN0ZWRfc2hhOgogICAgcmFpc2UgU3lzdGVtRXhpdChmIkxpdmUgYXBwIHJlbGVhc2UgbWlzbWF0Y2g6IGV4cGVjdGVkIHtleHBlY3RlZF92ZXJ9IHtleHBlY3RlZF9zaGF9LCBnb3Qge2RhdGF9IikKcHJpbnQoIlZlcmlmaWVkIGxpdmUgYXBwIHJlbGVhc2U6IiwgZGF0YVsidmVyc2lvbl9uYW1lIl0sIGRhdGFbInNoYTI1NiJdKQppZiBvcy5lbnZpcm9uLmdldCgiVkVSSUZZX0NMSSIpID09ICJ0cnVlIjoKICAgIGNsaSA9IGh0dHB4LmdldCgiaHR0cDovLzEyNy4wLjAuMTo4Nzg3L3YxL2NsaS9wb2NrZXQucHl6IiwgaGVhZGVycz1oZWFkZXJzLCB0aW1lb3V0PTE1LjApCiAgICBjbGkucmFpc2VfZm9yX3N0YXR1cygpCiAgICBjbGlfdmVyID0gY2xpLmhlYWRlcnMuZ2V0KCJ4LXBvY2tldC12ZXJzaW9uIikKICAgIGlmIGNsaV92ZXIgIT0gZXhwZWN0ZWRfdmVyOgogICAgICAgIHJhaXNlIFN5c3RlbUV4aXQoZiJMaXZlIENMSSB2ZXJzaW9uIG1pc21hdGNoOiBleHBlY3RlZCB7ZXhwZWN0ZWRfdmVyfSwgZ290IHtjbGlfdmVyfSIpCiAgICBwcmludCgiVmVyaWZpZWQgbGl2ZSBDTEkgcmVsZWFzZToiLCBjbGlfdmVyKQo='
+          ssh \
+            -o BatchMode=yes -o ConnectTimeout=10 \
+            -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "cd /opt/pocket && sudo docker compose \
+              -f cloud/docker-compose.yml --env-file cloud/.env exec -T \
+              -e VERIFY_APP='$APP_NAME' \
+              -e VERIFY_VERSION='$VERSION' \
+              -e VERIFY_APK_SHA256='$APK_SHA256' \
+              -e VERIFY_CLI='$VERIFY_CLI' \
+              -e VERIFY_SCRIPT_B64='$VERIFY_SCRIPT_B64' \
+              pocket-cloud uv run --no-sync python -c \
+              \"import base64,os;exec(base64.b64decode(os.environ['VERIFY_SCRIPT_B64']))\""
