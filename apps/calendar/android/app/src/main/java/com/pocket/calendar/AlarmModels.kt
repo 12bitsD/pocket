@@ -44,13 +44,16 @@ data class AlarmRecord(
     val repeatRule: String? = null,
     val eventDate: String? = null,
     val startHhmm: String? = null,
+    val repeatUntil: String? = null,
+    val excludedDates: List<String> = emptyList(),
     val reminderOffsetMinutes: Int = 0,
     val timezone: String = "Asia/Shanghai",
     val skipNext: Boolean = false,
     val skipTargetMs: Long? = null,
     val enabled: Boolean = true,
     val snoozeUntilMs: Long? = null,
-    val nextTriggerMs: Long? = null
+    val nextTriggerMs: Long? = null,
+    val locked: Boolean = false
 )
 
 data class RingingEventRecord(

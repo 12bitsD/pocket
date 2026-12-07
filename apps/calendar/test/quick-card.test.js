@@ -210,7 +210,7 @@ test('preserves custom reminder offset until explicitly reset', async () => {
     .find((e) => e.event_id === ev.event_id).reminder_offset_minutes;
 
   openQuickCard(ui, 'event', ev.event_id);
-  assert.match(buildQuickCardHtml(ui), /通知 -25m/);
+  assert.match(buildQuickCardHtml(ui), /提前 25 分钟通知/);
   await handleQuickCardSubmit(ui, { preventDefault() {} });
   assert.equal(readOffset(), 25);
 

@@ -1,7 +1,9 @@
-import { isRecurringTodo } from '../domain/todo-model.js';
-import { closeMoreMenu } from './extra-handlers.js';
+import { isLocalSessionState, isRecurringTodo } from '../domain/todo-model.js';
+import { animateRowExit } from './flip-motion.js';
+import { requestActionConfirm } from './mobile-ux.js';
 import {
   applyAlarmDateClick,
+  applyAlarmRelativeClick,
   confirmInlineAlarm,
   defaultAlarmDraft,
   isPastLocalTime
@@ -11,78 +13,115 @@ import {
   INLINE_TIME_CLICK_HANDLERS
 } from './inline-time-editor.js';
 import { buildItemDetailHtml } from './item-detail-view.js';
+import {
+  openQuickCardScoped,
+  parseItemKey,
+  switchPageExpansion,
+  toggleItemExpansion
+} from './item-expansion.js';
 import { runSafely, showToast, showUndoToast } from './mobile-ux.js';
 
-export { buildItemDetailHtml, confirmInlineAlarm, defaultAlarmDraft };
+export {
+  buildItemDetailHtml,
+  confirmInlineAlarm,
+  defaultAlarmDraft,
+  parseItemKey,
+  switchPageExpansion,
+  toggleItemExpansion
+};
 
 const POLICY_OFFSETS = Object.freeze({ none: 0, notify: 10, alarm: 15 });
+const DELETE_OPS = Object.freeze({
+  event: Object.freeze({ remove: 'removeEvent', save: 'saveEvent' }),
+  todo: Object.freeze({ remove: 'removeTodo', save: 'saveTodo' })
+});
 
-function scrollExpandedIntoView(ui, id) {
-  const baseId = String(id).split('@')[0];
-  const detail = ui.doc?.querySelector?.(`[data-detail-id="${baseId}"]`);
-  if (typeof detail?.scrollIntoView === 'function') {
-    detail.scrollIntoView({ block: 'nearest' });
-  }
-}
-
-export function toggleItemExpansion(ui, kind, id) {
-  closeMoreMenu(ui);
-  const key = `${kind}:${id}`;
-  ui.expandedItemKey = ui.expandedItemKey === key ? '' : key;
-  ui.inlineEdit = null;
-  ui.pendingConfirm = null;
-  ui.render();
-  if (ui.expandedItemKey) {
-    scrollExpandedIntoView(ui, id);
-  }
+export function shouldConfirmLockedDelete(item, isLocal) {
+  return Boolean(item?.locked) && Boolean(isLocal);
 }
 
 function findExpandedItem(ui) {
-  const [kind, rawId] = String(ui.expandedItemKey || '').split(':');
-  const id = String(rawId || '').split('@')[0];
+  const { kind, id } = parseItemKey(ui.expandedItemKey);
   const st = ui.store.getState();
   const list = kind === 'event' ? st.masterEvents : st.todos;
   const idKey = kind === 'event' ? 'event_id' : 'todo_id';
   return { kind, id, item: list.find((it) => String(it[idKey]) === id) };
 }
 
-function handleInlineDelete(ui, kind, item, btn) {
+function shortTitle(raw) {
+  const clean = String(raw || '').trim() || '未命名';
+  return clean.length > 12 ? `${clean.slice(0, 12)}…` : clean;
+}
+
+export function handleInlineDelete(ui, { kind, item }, btn, opts) {
+  const local = isLocalSessionState(ui.store.getState());
+  if (!opts?.confirmed && shouldConfirmLockedDelete(item, local)) {
+    requestActionConfirm(ui, {
+      key: 'delete-locked',
+      title: '删除本机锁事项？',
+      text: `「${shortTitle(item.title || item.text)}」已加本机锁，确认删除？`,
+      run: () => handleInlineDelete(
+        ui, { kind, item }, btn, { ...opts, confirmed: true }
+      )
+    });
+    return null;
+  }
   const isEvent = kind === 'event';
   const id = isEvent ? item.event_id : item.todo_id;
-  const removeFn = isEvent ? 'removeEvent' : 'removeTodo';
-  const saveFn = isEvent ? 'saveEvent' : 'saveTodo';
-  const snap = { ...item };
-  delete snap[isEvent ? 'event_id' : 'todo_id'];
+  const snap = { ...item, restore: true };
   delete snap.base_revision;
+  delete snap.revision;
   ui.expandedItemKey = '';
   ui.inlineEdit = null;
-  runSafely(ui, ui.store[removeFn](id), '', {
+  const label = isEvent ? '日程' : '待办';
+  const title = shortTitle(item.title || item.text);
+  const scoped = opts?.scope && opts.scope !== 'all';
+  const row = btn?.closest?.('[data-item-key]');
+  const ops = DELETE_OPS[kind];
+  const call = animateRowExit(row, ui.doc, ui.store.getState())
+    .then(() => ui.store[ops.remove](id, opts));
+  return runSafely(ui, call, '', {
     trigger: btn,
-    onOk: () => showUndoToast(
-      ui, isEvent ? '日程已删除' : '待办已删除',
-      () => ui.store[saveFn](snap)
-    )
+    onOk: () => {
+      if (scoped) {
+        showToast(ui, `已删除 ${opts.instance_date.slice(5)} 这一场`);
+        return;
+      }
+      showUndoToast(ui, `已删除${label}：${title}`, () => (
+        ui.store[ops.save](snap)
+      ));
+    }
   });
+}
+
+function buildInlineDraft(ui, kind, item, mode) {
+  if (mode === 'alarm') {
+    return defaultAlarmDraft(Date.now(), ui.store.getState().todayIso);
+  }
+  if (mode === 'title') {
+    return { title: item.title || item.text || '' };
+  }
+  if (mode === 'time') {
+    return kind === 'event'
+      ? { time_hhmm: item.start_hhmm, end_hhmm: item.end_hhmm }
+      : { time_hhmm: item.time_hhmm, once_date: item.once_date };
+  }
+  return null;
 }
 
 function openInlineMode(ui, kind, item, mode) {
   const key = `${kind}:${kind === 'event' ? item.event_id : item.todo_id}`;
-  let draft = null;
-  if (mode === 'alarm') {
-    draft = defaultAlarmDraft(Date.now(), ui.store.getState().todayIso);
-  } else if (mode === 'time') {
-    draft = kind === 'event'
-      ? { time_hhmm: item.start_hhmm, end_hhmm: item.end_hhmm }
-      : { time_hhmm: item.time_hhmm, once_date: item.once_date };
-  }
   ui.inlineEdit = {
     key,
     mode,
-    draft,
+    draft: buildInlineDraft(ui, kind, item, mode),
     wheelOpen: mode === 'time',
     timeTarget: 'start'
   };
   ui.render();
+  if (mode === 'title') {
+    ui.doc?.querySelector?.('#inline-title-input')?.select?.();
+  }
 }
 
 function saveInlineTodoTime(ui, item, btn) {
@@ -117,22 +156,42 @@ function saveInlineTime(ui, kind, item, btn) {
   runSafely(ui, call, '时间已更新', { trigger: btn });
 }
 
+function saveInlineTitle(ui, kind, item, btn) {
+  const input = ui.doc?.querySelector?.('#inline-title-input');
+  const next = String(input?.value ?? ui.inlineEdit?.draft?.title ?? '').trim();
+  if (!next) {
+    showToast(ui, '标题不能为空', { kind: 'error' });
+    return;
+  }
+  ui.inlineEdit = null;
+  const call = kind === 'event'
+    ? ui.store.saveEvent({ event_id: item.event_id, title: next })
+    : ui.store.saveTodo({ todo_id: item.todo_id, text: next });
+  runSafely(ui, call, '标题已更新', { trigger: btn });
+}
+
 function isRecurringItem(kind, item) {
   return kind === 'event'
     ? Boolean(item.repeat_rule && item.repeat_rule !== 'none')
     : isRecurringTodo(item);
 }
 
-function runDetailAction(ui, { kind, item, action }, btn) {
+function runDetailAction(ui, { kind, item, action }, btn, scopeOpts) {
   if (action === 'edit') {
     const id = kind === 'event' ? item.event_id : item.todo_id;
+    if (scopeOpts?.scope && scopeOpts.scope !== 'all') {
+      openQuickCardScoped(ui, kind, id, scopeOpts);
+      return;
+    }
     ui.openModal(kind, id);
   } else if (action === 'delete') {
-    handleInlineDelete(ui, kind, item, btn);
+    handleInlineDelete(ui, { kind, item }, btn, scopeOpts);
   } else if (action === 'alarm-confirm') {
     confirmInlineAlarm(ui, item, ui.inlineEdit.draft, btn);
   } else if (action === 'time-confirm') {
     saveInlineTime(ui, kind, item, btn);
+  } else if (action === 'title-confirm') {
+    saveInlineTitle(ui, kind, item, btn);
   } else {
     openInlineMode(ui, kind, item, action);
   }
@@ -175,6 +234,21 @@ function handleConfirmCancel(ui) {
   ui.render();
 }
 
+function handleScopeClick(ui, btn) {
+  const pending = ui.pendingConfirm;
+  const { kind, item } = findExpandedItem(ui);
+  const { date } = parseItemKey(ui.expandedItemKey);
+  ui.pendingConfirm = null;
+  if (!pending || !item) {
+    ui.render();
+    return;
+  }
+  runDetailAction(ui, { kind, item, action: pending.action }, btn, {
+    scope: btn.dataset.scope,
+    instance_date: date || ui.store.getState().todayIso
+  });
+}
+
 function handleSkipNextClick(ui, btn) {
   runSafely(ui, ui.store.toggleSkipNext(btn.dataset.skipNext),
     '已更新跳过状态', { trigger: btn });
@@ -198,11 +272,13 @@ function handleReminderClick(ui, btn) {
 }
 
 const DETAIL_CLICK_HANDLERS = Object.freeze([
+  Object.freeze(['[data-scope]', handleScopeClick]),
   Object.freeze(['[data-confirm-ok]', handleConfirmOk]),
   Object.freeze(['[data-confirm-cancel]', handleConfirmCancel]),
   Object.freeze(['[data-skip-next]', handleSkipNextClick]),
   ...INLINE_TIME_CLICK_HANDLERS,
   Object.freeze(['[data-inline-reminder]', handleReminderClick]),
+  Object.freeze(['[data-alarm-rel]', applyAlarmRelativeClick]),
   Object.freeze(['[data-alarm-date]', applyAlarmDateClick]),
   Object.freeze(['[data-detail-action]', (ui, btn) => applyDetailAction(
     ui, btn.dataset.detailAction, btn

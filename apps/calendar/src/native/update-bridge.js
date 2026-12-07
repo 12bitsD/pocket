@@ -1,5 +1,5 @@
 import { normalizeBaseUrl } from '../api/cloud-client.js';
-import { CLOSE_ICON } from '../ui/icons.js';
+import { CHEVRON_RIGHT_ICON, CLOSE_ICON } from '../ui/icons.js';
 import { escapeHtml } from '../domain/date-time.js';
 import {
   captureCloudSession,
@@ -13,7 +13,8 @@ export function buildAppUpdateBannerHtml(state) {
   }
   const ver = escapeHtml(upd.version_name || '');
   const note = upd.notes
-    ? `<details class="update-notes"><summary>更新说明</summary>` +
+    ? `<details class="update-notes"><summary class="with-icon">` +
+      `${CHEVRON_RIGHT_ICON}<span>更新说明</span></summary>` +
       `<p>${escapeHtml(upd.notes)}</p></details>`
     : '';
   return `<div class="perm-alert-bar compact" role="status">
@@ -22,6 +23,8 @@ export function buildAppUpdateBannerHtml(state) {
       <div class="inline-actions">
         <button class="cmd-primary mini" type="button"
           data-install-app-update>立即更新</button>
+        <button class="cmd-quiet mini" type="button"
+          aria-label="在浏览器中打开下载页" data-open-release>浏览器下载</button>
         <button class="icon-btn" type="button" aria-label="忽略本次更新提示"
           data-dismiss-app-update>${CLOSE_ICON}</button>
       </div>
@@ -41,7 +44,9 @@ export function buildAppUpdateRowHtml(state) {
     : `当前 v${cur}`;
   const installBtn = upd
     ? '<button class="cmd-primary mini" type="button" ' +
-      'data-install-app-update>立即更新</button>'
+      'data-install-app-update>立即更新</button>' +
+      '<button class="cmd-quiet mini" type="button" ' +
+      'aria-label="在浏览器中打开下载页" data-open-release>浏览器下载</button>'
     : '';
   const checkBtn = state.mode === 'cloud'
     ? '<button class="cmd-quiet outlined mini" type="button" ' +
@@ -50,7 +55,9 @@ export function buildAppUpdateRowHtml(state) {
   return `<div class="row compact">
       <span>
         <span class="row-title">应用更新</span>
-        <span class="row-meta">${sub}</span>
+        <span class="row-meta" id="update-status-meta">${sub}</span>
+        <progress class="update-progress" id="update-progress"
+          max="100" value="0" aria-label="下载进度" hidden></progress>
       </span>
       <div class="inline-actions">${checkBtn}${installBtn}</div>
     </div>`;

@@ -146,8 +146,8 @@ export function formatDurationLabel(start, end) {
   return mins % 30 === 0 ? `${Math.floor(mins / 60)}.5h` : `${mins}m`;
 }
 
-export function buildMonthCells(year, month) {
-  const startOffset = (new Date(year, month, 1).getDay() + 6) % 7;
+export function buildMonthCells(year, month, weekStart = 1) {
+  const startOffset = (new Date(year, month, 1).getDay() + 7 - weekStart) % 7;
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const total = Math.ceil((startOffset + daysInMonth) / 7) * 7;
   const cells = [];

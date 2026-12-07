@@ -12,6 +12,7 @@ export function shouldAutoFocusDialog(doc) {
 }
 
 export function openFormDialog(ui, { kind, title, html, focusSel }) {
+  ui.dialogDirty = false;
   const dialog = ui.doc.querySelector('#form-dialog');
   const form = ui.doc.querySelector('#active-form');
   const status = dialog?.querySelector?.('.dialog-status');
@@ -26,6 +27,20 @@ export function openFormDialog(ui, { kind, title, html, focusSel }) {
     dialog.showModal();
   } else {
     dialog.setAttribute('open', '');
+    for (const sel of ['.topbar', '#content', '#bottom-nav']) {
+      const el = ui.doc.querySelector(sel);
+      if (el) {
+        el.inert = true;
+      }
+    }
+    dialog.addEventListener('close', () => {
+      for (const sel of ['.topbar', '#content', '#bottom-nav']) {
+        const el = ui.doc.querySelector(sel);
+        if (el) {
+          el.inert = false;
+        }
+      }
+    }, { once: true });
   }
   const target = focusSel ? form.querySelector(focusSel) : null;
   if (target && !target.disabled && !target.readOnly &&
@@ -38,7 +53,9 @@ export function buildAgentDialogHtml(state, editAgentId) {
   const existing = editAgentId
     ? state.agents.find((ag) => ag.agent_id === editAgentId)
     : null;
-  const idAttr = existing ? 'readonly' : '';
+  const idAttr = existing
+    ? 'class="readonly-input" readonly aria-readonly="true" tabindex="-1"'
+    : '';
   const keyReq = existing ? '' : 'required';
   const keyHint = existing ? '留空则保留现有加密密钥' : 'Bearer 调用密钥';
   const agId = escapeHtml(existing?.agent_id || '@');

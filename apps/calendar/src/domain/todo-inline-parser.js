@@ -86,3 +86,58 @@ export function cleanInlineTokens(rawText, agentIds) {
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
+
+const CLOCK_TOKEN_RE = /(?<!\d)(\d{1,2}):(\d{2})(?!\d)/g;
+const HANDLE_TOKEN_RE = /(?<![A-Za-z0-9_.-])@([A-Za-z0-9][\w-]*)(?![\w.-])/g;
+const VALID_CLOCK_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function findInvalidClock(text) {
+  for (const m of text.matchAll(CLOCK_TOKEN_RE)) {
+    const hhmm = `${m[1].padStart(2, '0')}:${m[2]}`;
+    if (!VALID_CLOCK_RE.test(hhmm)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function findUnknownAgent(text, agents) {
+  const known = new Set(
+    agents.filter((a) => a.active !== false).map((a) => a.agent_id)
+  );
+  for (const m of text.matchAll(HANDLE_TOKEN_RE)) {
+    const handle = `@${m[1].toLowerCase()}`;
+    if (handle !== '@me' && !known.has(handle)) {
+      return handle;
+    }
+  }
+  return '';
+}
+
+function resolveDraftClock(raw, composer) {
+  const inlineSched = parseInlineSchedule(raw);
+  const inlineTime = INLINE_TIME_RE.exec(raw);
+  const schedule = inlineSched?.schedule || composer.schedule;
+  const time = inlineTime
+    ? `${inlineTime[1].padStart(2, '0')}:${inlineTime[2]}`
+    : composer.time;
+  return { schedule, time };
+}
+
+export function validateComposerDraft(text, composer, ctx) {
+  const raw = String(text || '');
+  if (findInvalidClock(raw)) {
+    return '时间格式无效，请使用 00:00–23:59（如 07:30）';
+  }
+  const unknown = findUnknownAgent(raw, ctx.agents || []);
+  if (unknown) {
+    return `未找到该 Agent：${unknown}，请先在设置中绑定`;
+  }
+  const { schedule, time } = resolveDraftClock(raw, composer);
+  const isToday = schedule === '今天' ||
+    (schedule === '指定日期' && composer.date === ctx.todayIso);
+  if (composer.target !== 'none' && isToday && time <= ctx.nowHhmm) {
+    return '该时间已过，请选择稍晚时间或明天';
+  }
+  return '';
+}

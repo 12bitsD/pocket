@@ -35,6 +35,7 @@ export function handleQuickCardInputImpl(ui, event, refresh) {
     return;
   }
   const el = event.target;
+  card.dirty = true;
   if (el.name === 'title') {
     card.draft.title = el.value;
     syncSaveButtons(ui.doc, Boolean(el.value.trim()));
@@ -43,6 +44,8 @@ export function handleQuickCardInputImpl(ui, event, refresh) {
     }
   } else if (el.name === 'location') {
     card.draft.location = el.value;
+  } else if (el.name === 'notes') {
+    card.draft.notes = el.value;
   } else if (el.name === 'tags') {
     card.draft.tags = normalizeTodoTags(el.value);
   } else if (el.name === 'locked') {

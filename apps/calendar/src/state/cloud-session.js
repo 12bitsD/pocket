@@ -169,6 +169,7 @@ export function handleHelloAckSession(ctx, ack) {
   const baseState = {
     ...ctx.state,
     lastSeq: ack.latest_seq,
+    lastSyncedAt: new Date(ctx.clock()).toISOString(),
     connectionStatus: 'online'
   };
   ctx.state = reapplyOfflineOverlay(

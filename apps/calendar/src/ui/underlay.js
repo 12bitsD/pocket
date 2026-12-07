@@ -77,10 +77,11 @@ function buildConnectionStatus(state) {
     return { statusText: '', statusDot: '' };
   }
   const conn = describeConnection(state);
+  const attempt = Number(state.reconnectAttempt || 0);
+  const retrying = state.connectionStatus === 'reconnecting' && attempt > 0;
+  const baseLabel = retrying ? `重连中 · 第 ${attempt} 次` : conn.label;
   const qTag = qLen > 0 ? `待同步 ${qLen}` : '';
-  const statusText = conn.label && qTag
-    ? `${conn.label} · ${qTag}`
-    : (qTag || conn.label);
+  const statusText = [baseLabel, qTag].filter(Boolean).join(' · ');
   return {
     statusText,
     statusDot: conn.dotClass
@@ -122,44 +123,59 @@ function collectTodoTags(todos) {
   return [...tags];
 }
 
+function menuItem(label, attr, kbd = '') {
+  const hint = kbd ? `<kbd>${kbd}</kbd>` : '';
+  return '<button class="more-menu-item" type="button" role="menuitem" ' +
+    `tabindex="-1" ${attr}><span>${label}</span>${hint}</button>`;
+}
+
+function countRetreatedTodos(state, prefs) {
+  const tag = prefs?.todoTagFilter;
+  return (state.todos || []).filter((t) => (
+    isTodoRetreated(t) &&
+    (!tag || normalizeTodoTags(t.tags).includes(tag))
+  )).length;
+}
+
 function buildMorePageItems(state, prefs) {
   if (state.page === 'month') {
     const label = prefs?.monthExpanded ? '收起为周条' : '展开全月';
-    return '<button class="more-menu-item" type="button" ' +
-      `data-toggle-month-mode>${label}</button>` +
-      '<button class="more-menu-item" type="button" ' +
-      'data-month-today>回到今天</button>';
+    return menuItem(label, 'data-toggle-month-mode') +
+      menuItem('回到今天', 'data-month-today');
   }
   if (state.page !== 'todo') {
     return '';
   }
-  const items = ['<button class="more-menu-item" type="button" ' +
-    'data-filter-tag="">全部待办</button>'];
+  const items = [menuItem('全部待办', 'data-filter-tag=""')];
   for (const tag of collectTodoTags(state.todos)) {
     const safe = escapeHtml(tag);
-    items.push('<button class="more-menu-item" type="button" ' +
-      `data-filter-tag="${safe}">#${safe}</button>`);
+    items.push(menuItem(`#${safe}`, `data-filter-tag="${safe}"`));
   }
-  const tag = prefs?.todoTagFilter;
-  const retreated = state.todos.filter((t) => (
-    isTodoRetreated(t) &&
-    (!tag || normalizeTodoTags(t.tags).includes(tag))
-  )).length;
-  items.push('<button class="more-menu-item" type="button" ' +
-    `data-toggle-done>已完成或暂停 (${retreated})</button>`);
+  const retreated = countRetreatedTodos(state, prefs);
+  items.push(menuItem(`已完成或暂停 (${retreated})`, 'data-toggle-done'));
   return items.join('');
+}
+
+export function buildMoreMenuSignature(state, prefs) {
+  return [
+    state.page,
+    state.theme,
+    Boolean(prefs?.monthExpanded),
+    prefs?.todoTagFilter || '',
+    countRetreatedTodos(state, prefs),
+    collectTodoTags(state.todos).join(',')
+  ].join('|');
 }
 
 export function buildMoreMenuHtml(state, prefs) {
   const nextTheme = state.theme === 'black' ? 'white' : 'black';
-  const themeLabel = state.theme === 'black' ? '切换为暖白纸' : '切换为夜间炭纸';
-  return '<button class="more-menu-item" type="button" ' +
-    'data-open-search>搜索日程与待办</button>' +
-    `<button class="more-menu-item" type="button" data-set-theme="${nextTheme}">` +
-    `${themeLabel}</button>` +
+  const themeLabel = nextTheme === 'black'
+    ? '纸面主题：夜间炭纸'
+    : '纸面主题：暖白纸';
+  return menuItem('搜索日程与待办', 'data-open-search', '/') +
+    menuItem(themeLabel, `data-set-theme="${nextTheme}"`, 'b') +
     buildMorePageItems(state, prefs) +
-    '<button class="more-menu-item" type="button" ' +
-    'data-open-settings>设置</button>';
+    menuItem('设置', 'data-open-settings', 'c');
 }
 
 function buildUnderlayEquations(state, focusDate, dayEvents) {
@@ -243,27 +259,40 @@ export function syncUnderlayDom(doc, cache, state) {
   }
 }
 
-export function syncBottomNavDom(doc, cache, page) {
+function syncNavButtonState(btn, page, originPage) {
+  const id = btn.dataset.page;
+  if (id === page) {
+    btn.setAttribute('aria-current', 'page');
+  } else {
+    btn.removeAttribute('aria-current');
+  }
+  if (originPage && id === originPage && id !== page) {
+    btn.setAttribute('data-origin-current', 'true');
+  } else {
+    btn.removeAttribute('data-origin-current');
+  }
+}
+
+export function syncBottomNavDom(doc, cache, page, originPage = '') {
   const nav = doc.querySelector('#bottom-nav');
   const existing = nav?.querySelectorAll?.('[data-page]') || [];
   if (existing.length > 0) {
-    if (cache.navPage === page) {
+    if (cache.navPage === page && cache.navOrigin === originPage) {
       return;
     }
     cache.navPage = page;
+    cache.navOrigin = originPage;
     for (const btn of existing) {
-      if (btn.dataset.page === page) {
-        btn.setAttribute('aria-current', 'page');
-      } else {
-        btn.removeAttribute('aria-current');
-      }
+      syncNavButtonState(btn, page, originPage);
     }
     return;
   }
   cache.navPage = page;
+  cache.navOrigin = originPage;
   nav.innerHTML = NAV_ITEMS.map(
     ([id, label, key]) => (
       `<button class="nav-item" type="button" data-page="${id}" ` +
+      `aria-keyshortcuts="${key}" ` +
       `${page === id ? 'aria-current="page"' : ''}>` +
       `<span class="nav-icon" aria-hidden="true">${NAV_ICONS[id]}</span>` +
       `<span class="nav-label"><span>${label}</span>` +

@@ -1,5 +1,6 @@
 import { escapeHtml } from '../domain/date-time.js';
 import { previewRemainingSeconds } from '../native/surface-bridge.js';
+import { ARROW_RIGHT_ICON } from './icons.js';
 
 const BASE_PERMISSION_ITEMS = Object.freeze([
   Object.freeze(['exactAlarm', '精确闹钟', '整点准时触发，不被系统省电延迟']),
@@ -23,6 +24,24 @@ export function resolvePermissionItems(perms) {
     return [...BASE_PERMISSION_ITEMS, LIVE_UPDATE_ITEM];
   }
   return BASE_PERMISSION_ITEMS;
+}
+
+export function buildPermissionAlertHtml(perms) {
+  if (!perms) {
+    return '';
+  }
+  const missing = BASE_PERMISSION_ITEMS
+    .slice(0, 3)
+    .filter(([key]) => !perms[key])
+    .map(([, label]) => label);
+  if (missing.length === 0) {
+    return '';
+  }
+  return `<div class="perm-alert-bar" role="status">
+    <span>缺少权限：${missing.join('、')}，可能无法准点响铃</span>
+    <button class="cmd-quiet outlined mini with-icon" type="button"
+      data-open-settings>去开启 ${ARROW_RIGHT_ICON}</button>
+  </div>`;
 }
 
 export function formatEndpointHost(rawUrl) {
@@ -121,11 +140,23 @@ export function buildPermissionsCardHtml(
         ${rowsHtml}
       </div>
       <p class="jc-spec fold-note">
-        ColorOS / OPPO：建议允许「自启动」与「后台弹出界面」，防止锁屏冻结。
+        ColorOS / OPPO：建议允许「自启动」与「后台弹出界面」防止锁屏冻结，并确认响铃通知渠道已开启。
       </p>
       ${buildPreviewActionsHtml(previewEndMs, nowMs)}
     </div>
   </details>`;
+}
+
+function buildAgentStateBtnHtml(inactive, canAdmin, id) {
+  if (!canAdmin) {
+    return '';
+  }
+  if (inactive) {
+    return `<button class="cmd-quiet outlined mini" type="button" ` +
+      `data-enable-agent="${id}">重新启用</button>`;
+  }
+  return `<button class="cmd-quiet mini danger" type="button" ` +
+    `data-revoke-agent="${id}">停用</button>`;
 }
 
 function buildAgentRowHtml(ag, canAdmin) {
@@ -134,10 +165,7 @@ function buildAgentRowHtml(ag, canAdmin) {
   const id = escapeHtml(ag.agent_id);
   const host = formatEndpointHost(ag.endpoint_url);
   const urlText = escapeHtml(host || '未配置地址');
-  const revokeBtn = inactive || !canAdmin
-    ? ''
-    : `<button class="cmd-quiet mini danger" type="button" ` +
-      `data-revoke-agent="${id}">停用</button>`;
+  const stateBtn = buildAgentStateBtnHtml(inactive, canAdmin, id);
   return `<div class="row compact${inactive ? ' past' : ''}">
     <span>
       <span class="row-title"><b>${id}</b> · ${escapeHtml(ag.name)}</span>
@@ -146,16 +174,20 @@ function buildAgentRowHtml(ag, canAdmin) {
     <div class="inline-actions">
       <button class="cmd-quiet outlined mini" type="button"
         data-edit-agent="${id}">编辑</button>
-      ${revokeBtn}
+      ${stateBtn}
     </div>
   </div>`;
 }
 
 export function buildAgentsSectionHtml(state, canAdmin) {
+  if (state.adminLoading) {
+    return '<div class="rows agent-skeleton" aria-busy="true" ' +
+      'aria-label="正在加载 Agent 列表">' +
+      '<div class="skeleton-row"></div><div class="skeleton-row"></div></div>';
+  }
   if (state.agents.length === 0) {
-    return '<div class="empty unboxed">尚未绑定外部 Agent<br>' +
-      '<button class="cmd-quiet outlined mini" type="button" ' +
-      'data-open-agent>+ 绑定首个 Agent</button></div>';
+    return '<div class="empty unboxed">尚未绑定外部 Agent，' +
+      '绑定后即可将待办投递给 Agent 执行</div>';
   }
   const rows = state.agents
     .map((ag) => buildAgentRowHtml(ag, canAdmin))

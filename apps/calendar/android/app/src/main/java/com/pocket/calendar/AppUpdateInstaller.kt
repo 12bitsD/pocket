@@ -77,18 +77,20 @@ object AppUpdateInstaller {
 
     fun downloadAndInstall(
         context: Context,
-        spec: UpdateInstallSpec
+        spec: UpdateInstallSpec,
+        onProgress: ((Int) -> Unit)? = null
     ): UpdateInstallOutcome {
         if (!canInstallPackages(context)) {
             openInstallPermissionSettings(context)
             return UpdateInstallOutcome("PERMISSION_REQUIRED")
         }
         val safeVer = sanitizeVersion(spec.versionName)
-        val dir = File(context.cacheDir, UPDATES_SUBDIR).apply { mkdirs() }
+        val baseDir = context.getExternalFilesDir(null) ?: context.cacheDir
+        val dir = File(baseDir, UPDATES_SUBDIR).apply { mkdirs() }
         pruneOldApks(dir)
         val tmpFile = File(dir, "pocket-calendar-$safeVer.tmp")
         val apkFile = File(dir, "pocket-calendar-$safeVer.apk")
-        val actualSha = streamDownloadAndHash(spec, tmpFile)
+        val actualSha = streamDownloadAndHash(spec, tmpFile, onProgress)
         val expected = spec.expectedSha256.trim().lowercase()
         if (expected.isNotEmpty() && actualSha != expected) {
             tmpFile.delete()
@@ -153,7 +155,8 @@ object AppUpdateInstaller {
 
     private fun streamDownloadAndHash(
         spec: UpdateInstallSpec,
-        dest: File
+        dest: File,
+        onProgress: ((Int) -> Unit)? = null
     ): String {
         val conn = openFollowingRedirects(spec)
         try {
@@ -161,8 +164,11 @@ object AppUpdateInstaller {
             if (code !in 200..299) {
                 throw IllegalStateException("安装包下载失败（HTTP $code）")
             }
+            val length = conn.contentLengthLong
             val digest = MessageDigest.getInstance("SHA-256")
             var total = 0L
+            var lastPct = -1
+            onProgress?.invoke(0)
             conn.inputStream.use { input ->
                 FileOutputStream(dest).use { output ->
                     val buf = ByteArray(16 * 1024)
@@ -172,6 +178,14 @@ object AppUpdateInstaller {
                         total += read
                         if (total > MAX_APK_BYTES) {
                             throw IllegalStateException("APK exceeds 80MB")
+                        }
+                        if (length > 0L) {
+                            val pct = (total * 100L / length).toInt()
+                                .coerceIn(0, 100)
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                onProgress?.invoke(pct)
+                            }
                         }
                         digest.update(buf, 0, read)
                         output.write(buf, 0, read)

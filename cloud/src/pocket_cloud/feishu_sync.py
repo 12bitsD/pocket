@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import httpx
 
-from .calendar_svc import EVENT_COLUMNS, serialize_event
+from .calendar_svc import EVENT_COLUMNS, EVENT_FIELD_NAMES, serialize_event
 from .errors import RpcError
 from .feishu_api import (
     FeishuCalTarget,
@@ -62,13 +62,13 @@ async def upsert_pulled_event(
         if existing is None
         else (existing[0], int(existing[1]) + 1, "updated")
     )
+    placeholders = ", ".join(["%s"] * (len(EVENT_FIELD_NAMES) + 5)) + ", NULL"
     res = await tx.execute(
         "INSERT INTO events (namespace, "
         + EVENT_COLUMNS
         + ", external_provider, external_calendar_id,"
         + " external_event_id, external_etag, deleted_at"
-        + ") VALUES"
-        + " (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NULL)"
+        + ") VALUES (" + placeholders + ")"
         + " ON CONFLICT (namespace, event_id) DO UPDATE SET"
         + " event_date=EXCLUDED.event_date, start_hhmm=EXCLUDED.start_hhmm,"
         + " end_hhmm=EXCLUDED.end_hhmm, title=EXCLUDED.title,"
@@ -80,7 +80,8 @@ async def upsert_pulled_event(
             namespace,
             ev_id, mapped["event_date"], mapped["start_hhmm"],
             mapped["end_hhmm"], mapped["title"], mapped["location"],
-            "none", "notify", 15, "NONE", PROVIDER_FEISHU, rev, now,
+            "none", "notify", 15, "NONE", PROVIDER_FEISHU,
+            False, "", None, [], None, None, rev, now,
             PROVIDER_FEISHU, cal_id, ext_id, mapped["etag"],
         ),
     )
@@ -201,7 +202,7 @@ async def mirror_event_to_feishu(
     )
     if binding is None or ev_row is None:
         return
-    ext_id = ev_row[13]
+    ext_id = ev_row[len(EVENT_FIELD_NAMES)]
     try:
         target = FeishuCalTarget(
             await ensure_fresh_user_token(ctx, binding),

@@ -3,8 +3,13 @@ import {
   escapeHtml,
   formatDurationLabel
 } from '../domain/date-time.js';
-import { CARET_DOWN_ICON } from './icons.js';
-import { buildDatePanelHtml, buildTimeWheelHtml } from './picker-views.js';
+import { CARET_DOWN_ICON, CLOSE_ICON } from './icons.js';
+import {
+  buildDatePanelHtml,
+  buildFineStepPairHtml,
+  buildTimeWheelHtml
+} from './picker-views.js';
+import { resolveQuickDateToken } from './gesture-actions.js';
 import { buildOptionsFooterHtml } from './quick-card-more.js';
 
 export { formatDurationLabel };
@@ -78,10 +83,7 @@ const DURATION_CHIPS = Object.freeze([
 ]);
 
 function buildFineStepHtml() {
-  return `<button class="step-chip" type="button" title="减 1 分钟"
-    data-pick-min-step="-1" data-picker-target="qc-time">−1m</button>
-  <button class="step-chip" type="button" title="加 1 分钟"
-    data-pick-min-step="1" data-picker-target="qc-time">+1m</button>`;
+  return buildFineStepPairHtml('qc-time', 'data-pick-min-step');
 }
 
 function buildEventTimeHeadHtml(draft, timeTarget) {
@@ -124,37 +126,53 @@ function buildTimePanelSectionHtml(card) {
   const wheel = buildTimeWheelHtml('qc-time', activeVal, {
     stepAttr: isEnd ? 'data-qc-end-step' : 'data-qc-step',
     presets: isEnd ? [] : TIME_CHIP_PRESETS,
-    extraChipsHtml: isEnd ? durChips : ''
+    extraChipsHtml: isEnd ? durChips : '',
+    fineStepHtml: buildFineStepHtml(),
+    doneAttr: 'data-qc-action="time-done"'
   });
   return `<div class="qc-time-panel" data-wheel-slot="qc-time">
-    <div class="qc-time-head">
-      ${head}
-      <div class="inline-actions">
-        ${buildFineStepHtml()}
-        <button class="text-btn qc-done" type="button"
-          data-qc-action="time-done">完成</button>
-      </div>
-    </div>
+    <div class="qc-time-head">${head}</div>
     ${wheel}
   </div>`;
 }
 
-function buildDateChipsHtml(draft, todayIso) {
-  const chips = [['0', '今天'], ['1', '明天'], ['2', '后天']].map(([off, label]) => {
-    const active = draft.date === addDaysIso(todayIso, Number(off));
+const ONCE_REPEATS = Object.freeze(['今天', '明天', '指定日期']);
+
+const DATE_TOKENS = Object.freeze([
+  ['0', '今天'],
+  ['1', '明天'],
+  ['2', '后天'],
+  ['next-mon', '下周一'],
+  ['next-sat', '下周末']
+]);
+
+function buildDateChipsHtml(draft, todayIso, calendarOpen) {
+  if (calendarOpen) {
+    return '';
+  }
+  const chips = DATE_TOKENS.map(([tok, label]) => {
+    const active = Boolean(draft.date) &&
+      draft.date === resolveQuickDateToken(tok, todayIso);
     return `<button type="button" class="${active ? 'on' : ''}" ` +
-      `data-qc-date="${off}">${label}</button>`;
+      `aria-pressed="${active}" data-qc-date-token="${tok}">${label}</button>`;
   }).join('');
-  const clear = draft.route === 'none' && draft.date
-    ? '<button type="button" data-qc-action="clear-date">清除</button>'
-    : '';
+  let clear = '';
+  if (draft.route === 'none' && draft.date) {
+    clear = '<button type="button" data-qc-action="clear-date">清除</button>';
+  } else if (draft.route !== 'none' && draft.date !== todayIso) {
+    clear = '<button type="button" data-qc-date-token="0">回到今天</button>';
+  }
   return `<div class="mini-days">${chips}` +
-    `<button type="button" data-qc-action="calendar">选日期</button>${clear}</div>`;
+    `<button type="button" data-qc-action="calendar" ` +
+    `aria-expanded="${Boolean(calendarOpen)}">选日期</button>${clear}</div>`;
 }
 
 export function formatWhenRowParts(draft, todayIso) {
   const dateLabel = escapeHtml(formatDateChipLabel(draft.date, todayIso));
   if (draft.route === 'event') {
+    if (draft.allDay) {
+      return { mainHtml: `${dateLabel} · 全天`, durText: '全天' };
+    }
     return {
       mainHtml:
         `${dateLabel} · ${escapeHtml(draft.start)}` +
@@ -162,10 +180,24 @@ export function formatWhenRowParts(draft, todayIso) {
       durText: formatDurationLabel(draft.start, draft.end)
     };
   }
+  const once = !draft.repeat || ONCE_REPEATS.includes(draft.repeat);
+  let durText = '准点触发';
+  if (draft.route === '@me') {
+    durText = once ? '单次响铃' : '周期响铃';
+  }
   return {
     mainHtml: `${dateLabel} · ${escapeHtml(draft.start)}`,
-    durText: '准点'
+    durText
   };
+}
+
+function buildAllDayToggleHtml(draft) {
+  if (draft.route !== 'event') {
+    return '';
+  }
+  return '<button class="ghost-chip" type="button" ' +
+    `data-qc-action="toggle-all-day" aria-pressed="${Boolean(draft.allDay)}">` +
+    '全天</button>';
 }
 
 function buildWhenSectionHtml(state, card) {
@@ -173,27 +205,34 @@ function buildWhenSectionHtml(state, card) {
   if (draft.route === 'none') {
     const dateLabel = formatDateChipLabel(draft.date, state.todayIso);
     const cal = card.calendarOpen
-      ? buildDatePanelHtml('qc-date', draft.date, state.todayIso, null)
+      ? buildDatePanelHtml('qc-date', draft.date, state.todayIso)
       : '';
     return `<button class="mini-when-row" type="button" data-qc-action="time">
       <span class="mini-when-main">${escapeHtml(dateLabel)} · 无时间</span>` +
       '<span class="mini-dur">仅待办</span>' +
     `</button>
-    ${buildDateChipsHtml(draft, state.todayIso)}
+    ${buildDateChipsHtml(draft, state.todayIso, card.calendarOpen)}
     ${cal}`;
   }
   const parts = formatWhenRowParts(draft, state.todayIso);
   const cal = card.calendarOpen
-    ? buildDatePanelHtml('qc-date', draft.date, state.todayIso, null)
+    ? buildDatePanelHtml('qc-date', draft.date, state.todayIso)
     : '';
-  const durIcon = draft.route === 'event' ? CARET_DOWN_ICON : '';
-  return `<button class="mini-when-row" type="button" data-qc-action="time">
-      <span class="mini-when-main" data-qc-when-main>${parts.mainHtml}</span>` +
-      `<span class="mini-dur"><span data-qc-when-dur>${parts.durText}</span>` +
-      `${durIcon}</span>
-    </button>
+  const showDur = draft.route === 'event' && !draft.allDay;
+  const durIcon = showDur ? CARET_DOWN_ICON : '';
+  const durBtn = draft.route === 'event' && !draft.allDay
+    ? '<button class="mini-dur" type="button" data-qc-action="cycle-dur" ' +
+      `aria-label="切换时长，当前 ${parts.durText}">${parts.durText}${durIcon}</button>`
+    : `<span class="mini-dur">${parts.durText}</span>`;
+  return `<div class="mini-when-line">
+      <button class="mini-when-row" type="button" data-qc-action="time">
+        <span class="mini-when-main" data-qc-when-main>${parts.mainHtml}</span>
+      </button>
+      ${buildAllDayToggleHtml(draft)}
+      ${durBtn}
+    </div>
     ${buildTimePanelSectionHtml(card)}
-    ${buildDateChipsHtml(draft, state.todayIso)}
+    ${buildDateChipsHtml(draft, state.todayIso, card.calendarOpen)}
     ${cal}`;
 }
 
@@ -208,15 +247,27 @@ export function buildQuickCardHtml(ui) {
   const lockRoute = card.kind === 'event' && Boolean(card.editId);
   const routeDis = lockRoute ? 'disabled' : '';
   const routeIcon = lockRoute ? '' : CARET_DOWN_ICON;
+  const placeholder = card.kind === 'event'
+    ? '日程标题，如产品评审'
+    : '待办内容，支持 #标签';
+  const clearTitle = card.draft.title
+    ? '<button class="icon-btn qc-clear-title" type="button" ' +
+      `aria-label="清空标题" data-qc-action="clear-title">${CLOSE_ICON}</button>`
+    : '';
+  const saveMore = !card.editId
+    ? '<button class="cmd-quiet outlined" type="button" ' +
+      'data-qc-action="save-more">保存并再建</button>'
+    : '';
   return `<span class="origin-hint" aria-hidden="true"></span>
     <div class="mini-head">
-      <span class="sheet-title">${resolveCardTitle(card)}</span>
+      <h2 class="sheet-title">${resolveCardTitle(card)}</h2>
       <button class="cmd-primary mini qc-save" type="submit" ${dis}>保存</button>
     </div>
     <div class="mini-title-row">
-      <input id="qc-title" name="title" placeholder="要做什么？" required
-        aria-label="标题" value="${escapeHtml(card.draft.title)}"
+      <input id="qc-title" name="title" placeholder="${placeholder}" required
+        maxlength="200" aria-label="标题" value="${escapeHtml(card.draft.title)}"
         autocomplete="off">
+      ${clearTitle}
       <button class="route-tag-btn ${card.draft.route === '@me' ? 'me' : ''}"
         type="button" data-qc-action="route" ${routeDis}
         aria-expanded="${Boolean(card.routeMenuOpen)}"
@@ -228,6 +279,7 @@ export function buildQuickCardHtml(ui) {
     <div class="qc-bottom-bar">
       <button class="cmd-quiet outlined qc-cancel" type="button"
         data-qc-action="close">取消</button>
+      ${saveMore}
       <button class="cmd-primary mini qc-save" type="submit" ${dis}>保存</button>
     </div>`;
 }

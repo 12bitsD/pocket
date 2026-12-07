@@ -2,90 +2,86 @@ import {
   addDaysIso,
   escapeHtml,
   formatChineseDate,
-  formatCountdownText,
-  formatDurationLabel,
-  localDateTimeMs
+  localDateTimeMs,
+  pad2,
+  toMinutes
 } from '../domain/date-time.js';
-import { todoAppliesOnDate, todoTimeSortKey } from '../domain/todo-model.js';
+import {
+  isLocalSessionState,
+  isRecurringTodo,
+  isTodoActive,
+  isTodoRetreated,
+  todoAppliesOnDate,
+  todoTimeSortKey
+} from '../domain/todo-model.js';
 import { buildAppUpdateBannerHtml } from '../native/update-bridge.js';
-import { PLUS_ICON } from './icons.js';
+import {
+  buildHeroSlotHtml,
+  itemTitle,
+  occurrenceKey,
+  resolveHeroSlot
+} from './agenda-hero.js';
+import { expandMasterEvents } from '../domain/calendar-model.js';
+import { CHECK_ICON } from './icons.js';
+import { CHEVRON_LEFT_SVG, CHEVRON_RIGHT_SVG } from './underlay.js';
 import { buildItemDetailHtml } from './item-detail.js';
+import { buildPermissionAlertHtml } from './settings-device.js';
+import {
+  describeSnapshotFreshness,
+  isItemQueued
+} from './sync-honesty.js';
 
-function resolveHeroState(next, nowMs) {
-  const startMs = localDateTimeMs(next.instance_date, next.start_hhmm);
-  const endMs = localDateTimeMs(next.instance_date, next.end_hhmm);
-  if (startMs > nowMs) {
-    const head = `<b>${formatCountdownText(startMs - nowMs)}</b> 后开始`;
-    return { dotCls: 'mark', head, pct: null };
+function buildTimeCell(leftLabel, timeText) {
+  if (!leftLabel) {
+    return `<span class="row-time">${escapeHtml(timeText)}</span>`;
   }
-  if (endMs >= nowMs) {
-    const span = Math.max(1, endMs - startMs);
-    const pct = Math.min(100, Math.max(0, ((nowMs - startMs) / span) * 100));
-    return {
-      dotCls: 'mark',
-      head: `进行中 · 还剩 ${formatCountdownText(endMs - nowMs)}`,
-      pct: Math.round(pct)
-    };
-  }
-  return { dotCls: 'off', head: '今日日程已全部结束', pct: null };
+  return `<span class="row-time"><span class="row-day-tag">` +
+    `${escapeHtml(leftLabel)}</span><small>${escapeHtml(timeText)}</small></span>`;
 }
 
-function occurrenceKey(ev) {
-  return `event:${ev.event_id}@${ev.instance_date}`;
-}
-
-function buildHeroProgressHtml(pct) {
-  if (pct === null) {
-    return '';
+function describeEventRowAria(ev, past, leftLabel) {
+  const rawTitle = itemTitle(ev.title, '（无标题日程）');
+  let stateHint = '';
+  if (past) {
+    stateHint = '，已结束';
+  } else if (ev.reminder_policy === 'alarm') {
+    stateHint = '，响铃提醒';
   }
-  return '<div class="progress-track" role="progressbar" ' +
-    'aria-label="日程进行进度" aria-valuemin="0" aria-valuemax="100" ' +
-    `aria-valuenow="${pct}"><div class="progress-fill" ` +
-    `style="transform:scaleX(${(pct / 100).toFixed(3)})"></div></div>`;
+  const dayPrefix = leftLabel ? `${leftLabel} ` : '';
+  return escapeHtml(
+    `${dayPrefix}${ev.start_hhmm}–${ev.end_hhmm} ${rawTitle}${stateHint}`
+  );
 }
 
-function buildAgendaHeroHtml(next, nowMs, ctx) {
-  const { dotCls, head, pct } = resolveHeroState(next, nowMs);
-  const id = escapeHtml(next.event_id);
-  const occId = `${id}@${next.instance_date}`;
-  const span = `${escapeHtml(next.start_hhmm)} – ${escapeHtml(next.end_hhmm)}`;
-  const expanded = ctx.expandedKey === occurrenceKey(next);
-  const detail = expanded
-    ? buildItemDetailHtml('event', next, ctx.state, ctx.ui)
-    : '';
-  return `<article class="hero" data-item-key="${occurrenceKey(next)}">
-    <button class="hero-main-btn" type="button" aria-expanded="${expanded}"
-      data-toggle-item="event" data-item-id="${occId}">
-      <div class="hero-kicker">
-        <span class="t-minus"><i class="dot ${dotCls}"></i>${head}</span>
-        <span class="hero-end">` +
-      `${formatDurationLabel(next.start_hhmm, next.end_hhmm)}</span>
-      </div>
-      <span class="hero-range">${span}</span>
-      <span class="hero-event-title">${escapeHtml(next.title)}</span>
-      ${buildHeroProgressHtml(pct)}
-    </button>
-    ${detail}
-  </article>`;
+export function isAgendaEventPast(ev, nowMs, todayIso) {
+  if (todayIso && ev.instance_date !== todayIso) {
+    return false;
+  }
+  return !ev.all_day &&
+    localDateTimeMs(ev.instance_date, ev.end_hhmm) < nowMs;
 }
 
 function buildEventRowHtml(ev, { nowMs, ctx, leftLabel }) {
-  const past = localDateTimeMs(ev.instance_date, ev.end_hhmm) < nowMs;
+  const past = isAgendaEventPast(ev, nowMs, ctx?.state?.todayIso);
   const occId = `${escapeHtml(ev.event_id)}@${ev.instance_date}`;
   const cls = past ? 'row ultra past' : 'row ultra';
-  const dotCls = ev.reminder_policy === 'alarm' ? 'alarm' : '';
+  const dotCls = !past && ev.reminder_policy === 'alarm' ? 'alarm' : '';
+  const title = escapeHtml(itemTitle(ev.title, '（无标题日程）'));
+  const aria = describeEventRowAria(ev, past, leftLabel);
+  const timeText = ev.all_day ? '全天' : ev.start_hhmm;
   const expanded = ctx.expandedKey === occurrenceKey(ev);
   const detail = expanded
     ? buildItemDetailHtml('event', ev, ctx.state, ctx.ui)
     : '';
-  const timeCell = leftLabel
-    ? `<span class="row-time">${leftLabel}<small>${escapeHtml(ev.start_hhmm)}</small></span>`
-    : `<span class="row-time">${escapeHtml(ev.start_hhmm)}</span>`;
-  return `<article class="${cls}">
+  const rowCls = expanded ? `${cls} is-expanded` : cls;
+  const queued = isItemQueued(ctx.state, 'event', ev.event_id)
+    ? '<span class="todo-mini-badge queued">待同步</span>'
+    : '';
+  return `<article class="${rowCls}" data-item-key="event:${occId}">
     <button class="row-ultra-btn" type="button" aria-expanded="${expanded}"
-      data-toggle-item="event" data-item-id="${occId}">
-      ${timeCell}
-      <span class="row-title">${escapeHtml(ev.title)}</span>
+      aria-label="${aria}" data-toggle-item="event" data-item-id="${occId}">
+      ${buildTimeCell(leftLabel, timeText)}
+      <span class="row-title">${title}${queued}</span>
       <i class="state-dot ${dotCls}" aria-hidden="true"></i>
     </button>
     ${detail}
@@ -93,45 +89,87 @@ function buildEventRowHtml(ev, { nowMs, ctx, leftLabel }) {
 }
 
 function resolveTodoDotCls(todo) {
+  if (!isTodoActive(todo) || isTodoRetreated(todo)) {
+    return '';
+  }
   if (todo.assignee === '@me' || todo.last_delivery_status === 'FAILED' ||
       todo.last_delivery_status === 'EXPIRED') {
     return 'alarm';
   }
-  if (todo.last_delivery_status === 'COMPLETED') {
-    return 'ok';
+  return todo.last_delivery_status === 'COMPLETED' ? 'ok' : '';
+}
+
+function buildAgendaTodoCheckHtml(todo, state) {
+  if (isRecurringTodo(todo)) {
+    return '';
   }
-  return '';
+  const blocked = Boolean(todo.locked) && !isLocalSessionState(state);
+  const id = escapeHtml(todo.todo_id);
+  const label = escapeHtml(itemTitle(todo.text, '（无标题待办）'));
+  return '<button class="todo-check agenda-check" type="button" ' +
+    `${blocked ? 'disabled' : ''} aria-label="完成 ${label}" ` +
+    `aria-pressed="${Boolean(todo.done)}" data-toggle-todo="${id}">` +
+    `${todo.done ? CHECK_ICON : ''}</button>`;
+}
+
+function isAgendaTodoPast(todo, nowMs, iso) {
+  if (!isTodoActive(todo) || isTodoRetreated(todo)) {
+    return true;
+  }
+  const timed = todo.assignee !== 'none' && Boolean(todo.time_hhmm);
+  return timed && localDateTimeMs(iso, todo.time_hhmm) < nowMs;
+}
+
+function describeTodoRowAria(todo, timeText, leftLabel) {
+  const raw = itemTitle(todo.text, '（无标题待办）');
+  let stateHint = '';
+  if (todo.done) {
+    stateHint = '，已完成';
+  } else if (todo.assignee === '@me') {
+    stateHint = '，手机响铃';
+  }
+  return escapeHtml(`${leftLabel ? `${leftLabel} ` : ''}${timeText} ${raw}${stateHint}`);
 }
 
 function buildTodoAgendaRowHtml(todo, { nowMs, ctx, iso, leftLabel }) {
+  const past = isAgendaTodoPast(todo, nowMs, iso);
   const timed = todo.assignee !== 'none' && Boolean(todo.time_hhmm);
-  const past = timed && localDateTimeMs(iso, todo.time_hhmm) < nowMs;
   const dotCls = resolveTodoDotCls(todo);
   const timeText = timed ? todo.time_hhmm : '待办';
   const id = escapeHtml(todo.todo_id);
+  const aria = describeTodoRowAria(todo, timeText, leftLabel);
+  const check = buildAgendaTodoCheckHtml(todo, ctx.state);
   const expanded = ctx.expandedKey === `todo:${todo.todo_id}`;
   const detail = expanded
     ? '<div class="todo-detail-cell">' +
       `${buildItemDetailHtml('todo', todo, ctx.state, ctx.ui)}</div>`
     : '';
-  const timeCell = leftLabel
-    ? `<span class="row-time">${leftLabel}<small>` +
-      `${escapeHtml(timeText)}</small></span>`
-    : `<span class="row-time">${escapeHtml(timeText)}</span>`;
-  return `<article class="${past ? 'row ultra past' : 'row ultra'}">
-    <button class="row-ultra-btn" type="button" aria-expanded="${expanded}"
-      data-toggle-item="todo" data-item-id="${id}">
-      ${timeCell}
-      <span class="row-title">${escapeHtml(todo.text)}</span>
-      <i class="state-dot ${dotCls}" aria-hidden="true"></i>
-    </button>
+  const rowCls = past ? 'row ultra past' : 'row ultra';
+  return `<article class="${rowCls}" data-item-key="todo:${id}">
+    <div class="row-ultra-wrap ${check ? 'has-check' : ''}">
+      ${check}
+      <button class="row-ultra-btn" type="button" aria-expanded="${expanded}"
+        aria-label="${aria}" data-toggle-item="todo" data-item-id="${id}">
+        ${buildTimeCell(leftLabel, timeText)}
+        <span class="row-title">${escapeHtml(itemTitle(todo.text, '（无标题待办）'))}</span>
+        <i class="state-dot ${dotCls}" aria-hidden="true"></i>
+      </button>
+    </div>
     ${detail}
   </article>`;
 }
 
+function appliesOnAgendaDate(todo, iso, todayIso) {
+  if (todoAppliesOnDate(todo, iso)) {
+    return true;
+  }
+  return iso === todayIso && Boolean(todo.done) &&
+    !isRecurringTodo(todo) && todo.once_date === iso;
+}
+
 function todosOnDate(state, iso) {
   return (state.todos || [])
-    .filter((todo) => todoAppliesOnDate(todo, iso))
+    .filter((todo) => appliesOnAgendaDate(todo, iso, state.todayIso))
     .sort((a, b) => todoTimeSortKey(a).localeCompare(todoTimeSortKey(b)));
 }
 
@@ -139,13 +177,66 @@ function dayItemSortKey(item) {
   return item.todo_id ? todoTimeSortKey(item) : item.start_hhmm;
 }
 
+function itemEndMins(item) {
+  if (item.todo_id) {
+    return item.time_hhmm ? toMinutes(item.time_hhmm) + 15 : 0;
+  }
+  return item.all_day ? 0 : toMinutes(item.end_hhmm);
+}
+
+function itemStartMins(item) {
+  if (item.todo_id) {
+    return item.time_hhmm ? toMinutes(item.time_hhmm) : 9999;
+  }
+  return item.all_day ? -1 : toMinutes(item.start_hhmm);
+}
+
+function formatGapLabel(gap) {
+  if (gap % 60 === 0) {
+    return `${gap / 60}h`;
+  }
+  return `${Math.floor(gap / 60)}h ${gap % 60}m`;
+}
+
+function buildGapRowHtml(prev, cur, leftLabel) {
+  if (leftLabel || !prev || prev.all_day || cur.all_day) {
+    return '';
+  }
+  const gap = itemStartMins(cur) - itemEndMins(prev);
+  if (gap < 90 || gap > 1200) {
+    return '';
+  }
+  return `<div class="row-gap" aria-hidden="true">空档 ${formatGapLabel(gap)}</div>`;
+}
+
+function buildNowLineHtml(prev, cur, renderCtx) {
+  const todayIso = renderCtx.ctx?.state?.todayIso;
+  if (renderCtx.leftLabel || renderCtx.iso !== todayIso) {
+    return '';
+  }
+  const now = new Date(renderCtx.nowMs);
+  const mins = now.getHours() * 60 + now.getMinutes();
+  const afterPrev = !prev || itemEndMins(prev) <= mins;
+  const beforeCur = cur && itemStartMins(cur) > mins;
+  if (!afterPrev || !beforeCur) {
+    return '';
+  }
+  const hhmm = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
+  return `<div class="now-line" aria-label="当前时间 ${hhmm}">` +
+    `<span>now ${hhmm}</span></div>`;
+}
+
 export function buildDayItemRowsHtml(items, renderCtx) {
-  return [...items]
-    .sort((a, b) => dayItemSortKey(a).localeCompare(dayItemSortKey(b)))
-    .map((item) => item.todo_id
+  const sorted = [...items]
+    .sort((a, b) => dayItemSortKey(a).localeCompare(dayItemSortKey(b)));
+  return sorted.map((item, idx) => {
+    const prev = sorted[idx - 1] || null;
+    const row = item.todo_id
       ? buildTodoAgendaRowHtml(item, renderCtx)
-      : buildEventRowHtml(item, renderCtx))
-    .join('');
+      : buildEventRowHtml(item, renderCtx);
+    const gap = buildGapRowHtml(prev, item, renderCtx.leftLabel);
+    return `${gap}${buildNowLineHtml(prev, item, renderCtx)}${row}`;
+  }).join('');
 }
 
 function buildMergedDayRowsHtml(events, todos, renderCtx) {
@@ -175,35 +266,84 @@ function buildTomorrowSectionHtml(state, now, ctx) {
     `<div class="rows">${rows}${more}</div>`;
 }
 
+function hasMeTodoAlarm(state) {
+  return (state.todos || []).some(
+    (t) => t.assignee === '@me' && isTodoActive(t)
+  );
+}
+
+function hasActiveMeAlarm(state) {
+  const evAlarm = (state.todayEvents || []).some(
+    (ev) => ev.reminder_policy === 'alarm'
+  );
+  return hasMeTodoAlarm(state) || evAlarm;
+}
+
+function buildHeroBoundaryHtml(merged, next, renderCtx) {
+  if (!next || next.all_day) {
+    return '';
+  }
+  const startMs = localDateTimeMs(next.instance_date, next.start_hhmm);
+  if (startMs <= renderCtx.nowMs) {
+    return '';
+  }
+  const prev = merged.at(-1) || null;
+  const gap = buildGapRowHtml(prev, next, renderCtx.leftLabel);
+  return `${buildNowLineHtml(prev, next, renderCtx)}${gap}`;
+}
+
+function buildShiftedDayHtml(state, offset, now, ctx) {
+  const iso = addDaysIso(state.todayIso, offset);
+  const dayNames = { '-1': '昨天', '1': '明天' };
+  const label = dayNames[String(offset)] || '日程';
+  const events = expandMasterEvents(state.masterEvents || [], iso, iso);
+  const rows = buildMergedDayRowsHtml(events, todosOnDate(state, iso), {
+    nowMs: now, ctx, iso, leftLabel: ''
+  });
+  const empty = rows ? '' : '<div class="empty unboxed">这一天暂无安排</div>';
+  return `<div class="foreground-stack shifted-day">
+    <div class="col-head shifted-head">
+      <span>${label} · ${formatChineseDate(iso)}</span>
+      <button class="ghost-chip" type="button" data-agenda-shift="reset">回到今天</button>
+    </div>
+    <div class="rows">${rows}${empty}</div>
+    <div class="shift-nav">
+      <button class="cmd-quiet outlined with-icon" type="button" data-agenda-shift="-1">${CHEVRON_LEFT_SVG}<span>前一天</span></button>
+      <button class="cmd-quiet outlined with-icon" type="button" data-agenda-shift="1"><span>后一天</span>${CHEVRON_RIGHT_SVG}</button>
+    </div>
+  </div>`;
+}
+
+function buildAgendaOfflineBanner(state) {
+  const text = describeSnapshotFreshness(state);
+  return text ? `<div class="offline-banner" role="status">${text}</div>` : '';
+}
+
 export function renderAgendaView(state, nowMs, expandedKey, ui) {
   const now = nowMs ?? Date.now();
   const ctx = { state, expandedKey, ui };
-  const todayList = state.todayEvents;
-  const next = todayList.find(
-    (ev) => localDateTimeMs(ev.instance_date, ev.end_hhmm) >= now
-  ) || todayList.at(-1) || null;
-  const others = next
-    ? todayList.filter((ev) => ev.event_id !== next.event_id)
-    : [];
-  const hero = next
-    ? buildAgendaHeroHtml(next, now, ctx)
-    : `<div class="empty unboxed">今天（${formatChineseDate(state.todayIso)}）暂无日程<br>` +
-      '<button class="cmd-quiet outlined with-icon" type="button" ' +
-      `data-open-event>${PLUS_ICON} 新建今日日程</button></div>`;
+  if (ui?.agendaDayOffset) {
+    return buildShiftedDayHtml(state, ui.agendaDayOffset, now, ctx);
+  }
+  const slot = resolveHeroSlot(state.todayEvents, now);
   const todayTodos = todosOnDate(state, state.todayIso);
-  const rows = buildMergedDayRowsHtml(
-    others,
-    todayTodos,
-    { nowMs: now, ctx, iso: state.todayIso, leftLabel: '' }
+  const renderCtx = { nowMs: now, ctx, iso: state.todayIso, leftLabel: '' };
+  const merged = [...slot.others, ...todayTodos].sort(
+    (a, b) => dayItemSortKey(a).localeCompare(dayItemSortKey(b))
   );
-  const emptyRest = next || todayTodos.length > 0
+  const rows = buildMergedDayRowsHtml(slot.others, todayTodos, renderCtx);
+  const boundary = buildHeroBoundaryHtml(merged, slot.next, renderCtx);
+  const hasRows = slot.next || todayTodos.length > 0;
+  const emptyRest = !slot.allEnded && hasRows
     ? '<div class="row compact"><span class="row-meta">今日无其他安排</span></div>'
     : '';
   return `<div class="foreground-stack">
     ${buildAppUpdateBannerHtml(state)}
-    ${hero}
+    ${buildAgendaOfflineBanner(state)}
+    ${hasActiveMeAlarm(state) ? buildPermissionAlertHtml(state.nativePermissions) : ''}
+    ${buildHeroSlotHtml(state, slot, now, ctx)}
     <div class="col-head"><span>今日 · ${formatChineseDate(state.todayIso)}</span></div>
-    <div class="rows">${rows || emptyRest}</div>
+    <div class="rows">${rows || emptyRest}${boundary}</div>
     ${buildTomorrowSectionHtml(state, now, ctx)}
   </div>`;
 }
