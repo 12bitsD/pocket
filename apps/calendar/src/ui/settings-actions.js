@@ -119,6 +119,12 @@ export const SETTINGS_CLICK_HANDLERS = [
   ['[data-perm-test-ring]', (ui, btn) => runSafely(
     ui, ui.store.triggerTestAlarm(), '已触发测试响铃', { trigger: btn }
   )],
+  ['[data-perm-test-lockscreen]', (ui, btn) => runSafely(
+    ui,
+    ui.store.triggerTestAlarm(10),
+    '已预约 10 秒后响铃，请按电源键锁屏验证',
+    { trigger: btn }
+  )],
   ['[data-perm-test-fluid]', (ui, btn) => runSafely(
     ui, ui.store.toggleFluidPreview(), '', {
       trigger: btn,

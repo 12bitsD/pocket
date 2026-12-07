@@ -35,6 +35,7 @@ import {
   dispatchOrQueueAlarmReceipt,
   reapplyOfflineOverlay
 } from './offline-flush.js';
+import { dropQueuedItemAction } from './offline-queue.js';
 import {
   bindRuntimePowerListeners,
   createPersistenceScheduler,
@@ -161,6 +162,7 @@ const BOUND_ACTIONS = Object.freeze({
   saveAgent: saveAgentAction,
   revokeAgent: revokeAgentAction,
   sendAlarmReceipt: dispatchOrQueueAlarmReceipt,
+  dropQueuedItem: dropQueuedItemAction,
   refreshAdminSnapshot: refreshAdminLists,
   refreshIntegrations: refreshIntegrationsAction,
   configureFeishu: configureFeishuAction,
@@ -195,7 +197,7 @@ function buildNativeBridgeActions(ctx) {
     },
     openNativePermission: (target) => ctx.alarmBridge.openPermission(target),
     drainNativeRingingEvents: () => ctx.alarmBridge.drainRingingEvents(),
-    triggerTestAlarm: () => ctx.alarmBridge.testRing(),
+    triggerTestAlarm: (delaySeconds) => ctx.alarmBridge.testRing(delaySeconds),
     toggleFluidPreview: () => ctx.surfaceBridge.togglePreview(),
     requestPinWidget: () => ctx.surfaceBridge.requestPinWidget()
   };

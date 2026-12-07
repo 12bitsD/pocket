@@ -104,6 +104,9 @@ function buildPreviewActionsHtml(previewEndMs, nowMs) {
     <button class="cmd-quiet outlined mini" type="button"
       data-perm-test-ring>测试响铃</button>
     <button class="cmd-quiet outlined mini" type="button"
+      aria-label="10 秒后触发锁屏响铃测试"
+      data-perm-test-lockscreen>锁屏测试 · 10s</button>
+    <button class="cmd-quiet outlined mini" type="button"
       aria-label="${fluidAria}" data-perm-test-fluid>${fluidLabel}</button>
     <button class="cmd-quiet mini" type="button"
       aria-label="重新自检设备响铃权限" data-perm-refresh>重新自检</button>
@@ -195,11 +198,20 @@ export function buildAgentsSectionHtml(state, canAdmin) {
   return `<div class="rows">${rows}</div>`;
 }
 
+export function maskNamespace(raw) {
+  const ns = String(raw || '').trim();
+  if (!ns) {
+    return '(未设置)';
+  }
+  return `${ns.slice(0, 2)}***`;
+}
+
 export function buildDiagnosticsText(state, version) {
+  const ns = maskNamespace(state.namespace);
   return [
     `Pocket Calendar v${version}`,
     `模式: ${state.mode} · 状态: ${state.connectionStatus}`,
-    `服务: ${formatEndpointHost(state.baseUrl)} · 命名空间: ${state.namespace}`,
+    `服务: ${formatEndpointHost(state.baseUrl)} · 命名空间: ${ns}`,
     `待同步: ${state.offlineQueue?.mutations?.length || 0}`,
     `日程: ${state.masterEvents.length} · 待办: ${state.todos.length}`
   ].join('\n');

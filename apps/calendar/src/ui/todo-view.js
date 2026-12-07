@@ -1,4 +1,4 @@
-import { escapeHtml } from '../domain/date-time.js';
+import { addDaysIso, escapeHtml } from '../domain/date-time.js';
 import {
   isAgentAssignee,
   isLocalSessionState,
@@ -14,6 +14,7 @@ import {
   CARET_UP_ICON,
   CHECK_ICON,
   CHEVRON_RIGHT_ICON,
+  CLOSE_ICON,
   LOCK_ICON
 } from './icons.js';
 import { buildItemDetailHtml } from './item-detail.js';
@@ -32,8 +33,8 @@ function buildTodoLeftControl(item, lockedBlocked) {
   const label = escapeHtml(item.text);
   if (isRecurringTodo(item)) {
     const cls = item.enabled ? 'switch-thin' : 'switch-thin off';
-    return `<button class="${cls}" type="button" ${disAttr} ` +
-      `aria-label="启停${label}" aria-pressed="${Boolean(item.enabled)}" ` +
+    return `<button class="${cls}" type="button" ${disAttr} role="switch" ` +
+      `aria-label="启停${label}" aria-checked="${Boolean(item.enabled)}" ` +
       `data-switch-todo="${id}"></button>`;
   }
   const mark = item.done ? CHECK_ICON : '';
@@ -42,19 +43,35 @@ function buildTodoLeftControl(item, lockedBlocked) {
     `data-toggle-todo="${id}">${mark}</button>`;
 }
 
-function buildTodoTimeHtml(item) {
+function formatTodoDayPrefix(iso, todayIso) {
+  if (!iso || iso === todayIso) {
+    return '';
+  }
+  if (iso === addDaysIso(todayIso, 1)) {
+    return '明天 ';
+  }
+  const [, m, d] = iso.split('-').map(Number);
+  return `${m}月${d}日 `;
+}
+
+function buildTodoTimeHtml(item, todayIso) {
   if (item.assignee !== 'none' && item.time_hhmm) {
     const cls = item.assignee === '@me' ? 'alarm' : '';
+    const day = item.schedule_kind === 'once'
+      ? formatTodoDayPrefix(item.once_date, todayIso)
+      : '';
     return `<span class="todo-time ${cls}">` +
-      `${escapeHtml(item.time_hhmm)}</span>`;
+      `${escapeHtml(day)}${escapeHtml(item.time_hhmm)}</span>`;
   }
   if (item.assignee === 'none' && item.once_date) {
-    return `<span class="todo-time">截止 ${escapeHtml(item.once_date.slice(5))}</span>`;
+    const prefix = formatTodoDayPrefix(item.once_date, '').trim() ||
+      item.once_date;
+    return `<span class="todo-time">截止 ${escapeHtml(prefix)}</span>`;
   }
   return '';
 }
 
-function buildTodoRightMeta(item) {
+function buildTodoRightMeta(item, todayIso) {
   let dotCls = '';
   const failed = item.last_delivery_status === 'FAILED' ||
     item.last_delivery_status === 'EXPIRED';
@@ -63,7 +80,7 @@ function buildTodoRightMeta(item) {
   } else if (item.last_delivery_status === 'COMPLETED') {
     dotCls = 'ok';
   }
-  return `<span class="todo-tail">${buildTodoTimeHtml(item)}` +
+  return `<span class="todo-tail">${buildTodoTimeHtml(item, todayIso)}` +
     `<i class="state-dot ${dotCls}" aria-hidden="true"></i></span>`;
 }
 
@@ -108,7 +125,7 @@ function buildTodoRowHtml(item, ctx) {
       <span class="todo-title">${escapeHtml(item.text)}` +
       `${buildTodoTitleBadges(item, ctx.state)}</span>
     </button>
-    ${buildTodoRightMeta(item)}
+    ${buildTodoRightMeta(item, ctx.state.todayIso)}
     ${detail}
   </article>`;
 }
@@ -132,7 +149,7 @@ function buildTagFilterBarHtml(todos, activeFilter) {
     const safe = escapeHtml(tag);
     const isOn = activeFilter === tag;
     const target = isOn ? '' : safe;
-    const suffix = isOn ? ' ✕' : '';
+    const suffix = isOn ? ` ${CLOSE_ICON}` : '';
     const aria = isOn ? 'aria-label="清除筛选" ' : '';
     pills.push(
       `<button class="route-pill" type="button" ${aria}data-filter-tag="${target}" ` +

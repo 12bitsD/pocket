@@ -63,9 +63,17 @@ export function isItemQueued(state, kind, id) {
 
 export function buildPendingQueueDialogHtml(state) {
   const info = describeQueuedMutations(state);
-  const rows = info.lines.map((line) => (
-    `<li class="pending-item">${escapeHtml(line)}</li>`
+  const mutations = state.offlineQueue?.mutations || [];
+  const rows = mutations.map((entry) => {
+    const key = `${entry.entityType}:${entry.entityId}`;
+    return `<li class="pending-item"><span>${escapeHtml(describeMutationLine(entry))}</span>` +
+      `<button class="cmd-quiet mini danger" type="button" ` +
+      `data-drop-queued="${escapeHtml(key)}" ` +
+      `aria-label="移除此项待同步更改">移除</button></li>`;
+  }).join('');
+  const receiptRows = (state.offlineQueue?.receipts || []).map((r) => (
+    `<li class="pending-item"><span>上报响铃回执（${escapeHtml(r.status || '已处理')}）</span></li>`
   )).join('');
   return `<p class="row-meta">恢复联网后将自动按序重放 ${info.count} 项更改：</p>` +
-    `<ul class="pending-list">${rows}</ul>`;
+    `<ul class="pending-list">${rows}${receiptRows}</ul>`;
 }
