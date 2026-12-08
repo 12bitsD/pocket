@@ -29,10 +29,13 @@ export function renderSearchResults(store) {
   const rows = matches
     .map((n, i) => {
       const cls = i === idx ? ' is-active' : '';
+      const kind = n.kind === 'record' ? '日常' : (n.collection || 'Paper');
+      const sub = n.summary || n.excerpt || '';
       return (
         `<button type="button" class="cmd-row${cls}" data-open-note="${escapeHtml(n.note_id)}">` +
-        `<span class="cmd-kind">${n.kind === 'record' ? 'REC' : 'DOC'}</span>` +
-        `<span>${escapeHtml(n.title)}</span></button>`
+        `<span class="cmd-kind">${escapeHtml(kind)}</span>` +
+        `<span class="cmd-row-text"><strong>${escapeHtml(n.title)}</strong>` +
+        `${sub ? `<small>${escapeHtml(sub).slice(0, 64)}</small>` : ''}</span></button>`
       );
     })
     .join('');

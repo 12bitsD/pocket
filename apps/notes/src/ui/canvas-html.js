@@ -145,7 +145,7 @@ export function renderHtmlCanvasBlock(blk, { isRaw, isFull }) {
 <figure class="blk-canvas-card width-${width}${isFull ? ' is-fullscreen' : ''}" data-block-id="${bid}">
   <div class="canvas-bar no-print">
     <span class="canvas-title">${escapeHtml(title)}</span>
-    <span class="canvas-meta">HTML SANDBOX · ${escapeHtml(width.toUpperCase())}</span>
+    <span class="canvas-meta">沙箱画板</span>
     <div class="canvas-actions">
       <button type="button" class="mini-btn" data-toggle-isolated="${bid}" aria-pressed="${isolated}">${isolated ? '独立配色' : '跟随纸墨'}</button>
       <button type="button" class="mini-btn" data-cycle-width="${bid}">画幅</button>

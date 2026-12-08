@@ -6,6 +6,7 @@ import {
   insertParagraphAfter
 } from './block-caret.js';
 import { splitListBlock } from './list-editing.js';
+import { pasteProseBlocks } from './paste-blocks.js';
 
 export { autoResizeTextarea, focusBlockAt, insertParagraphAfter };
 
@@ -77,6 +78,16 @@ function focusNeighborOrNew(store, noteId, blocks, prev) {
   }
 }
 
+function mergeIntoPrevProse(ctx) {
+  const prevText = blockRaw(ctx.prev);
+  const seam = prevText.length;
+  ctx.store.updateBlockByNote(
+    ctx.noteId, ctx.prev.id, { text: prevText + ctx.text }, '合并段落'
+  );
+  ctx.store.removeEmptyBlock(ctx.noteId, ctx.blk.id, '合并段落');
+  focusBlockAt(ctx.store, ctx.prev.id, seam);
+}
+
 function handleBackspaceAtStart(store, ta, noteId) {
   const note = store.noteById(noteId);
   const { blocks, idx, blk } = findBlock(note, ta.dataset.editBlock);
@@ -84,6 +95,9 @@ function handleBackspaceAtStart(store, ta, noteId) {
     return false;
   }
   const prev = blocks[idx - 1];
+  if (!ta.value && blocks.length <= 1) {
+    return true;
+  }
   if (!ta.value) {
     store.removeEmptyBlock(noteId, blk.id);
     focusNeighborOrNew(store, noteId, note.blocks, prev);
@@ -91,6 +105,10 @@ function handleBackspaceAtStart(store, ta, noteId) {
   }
   if (prev?.kind === 'divider') {
     store.removeEmptyBlock(noteId, prev.id, '删除分割线');
+    return true;
+  }
+  if (prev && PROSE_KINDS.has(prev.kind) && PROSE_KINDS.has(blk.kind)) {
+    mergeIntoPrevProse({ store, noteId, blk, prev, text: ta.value });
     return true;
   }
   return false;
@@ -123,6 +141,30 @@ export class EditorTypingController {
       globalThis.clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
+  }
+
+  toggleInlineMark(ta, mark) {
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const sel = ta.value.slice(start, end);
+    const wrapped = sel ? `${mark}${sel}${mark}` : `${mark}${mark}`;
+    ta.value = ta.value.slice(0, start) + wrapped + ta.value.slice(end);
+    const caret = sel ? end + mark.length * 2 : start + mark.length;
+    ta.setSelectionRange(sel ? start + mark.length : caret, caret);
+    this.onInput(ta);
+  }
+
+  handlePaste(ta, plain) {
+    const noteId = ta.dataset.editNote;
+    const bid = ta.dataset.editBlock;
+    const { blk } = findBlock(this.store.noteById(noteId), bid);
+    const clean = String(plain || '').replace(/\r\n?/g, '\n');
+    const ctx = { store: this.store, ta, blk, noteId, clean };
+    const handled = pasteProseBlocks(ctx);
+    if (handled) {
+      this.flushPending();
+    }
+    return handled;
   }
 
   scheduleSave(ta) {
@@ -215,12 +257,28 @@ export class EditorTypingController {
     }
   }
 
+  handleFormatShortcut(ev, ta) {
+    if (!(ev.metaKey || ev.ctrlKey) || ev.altKey) {
+      return false;
+    }
+    const key = ev.key.toLowerCase();
+    if (key !== 'b' && key !== 'i') {
+      return false;
+    }
+    ev.preventDefault();
+    this.toggleInlineMark(ta, key === 'b' ? '**' : '*');
+    return true;
+  }
+
   handleKeydown(ev, ta) {
     if (ev.isComposing || ev.keyCode === 229) {
       return;
     }
     this.composing = false;
     if (this.popover.handleKeydown(ev, ta)) {
+      return;
+    }
+    if (this.handleFormatShortcut(ev, ta)) {
       return;
     }
     const noteId = ta.dataset.editNote;

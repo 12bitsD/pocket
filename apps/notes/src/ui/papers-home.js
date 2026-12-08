@@ -61,10 +61,11 @@ function renderPaperCard(note, todayIso, viewMode) {
   const badge = openProp
     ? '<span class="paper-review-dot" title="有待审提案"></span>'
     : '';
+  const pin = note.pinned ? '<span class="paper-pin">置顶</span>' : '';
   return (
     `<article class="paper-card${viewMode === 'list' ? ' is-list' : ''}">` +
     `<button type="button" class="paper-card-open" data-open-note="${nid}">` +
-    `<div class="paper-card-kicker"><span>${col}</span><span>${date}</span></div>` +
+    `<div class="paper-card-kicker"><span>${pin}${col}</span><span>${date}</span></div>` +
     `<h2 class="paper-card-title">${badge}${escapeHtml(note.title || '无标题 Paper')}</h2>` +
     `<p class="paper-card-excerpt">${escapeHtml(paperExcerpt(note))}</p>` +
     `</button>` +
@@ -74,44 +75,70 @@ function renderPaperCard(note, todayIso, viewMode) {
   );
 }
 
+function renderPapersEmpty(isFiltering) {
+  if (isFiltering) {
+    return (
+      '<div class="papers-empty"><p>没有匹配的 Paper，试试更换关键词或标签。</p>' +
+      '<button type="button" class="mini-btn" data-clear-paper-filter>' +
+      '清除全部筛选</button></div>'
+    );
+  }
+  return (
+    '<div class="papers-empty"><p>这里还没有 Paper，从第一篇研究笔记开始。</p>' +
+    '<button type="button" class="primary-btn" data-new-doc>' +
+    '新建一篇 Paper</button></div>'
+  );
+}
+
+function renderPapersTools(filter) {
+  const clearQuery = filter.query
+    ? '<button type="button" class="icon-btn search-clear" ' +
+      'data-clear-paper-query aria-label="清空搜索">×</button>'
+    : '';
+  const recentSel = filter.sort === 'recent' ? ' selected' : '';
+  const titleSel = filter.sort === 'title' ? ' selected' : '';
+  const listCls = filter.view === 'list' ? IS_ON : '';
+  const gridCls = filter.view !== 'list' ? IS_ON : '';
+  return (
+    `<div class="papers-tools"><label class="papers-search">${ICONS.search}` +
+    `<input type="search" id="papers-filter-input" ` +
+    `placeholder="筛选标题、正文或 #标签…" value="${escapeHtml(filter.query)}" ` +
+    `aria-label="筛选 Papers">${clearQuery}</label>` +
+    `<select class="papers-sort" data-paper-sort aria-label="排序方式">` +
+    `<option value="recent"${recentSel}>最近更新</option>` +
+    `<option value="title"${titleSel}>按标题</option></select>` +
+    `<div class="papers-view-toggle">` +
+    `<button type="button" class="icon-btn${gridCls}" data-paper-view="grid" ` +
+    `aria-label="卡片视图" aria-pressed="${filter.view !== 'list'}">${ICONS.grid}</button>` +
+    `<button type="button" class="icon-btn${listCls}" data-paper-view="list" ` +
+    `aria-label="列表视图" aria-pressed="${filter.view === 'list'}">${ICONS.list}</button>` +
+    `</div></div>`
+  );
+}
+
 export function renderPapersHome(store) {
   const facets = collectPaperFacets(store.state.notes);
   const filter = store.ui.paperFilter;
   const papers = filterPapers(store.state.notes, filter);
   const today = store.state.today || '';
-  const activeFilter = filter.tag || filter.collection;
-  const clearBtn = activeFilter
+  const isFiltering = Boolean(filter.query || filter.tag || filter.collection);
+  const clearBtn = filter.tag || filter.collection
     ? '<button type="button" class="mini-btn" data-clear-paper-filter>清除筛选</button>'
     : '';
   const cards = papers
     .map((n) => renderPaperCard(n, today, filter.view))
     .join('');
-  const empty =
-    '<div class="papers-empty"><p>没有匹配的 Paper。</p>' +
-    '<button type="button" class="mini-btn" data-new-doc>新建一篇 Paper</button></div>';
-  const listCls = filter.view === 'list' ? IS_ON : '';
-  const gridCls = filter.view !== 'list' ? IS_ON : '';
+  const listCls = filter.view === 'list' ? ' is-list' : '';
   return (
     `<section class="papers-home" aria-label="Papers 收集库">` +
     `<div class="papers-hero"><div>` +
     `<h1 class="papers-title">Papers</h1>` +
     `<p class="papers-sub">共 ${facets.total} 篇 · 按合集与标签沉淀你的研究与写作</p>` +
-    `</div><div class="papers-tools">` +
-    `<label class="papers-search">${ICONS.search}` +
-    `<input type="search" id="papers-filter-input" placeholder="筛选标题、正文或 #标签…" ` +
-    `value="${escapeHtml(filter.query)}" aria-label="筛选 Papers"></label>` +
-    `<select class="papers-sort" data-paper-sort aria-label="排序方式">` +
-    `<option value="recent"${filter.sort === 'recent' ? ' selected' : ''}>最近更新</option>` +
-    `<option value="title"${filter.sort === 'title' ? ' selected' : ''}>按标题</option>` +
-    `</select>` +
-    `<div class="papers-view-toggle">` +
-    `<button type="button" class="icon-btn${gridCls}" data-paper-view="grid" aria-label="卡片视图" aria-pressed="${filter.view !== 'list'}">${ICONS.grid}</button>` +
-    `<button type="button" class="icon-btn${listCls}" data-paper-view="list" aria-label="列表视图" aria-pressed="${filter.view === 'list'}">${ICONS.list}</button>` +
-    `</div></div></div>` +
+    `</div>${renderPapersTools(filter)}</div>` +
     `${renderCollectionPills(facets, filter.collection)}` +
     `${renderTagStrip(facets, filter.tag)}` +
     `<div class="papers-result-bar"><span>${papers.length} 篇 Paper</span>${clearBtn}</div>` +
-    `<div class="papers-grid${filter.view === 'list' ? ' is-list' : ''}">${cards || empty}</div>` +
+    `<div class="papers-grid${listCls}">${cards || renderPapersEmpty(isFiltering)}</div>` +
     `</section>`
   );
 }
