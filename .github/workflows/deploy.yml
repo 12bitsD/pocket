@@ -81,7 +81,7 @@ jobs:
           : "${DEPLOY_USER:?missing vars.POCKET_DEPLOY_USER}"
           ssh -o BatchMode=yes -o ConnectTimeout=10 \
             -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            "TARGET_SHA='$TARGET_SHA' bash -s" <<'REMOTE'
+            "TARGET_SHA='$TARGET_SHA' DEPLOY_HOST='$DEPLOY_HOST' bash -s" <<'REMOTE'
           set -euo pipefail
           trap 'rm -f /tmp/pocket-deploy.bundle' EXIT
           cd /opt/pocket
@@ -97,4 +97,20 @@ jobs:
             exit 1
           fi
           echo "Pocket Cloud healthy at $TARGET_SHA"
+          CADDY_FILE=/opt/pocket-deploy/Caddyfile
+          CADDY_CONTAINER=pocket-caddy
+          sudo -n grep -n -A 25 "$DEPLOY_HOST" "$CADDY_FILE" || true
+          BACKUP="$CADDY_FILE.bak.$(date +%Y%m%d%H%M%S)"
+          sudo -n cp "$CADDY_FILE" "$BACKUP"
+          sudo -n python3 scripts/ensure-notes-caddy-route.py \
+            "$CADDY_FILE" --host "$DEPLOY_HOST" --upstream 127.0.0.1:8787
+          if ! sudo -n docker exec "$CADDY_CONTAINER" caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 || \
+             ! sudo -n docker exec "$CADDY_CONTAINER" caddy reload --config /etc/caddy/Caddyfile >/dev/null; then
+            sudo -n cp "$BACKUP" "$CADDY_FILE"
+            sudo -n docker exec "$CADDY_CONTAINER" caddy reload --config /etc/caddy/Caddyfile >/dev/null || true
+            echo 'Caddy reload failed; rolled back' >&2
+            exit 1
+          fi
+          curl -fsS --max-time 15 "https://$DEPLOY_HOST/notes/" | grep -q "Pocket Notes"
+          echo "Pocket Notes Web verified at https://$DEPLOY_HOST/notes/"
           REMOTE

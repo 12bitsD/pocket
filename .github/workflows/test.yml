@@ -108,7 +108,7 @@ jobs:
         run: >-
           rm -rf cloud/.venv cloud/.pytest_cache
           cloud/src/pocket_cloud/__pycache__ cloud/tests/__pycache__
-          scripts/eval/__pycache__
+          scripts/__pycache__ scripts/eval/__pycache__
       - uses: actions/cache@v4
         id: bits-bin
         with:
