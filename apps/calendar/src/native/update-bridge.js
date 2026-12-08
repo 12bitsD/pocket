@@ -37,7 +37,7 @@ export function buildAppUpdateRowHtml(state) {
   if (!state.isNativeAndroid) {
     return '';
   }
-  const cur = escapeHtml(state.installedApp?.versionName || '0.3.1');
+  const cur = escapeHtml(state.installedApp?.versionName || '0.3.2');
   const upd = state.appUpdate;
   const sub = upd
     ? `有新版 v${escapeHtml(upd.version_name)}`
