@@ -6,6 +6,7 @@ import './styles/papers.css';
 
 import { THEME_LIST, escapeHtml } from './domain/blocks.js';
 import {
+  bindMobileRuntime,
   renderUpdateBanner,
   syncNativeSystemBars
 } from './state/app-update.js';
@@ -360,6 +361,7 @@ function mount() {
   }
   const coordinator = new CloudSyncCoordinator(store);
   bindCanvasHeightListener();
+  bindMobileRuntime(store, document, globalThis);
   mountToastHost(store);
   store.subscribe(() => renderApp(root, store));
   bindShellEvents(root, store, coordinator.reconnect);

@@ -19,7 +19,7 @@ body[data-note-theme="linen"] {
   --pine-wash: rgba(45, 106, 79, 0.1);
   --code-bg: #efeadf;
   --backdrop: rgba(20, 18, 15, 0.34);
-  --serif: "Iowan Old Style", "Songti SC", "Noto Serif CJK SC", Georgia, serif;
+  --serif: "Iowan Old Style", "Songti SC", "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", Georgia, serif;
   --note-measure: 64ch;
   --note-leading: 1.74;
   --note-size: 16.5px;

@@ -13,4 +13,13 @@ class NotesUpdateInstallerTest {
         )
         assertEquals("latest", AppUpdateInstaller.sanitizeVersion("///"))
     }
+
+    @Test
+    fun sanitizeVersionHandlesReleaseSemver() {
+        assertEquals("0.2.0", AppUpdateInstaller.sanitizeVersion(" 0.2.0 "))
+        assertEquals(
+            "latest",
+            AppUpdateInstaller.sanitizeVersion("...")
+        )
+    }
 }

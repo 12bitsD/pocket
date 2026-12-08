@@ -167,6 +167,19 @@ function handleEditorKeydown(ev, env) {
   }
 }
 
+function stepBackNavigation(store) {
+  if (store.ui.view === 'editor' && store.state.space === 'doc') {
+    store.showPapersHome();
+    return true;
+  }
+  const f = store.ui.paperFilter || {};
+  if (f.tag || f.collection || f.query) {
+    store.setPaperFilter({ tag: '', collection: '', query: '' });
+    return true;
+  }
+  return false;
+}
+
 function bindNativeBackHandler(store, popover) {
   globalThis.__pocketNotesHandleBack = () => {
     const hasOverlay = Boolean(
@@ -178,11 +191,11 @@ function bindNativeBackHandler(store, popover) {
         store.ui.drawer ||
         store.ui.sidebarOpen
     );
-    if (!hasOverlay) {
-      return false;
+    if (hasOverlay) {
+      handleEscapeKey(store, popover);
+      return true;
     }
-    handleEscapeKey(store, popover);
-    return true;
+    return stepBackNavigation(store);
   };
 }
 

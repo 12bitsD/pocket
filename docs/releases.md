@@ -24,7 +24,11 @@ git push origin calendar-v0.2.0
   - `dist/pocket-calendar-<version>-arm64-v8a.apk` — `arm64-v8a` ABI split APK (same `versionCode` so in-app update checks stay aligned).
   - Every APK is hard-gated at `<= 5,000,000` bytes by `scripts/build-android-apk.sh`.
 - **`notes-v<version>`**:
-  - `dist/notes-<version>.zip` — standalone Pocket Notes Web package.
+  - `dist/notes-<version>.zip` — standalone Pocket Papers Web package.
+  - `dist/pocket-notes-<version>.apk` — universal v2 signed Android Release APK (`com.pocket.notes`, R8 + resource shrinking enabled).
+  - `dist/pocket-notes-<version>-arm64-v8a.apk` — `arm64-v8a` ABI split APK.
+  - `dist/pocket-<version>.pyz` (+ `.sha256`) — zero-dependency Pocket CLI.
+  - Every APK is hard-gated at `<= 5,000,000` bytes by `scripts/build-android-apk.sh` (strictly under the 20 MB client budget) and capped at 20 MB by the Android in-app updater.
   - In addition, every `main` production deploy (`deploy.yml`) builds `apps/notes` inside `cloud/Dockerfile` and mounts it at `https://<host>/notes/` on `pocket-cloud` (see `docs/notes/architecture.md` §6.1).
 
 ## Local packaging

@@ -1,5 +1,8 @@
 package com.pocket.notes
 
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -42,10 +45,43 @@ class MainActivity : BridgeActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         registerPlugin(PocketNotesPlugin::class.java)
         super.onCreate(savedInstanceState)
-        bridge?.webView?.importantForAccessibility =
-            View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        applySystemBars(dark = false)
+        bridge?.webView?.let { web ->
+            web.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            web.settings.setSupportZoom(false)
+            web.settings.builtInZoomControls = false
+            web.settings.mediaPlaybackRequiresUserGesture = false
+            web.setBackgroundColor(paperColor())
+            SystemBarInsetBridge.attach(this, web, bridge)
+        }
+        captureShareIntent(intent)
+        applySystemBars(isNightMode())
         onBackPressedDispatcher.addCallback(this, backCallback)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        captureShareIntent(intent)
+        bridge?.webView?.let { SystemBarInsetBridge.flushShareText(it) }
+    }
+
+    private fun captureShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) {
+            return
+        }
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+        if (!text.isNullOrEmpty()) {
+            SystemBarInsetBridge.pendingShareText = text
+        }
+    }
+
+    private fun isNightMode(): Boolean {
+        val mask = resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK
+        return mask == Configuration.UI_MODE_NIGHT_YES
+    }
+
+    private fun paperColor(): Int {
+        return Color.parseColor(if (isNightMode()) "#191816" else "#F6F3EC")
     }
 
     fun applySystemBars(dark: Boolean) {

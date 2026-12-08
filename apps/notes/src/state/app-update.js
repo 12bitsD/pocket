@@ -1,6 +1,54 @@
-import { escapeHtml } from '../domain/blocks.js';
+import { escapeHtml, uid } from '../domain/blocks.js';
 
 const DARK_THEMES = new Set(['charcoal', 'sepia-dark']);
+const SAFE_SIDES = Object.freeze([
+  'top', 'right', 'bottom', 'left', 'keyboard'
+]);
+
+export function applySafeAreaVars(doc, insets) {
+  const style = doc?.documentElement?.style;
+  if (!style || !insets) {
+    return;
+  }
+  for (const side of SAFE_SIDES) {
+    const px = Math.max(0, Math.round(Number(insets[side]) || 0));
+    style.setProperty(`--safe-${side}`, `${px}px`);
+  }
+}
+
+export function openSharedText(store, raw) {
+  const text = String(raw || '').trim();
+  if (!text) {
+    return false;
+  }
+  const firstLine = text.split('\n')[0].trim().slice(0, 36);
+  const title = firstLine || '分享的片段';
+  const blocks = [{ id: uid('blk'), kind: 'paragraph', text, props: {} }];
+  store.createDoc(title, '随笔', blocks);
+  store.flash('已接收分享内容，保存为 Paper 草稿');
+  return true;
+}
+
+export function bindMobileRuntime(store, doc, win = globalThis) {
+  win?.addEventListener?.('pocket-insets-changed', (ev) => {
+    applySafeAreaVars(doc, ev?.detail);
+  });
+  win?.addEventListener?.('pocket-share-text', () => {
+    openSharedText(store, win.__pocketNotesSharedText);
+    win.__pocketNotesSharedText = '';
+  });
+  if (win?.__pocketNotesSharedText) {
+    const text = win.__pocketNotesSharedText;
+    win.__pocketNotesSharedText = '';
+    openSharedText(store, text);
+  }
+  const plugin = getNotesNativePlugin();
+  if (typeof plugin?.getSafeAreaInsets === 'function') {
+    plugin.getSafeAreaInsets()
+      .then((insets) => applySafeAreaVars(doc, insets))
+      .catch(() => {});
+  }
+}
 
 export function getNotesNativePlugin() {
   const cap = globalThis.Capacitor;

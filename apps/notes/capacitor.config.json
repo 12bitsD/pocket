@@ -1,6 +1,6 @@
 {
   "appId": "com.pocket.notes",
-  "appName": "Pocket Notes",
+  "appName": "Pocket Papers",
   "webDir": "dist",
   "server": {
     "androidScheme": "https",

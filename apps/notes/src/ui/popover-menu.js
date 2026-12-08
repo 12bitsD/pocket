@@ -67,16 +67,35 @@ function caretViewportRect(field) {
   return { left: mRect.left, top: mRect.top, bottom: mRect.top + lineH };
 }
 
-function resolvePopoverTop(menu, anchor) {
-  const vh = globalThis.innerHeight || 768;
+function visualBounds() {
+  const vv = globalThis.visualViewport;
+  if (!vv) {
+    return {
+      width: globalThis.innerWidth || 1024,
+      bottom: globalThis.innerHeight || 768,
+      top: 0,
+      left: 0
+    };
+  }
+  return {
+    width: vv.width,
+    bottom: vv.offsetTop + vv.height,
+    top: vv.offsetTop,
+    left: vv.offsetLeft
+  };
+}
+
+function resolvePopoverTop(menu, anchor, vp) {
   const belowY = anchor.bottom + 6;
-  const spaceBelow = vh - belowY - 12;
-  const spaceAbove = anchor.top - 18;
+  const spaceBelow = vp.bottom - belowY - 10;
+  const spaceAbove = anchor.top - vp.top - 14;
   const openUp = spaceBelow < 220 && spaceAbove > spaceBelow;
-  const cap = Math.min(360, Math.max(180, openUp ? spaceAbove : spaceBelow));
+  const room = Math.max(140, openUp ? spaceAbove : spaceBelow);
+  const cap = Math.min(340, room);
   menu.style.maxHeight = `${cap}px`;
-  const h = Math.min(menu.offsetHeight || 320, cap);
-  return openUp ? Math.max(12, anchor.top - h - 6) : belowY;
+  const h = Math.min(menu.offsetHeight || 300, cap);
+  const y = openUp ? anchor.top - h - 6 : belowY;
+  return Math.max(vp.top + 8, Math.min(y, vp.bottom - h - 8));
 }
 
 function positionPopover(host, anchor) {
@@ -84,12 +103,12 @@ function positionPopover(host, anchor) {
   if (!menu) {
     return;
   }
-  const vw = globalThis.innerWidth || 1024;
-  const maxLeft = vw - (menu.offsetWidth || 300) - 12;
-  const left = Math.max(12, Math.min(anchor.left - 8, maxLeft));
-  const top = resolvePopoverTop(menu, anchor);
+  const vp = visualBounds();
+  const w = menu.offsetWidth || 300;
+  const maxLeft = vp.left + vp.width - w - 12;
+  const left = Math.max(vp.left + 12, Math.min(anchor.left - 8, maxLeft));
   menu.style.left = `${Math.round(left)}px`;
-  menu.style.top = `${Math.round(top)}px`;
+  menu.style.top = `${Math.round(resolvePopoverTop(menu, anchor, vp))}px`;
 }
 
 export class CommandPopover {
@@ -241,17 +260,27 @@ export class CommandPopover {
 
   bind() {
     const host = this.ensureHost();
-    host.addEventListener('mousedown', (ev) => ev.preventDefault());
+    const holdFocus = (ev) => {
+      if (ev.target.closest('.cmd-popover')) {
+        ev.preventDefault();
+      }
+    };
+    host.addEventListener('pointerdown', holdFocus);
+    host.addEventListener('mousedown', holdFocus);
     host.addEventListener('click', (ev) => {
       const btn = ev.target.closest('[data-pop-index]');
       if (btn) {
         this.pick(Number(btn.dataset.popIndex));
       }
     });
-    globalThis.addEventListener('resize', () => {
+    const reposition = () => {
       if (this.state && this.field?.isConnected) {
         positionPopover(host, caretViewportRect(this.field));
       }
-    });
+    };
+    globalThis.addEventListener('resize', reposition);
+    const vv = globalThis.visualViewport;
+    vv?.addEventListener('resize', reposition);
+    vv?.addEventListener('scroll', reposition);
   }
 }
