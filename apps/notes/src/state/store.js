@@ -1,22 +1,18 @@
 import { parseQuickInput, uid } from '../domain/blocks.js';
 import {
   RPC_NOTE_PATCH,
-  applyProposalToState,
-  buildCommentAddPayload,
-  buildCommentRecord,
   buildExtractedDocPlan,
   buildExtractedRef,
-  buildNewDoc,
-  buildReplyRecord
+  buildNewDoc
 } from './collab-ops.js';
-import { DEFAULT_PREFS } from './persistence.js';
-import { NotesStoreBase } from './store-base.js';
+import { DEFAULT_PREFS, persistWorkspaceState } from './persistence.js';
+import { NotesCollabStore } from './store-collab.js';
 
 export { DEFAULT_PREFS };
 
 const RPC_NOTE_APPEND = 'note.append';
 
-export class NotesStore extends NotesStoreBase {
+export class NotesStore extends NotesCollabStore {
   appendQuickRecord(rawText) {
     const note = this.activeNote();
     const blk = parseQuickInput(rawText, note?.kind || 'record');
@@ -112,13 +108,19 @@ export class NotesStore extends NotesStoreBase {
     });
   }
 
-  createDoc(title, collection = '', initialBlocks = null) {
+  createDoc(title = '无标题 Paper', collection = '随笔', initialBlocks = null) {
     const doc = {
       ...buildNewDoc(title, collection, initialBlocks),
       _localOnly: true
     };
     this.state.notes.unshift(doc);
     this.openNote(doc.note_id);
+    const first = doc.blocks[0];
+    if (first && !initialBlocks) {
+      first.text = '';
+      this.ui.editingBlockId = first.id;
+      this.ui.caretTarget = { blockId: first.id, offset: 0 };
+    }
     const params = {
       kind: 'doc',
       title: doc.title,
@@ -126,7 +128,75 @@ export class NotesStore extends NotesStoreBase {
       blocks: doc.blocks
     };
     this.queueIfCloud('note.create', params, { localNoteId: doc.note_id });
+    this.emitUi();
     return doc;
+  }
+
+  insertBlockAfter(noteId, afterBlockId, block, message = '插入内容块') {
+    const note = this.noteById(noteId);
+    if (!note) {
+      return null;
+    }
+    const blk = { id: uid('blk'), width: 'body', props: {}, ...block };
+    const idx = note.blocks.findIndex((b) => b.id === afterBlockId);
+    const at = idx < 0 ? note.blocks.length : idx + 1;
+    note.blocks.splice(at, 0, blk);
+    this.commitNote(note.note_id, message);
+    this.queueIfCloud(RPC_NOTE_PATCH, {
+      ref: note.note_id,
+      blocks: note.blocks,
+      message
+    });
+    return blk;
+  }
+
+  stageBlockText(noteId, blockId, text) {
+    const note = this.noteById(noteId);
+    const blk = note?.blocks.find((b) => b.id === blockId);
+    if (blk) {
+      blk.text = text;
+    }
+  }
+
+  saveBlockQuiet(noteId, blockId, patch) {
+    const note = this.noteById(noteId);
+    const idx = note ? note.blocks.findIndex((b) => b.id === blockId) : -1;
+    if (idx < 0) {
+      return;
+    }
+    note.blocks[idx] = { ...note.blocks[idx], ...patch };
+    persistWorkspaceState(this.state);
+    this.queueIfCloud(RPC_NOTE_PATCH, {
+      ref: note.note_id,
+      ops: [{ op: 'replace', block_id: blockId, block: note.blocks[idx] }],
+      message: '编辑正文'
+    });
+  }
+
+  updateNoteMeta(noteId, patch, message = '更新 Paper 元信息') {
+    const note = this.noteById(noteId);
+    if (!note) {
+      return;
+    }
+    Object.assign(note, patch);
+    this.commitNote(note.note_id, message);
+    this.queueIfCloud('note.update_meta', { ref: note.note_id, ...patch });
+  }
+
+  removeEmptyBlock(noteId, blockId, message = '删除空段落') {
+    const note = this.noteById(noteId);
+    const idx = note ? note.blocks.findIndex((b) => b.id === blockId) : -1;
+    if (!note || idx < 0) {
+      return -1;
+    }
+    note.blocks.splice(idx, 1);
+    this.commitNote(note.note_id, message);
+    this.queueIfCloud(RPC_NOTE_PATCH, {
+      ref: note.note_id,
+      ops: [{ op: 'delete', block_id: blockId }],
+      message
+    });
+    return idx;
   }
 
   renameNoteTitle(noteId, nextTitle) {
@@ -149,111 +219,6 @@ export class NotesStore extends NotesStoreBase {
     }
   }
 
-  revertToCommit(commitId) {
-    const note = this.activeNote();
-    const target = (note?.commits || []).find((c) => c.commit_id === commitId);
-    if (!note || !target || !Array.isArray(target.blocks)) {
-      return false;
-    }
-    note.blocks = structuredClone(target.blocks);
-    const msg = `回滚至 ${commitId.slice(0, 10)}`;
-    this.commitNote(note.note_id, msg);
-    const method = target._remote ? 'note.revert' : RPC_NOTE_PATCH;
-    const params = target._remote
-      ? { ref: note.note_id, commit_id: commitId }
-      : { ref: note.note_id, blocks: note.blocks, message: msg };
-    this.queueIfCloud(method, params);
-    this.flash(`已回滚至版本 ${commitId.slice(0, 10)}`);
-    return true;
-  }
-
-  mergeProposal(proposalId, { queue = true } = {}) {
-    const merged = applyProposalToState(this.state, proposalId);
-    if (!merged) {
-      return false;
-    }
-    this.commitNote(
-      merged.note.note_id,
-      `采纳提案: ${merged.prop.message}`,
-      merged.prop.author
-    );
-    if (queue) {
-      this.queueIfCloud('proposal.merge', { proposal_id: proposalId });
-    }
-    this.flash('已采纳提案并生成新版本');
-    return true;
-  }
-
-  discardProposal(proposalId) {
-    const prop = (this.state.proposals || []).find(
-      (p) => p.proposal_id === proposalId && p.status === 'open'
-    );
-    if (prop) {
-      prop.status = 'discarded';
-      this.emit();
-      this.queueIfCloud('proposal.discard', { proposal_id: proposalId });
-      this.flash('已忽略该提案');
-    }
-  }
-
-  addComment(spec) {
-    const cmt = buildCommentRecord(spec);
-    if (!cmt) {
-      return null;
-    }
-    this.state.comments = [...(this.state.comments || []), cmt];
-    this.emit();
-    this.queueIfCloud('comment.add', buildCommentAddPayload(cmt), {
-      localCommentId: cmt.comment_id
-    });
-    return cmt;
-  }
-
-  replyComment(commentId, body, author = 'me') {
-    const target = (this.state.comments || []).find(
-      (c) => c.comment_id === commentId
-    );
-    const rep = buildReplyRecord(body, author);
-    if (target && rep) {
-      target.replies = [...(target.replies || []), rep];
-      if (target.status === 'resolved') {
-        target.status = 'open';
-      }
-      this.emit();
-      this.queueIfCloud('comment.reply', {
-        comment_id: commentId,
-        body: rep.body
-      });
-    }
-  }
-
-  resolveComment(
-    commentId,
-    { mergeProposalId = null, status = 'resolved' } = {}
-  ) {
-    const target = (this.state.comments || []).find(
-      (c) => c.comment_id === commentId
-    );
-    if (!target) {
-      return;
-    }
-    if (
-      mergeProposalId &&
-      status === 'resolved' &&
-      !this.mergeProposal(mergeProposalId, { queue: false })
-    ) {
-      return;
-    }
-    target.status = status;
-    this.emit();
-    this.queueIfCloud('comment.resolve', {
-      comment_id: commentId,
-      status,
-      merge_proposal_id: status === 'resolved' ? mergeProposalId : null
-    });
-    this.flash(status === 'open' ? '批注已重新打开' : '批注已解决');
-  }
-
   extractBlockToDoc(blockId) {
     const src = this.activeNote();
     const blk = (src?.blocks || []).find((b) => b.id === blockId);
@@ -268,7 +233,7 @@ export class NotesStore extends NotesStoreBase {
       `提炼块至 ${created.note_id}`
     );
     this.openNote(created.note_id);
-    this.flash(`已提炼为文库文档「${created.title}」`);
+    this.flash(`已提炼为 Paper「${created.title}」`);
     return created;
   }
 }

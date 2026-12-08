@@ -31,26 +31,35 @@ def _quote_lines(text: str) -> list[str]:
     return [f"> {ln}" if ln else ">" for ln in (text.splitlines() or [""])]
 
 
+def _format_callout(block: dict, props: dict) -> str:
+    tone = str(props.get("tone", "note")).upper()
+    lines = block.get("text", "").splitlines() or [""]
+    first = f"> [!{tone}] {lines[0]}".rstrip()
+    tail = [f"> {ln}" if ln else ">" for ln in lines[1:]]
+    return "\n".join([first, *tail])
+
+
+_STRUCTURED_FORMATTERS = {
+    "heading": lambda b, p: (
+        f"{'#' * safe_heading_level(p)} {b.get('text', '')}"
+    ),
+    "divider": lambda _b, _p: "---",
+    "quote": lambda b, _p: "\n".join(_quote_lines(b.get("text", ""))),
+    "callout": _format_callout,
+    "code": lambda b, p: (
+        f"{_fence_for(b.get('text', ''))}{p.get('lang', '')}\n"
+        f"{b.get('text', '')}\n{_fence_for(b.get('text', ''))}"
+    ),
+    "math": lambda b, _p: f"$$\n{b.get('text', '')}\n$$",
+    "events": lambda b, p: (
+        f"**日程 · {_clean_inline(b.get('text') or p.get('range', 'today'))}**"
+    ),
+}
+
+
 def _format_structured_block(kind: str, block: dict, props: dict) -> str | None:
-    if kind == "heading":
-        return f"{'#' * safe_heading_level(props)} {block.get('text', '')}"
-    if kind == "divider":
-        return "---"
-    if kind == "quote":
-        return "\n".join(_quote_lines(block.get("text", "")))
-    if kind == "callout":
-        tone = str(props.get("tone", "note")).upper()
-        lines = block.get("text", "").splitlines() or [""]
-        first = f"> [!{tone}] {lines[0]}".rstrip()
-        tail = [f"> {ln}" if ln else ">" for ln in lines[1:]]
-        return "\n".join([first, *tail])
-    if kind == "code":
-        raw = block.get("text", "")
-        fence = _fence_for(raw)
-        return f"{fence}{props.get('lang', '')}\n{raw}\n{fence}"
-    if kind == "math":
-        return f"$$\n{block.get('text', '')}\n$$"
-    return None
+    fn = _STRUCTURED_FORMATTERS.get(kind)
+    return fn(block, props) if fn else None
 
 
 def _format_block_line(block: dict, *, include_raw: bool) -> str:

@@ -1,0 +1,250 @@
+import { uid } from '../domain/blocks.js';
+import { matchMarkdownShortcut } from '../domain/commands.js';
+import {
+  autoResizeTextarea,
+  focusBlockAt,
+  insertParagraphAfter
+} from './block-caret.js';
+import { splitListBlock } from './list-editing.js';
+
+export { autoResizeTextarea, focusBlockAt, insertParagraphAfter };
+
+const PARAGRAPH = 'paragraph';
+const PROSE_KINDS = new Set([
+  PARAGRAPH, 'heading', 'quote', 'callout', 'entry_stamp'
+]);
+const TEXTUAL_KINDS = new Set([
+  ...PROSE_KINDS, 'list', 'code', 'math', 'diagram'
+]);
+
+function findBlock(note, bid) {
+  const blocks = note?.blocks || [];
+  const idx = blocks.findIndex((b) => b.id === bid);
+  return { blocks, idx, blk: idx >= 0 ? blocks[idx] : null };
+}
+
+function blockRaw(blk) {
+  return blk.kind === 'diagram' ? blk.content || '' : blk.text || '';
+}
+
+function saveBlockQuiet(store, noteId, bid, rawText) {
+  const note = store.noteById(noteId);
+  const { blk } = findBlock(note, bid);
+  if (blk && blockRaw(blk) !== rawText) {
+    const key = blk.kind === 'diagram' ? 'content' : 'text';
+    store.saveBlockQuiet(noteId, bid, { [key]: rawText });
+  }
+}
+
+function splitProseBlock(ctx) {
+  const before = ctx.ta.value.slice(0, ctx.ta.selectionStart);
+  const after = ctx.ta.value.slice(ctx.ta.selectionEnd);
+  const kind = ctx.blk.kind;
+  const nextKind = kind === 'heading' ? PARAGRAPH : kind;
+  const nextProps = kind === 'entry_stamp' ? ctx.blk.props : {};
+  ctx.store.updateBlockByNote(ctx.noteId, ctx.blk.id, { text: before }, '编辑');
+  const created = ctx.store.insertBlockAfter(
+    ctx.noteId,
+    ctx.blk.id,
+    { id: uid('blk'), kind: nextKind, text: after, props: nextProps },
+    '分段'
+  );
+  if (created) {
+    focusBlockAt(ctx.store, created.id, 0);
+  }
+}
+
+function handleEnterInBlock(ctx) {
+  if (ctx.blk.kind === 'list') {
+    splitListBlock(ctx);
+  } else {
+    splitProseBlock(ctx);
+  }
+}
+
+function focusNeighborOrNew(store, noteId, blocks, prev) {
+  if (prev && TEXTUAL_KINDS.has(prev.kind)) {
+    focusBlockAt(store, prev.id, blockRaw(prev).length);
+    return;
+  }
+  if (prev) {
+    focusBlockAt(store, prev.id, 0);
+    return;
+  }
+  const para = blocks[0] || insertParagraphAfter(store, noteId, null);
+  if (para) {
+    focusBlockAt(store, para.id, 0);
+  }
+}
+
+function handleBackspaceAtStart(store, ta, noteId) {
+  const note = store.noteById(noteId);
+  const { blocks, idx, blk } = findBlock(note, ta.dataset.editBlock);
+  if (!blk) {
+    return false;
+  }
+  const prev = blocks[idx - 1];
+  if (!ta.value) {
+    store.removeEmptyBlock(noteId, blk.id);
+    focusNeighborOrNew(store, noteId, note.blocks, prev);
+    return true;
+  }
+  if (prev?.kind === 'divider') {
+    store.removeEmptyBlock(noteId, prev.id, '删除分割线');
+    return true;
+  }
+  return false;
+}
+
+function moveCaretVertically(store, ta, noteId, dir) {
+  const note = store.noteById(noteId);
+  const { blocks, idx } = findBlock(note, ta.dataset.editBlock);
+  const target = blocks[idx + dir];
+  if (!target || !TEXTUAL_KINDS.has(target.kind)) {
+    return;
+  }
+  const offset = dir < 0 ? blockRaw(target).length : 0;
+  const bid = ta.dataset.editBlock;
+  const key = blocks[idx]?.kind === 'diagram' ? 'content' : 'text';
+  store.updateBlockByNote(noteId, bid, { [key]: ta.value }, '编辑正文');
+  focusBlockAt(store, target.id, offset);
+}
+
+export class EditorTypingController {
+  constructor(store, popover) {
+    this.store = store;
+    this.popover = popover;
+    this.composing = false;
+    this.saveTimer = null;
+  }
+
+  flushPending() {
+    if (this.saveTimer) {
+      globalThis.clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+  }
+
+  scheduleSave(ta) {
+    this.flushPending();
+    const noteId = ta.dataset.editNote;
+    const bid = ta.dataset.editBlock;
+    const val = ta.value;
+    this.saveTimer = globalThis.setTimeout(() => {
+      this.saveTimer = null;
+      if (this.store.ui.editingBlockId === bid) {
+        saveBlockQuiet(this.store, noteId, bid, val);
+      }
+    }, 700);
+  }
+
+  tryShortcut(ta, blk, noteId, bid) {
+    if (!blk || blk.kind !== PARAGRAPH) {
+      return false;
+    }
+    const shortcut = matchMarkdownShortcut(ta.value);
+    if (!shortcut) {
+      return false;
+    }
+    this.flushPending();
+    this.store.updateBlockByNote(
+      noteId, bid, shortcut, 'Markdown 快捷转换'
+    );
+    focusBlockAt(this.store, bid, (shortcut.text || '').length);
+    return true;
+  }
+
+  onInput(ta, ev = null) {
+    autoResizeTextarea(ta);
+    if (ev?.isComposing) {
+      return;
+    }
+    this.composing = false;
+    const noteId = ta.dataset.editNote;
+    const bid = ta.dataset.editBlock;
+    const { blk } = findBlock(this.store.noteById(noteId), bid);
+    this.store.stageBlockText(noteId, bid, ta.value);
+    if (this.tryShortcut(ta, blk, noteId, bid)) {
+      return;
+    }
+    this.popover.sync(ta);
+    this.scheduleSave(ta);
+  }
+
+  trySplitOnEnter(ev, ctx) {
+    const plainEnter =
+      ev.key === 'Enter' && !ev.shiftKey && !ev.metaKey && !ev.ctrlKey;
+    if (!plainEnter) {
+      return false;
+    }
+    if (!PROSE_KINDS.has(ctx.blk.kind) && ctx.blk.kind !== 'list') {
+      return false;
+    }
+    ev.preventDefault();
+    this.flushPending();
+    handleEnterInBlock(ctx);
+    return true;
+  }
+
+  handleSpecialKeys(ev, ta, noteId, blk) {
+    const ctx = { store: this.store, ta, noteId, blk };
+    if (this.trySplitOnEnter(ev, ctx)) {
+      return;
+    }
+    const atStart = ta.selectionStart === 0 && ta.selectionEnd === 0;
+    if (ev.key === 'Backspace' && atStart) {
+      if (handleBackspaceAtStart(this.store, ta, noteId)) {
+        ev.preventDefault();
+      }
+      return;
+    }
+    this.handleArrow(ev, ta, noteId);
+  }
+
+  handleArrow(ev, ta, noteId) {
+    if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') {
+      return;
+    }
+    const before = ta.value.slice(0, ta.selectionStart);
+    const after = ta.value.slice(ta.selectionStart);
+    const isUp = ev.key === 'ArrowUp';
+    const atEdge = isUp ? !before.includes('\n') : !after.includes('\n');
+    if (atEdge) {
+      ev.preventDefault();
+      moveCaretVertically(this.store, ta, noteId, isUp ? -1 : 1);
+    }
+  }
+
+  handleKeydown(ev, ta) {
+    if (ev.isComposing || ev.keyCode === 229) {
+      return;
+    }
+    this.composing = false;
+    if (this.popover.handleKeydown(ev, ta)) {
+      return;
+    }
+    const noteId = ta.dataset.editNote;
+    const note = this.store.noteById(noteId);
+    const { blk } = findBlock(note, ta.dataset.editBlock);
+    if (blk) {
+      this.handleSpecialKeys(ev, ta, noteId, blk);
+    }
+  }
+}
+
+export function focusTailParagraph(store) {
+  const note = store.activeNote();
+  if (!note || note.write_policy === 'locked') {
+    return;
+  }
+  const blocks = note.blocks || [];
+  const last = blocks[blocks.length - 1];
+  if (last && last.kind === PARAGRAPH && !last.text) {
+    focusBlockAt(store, last.id, 0);
+    return;
+  }
+  const created = insertParagraphAfter(store, note.note_id, last?.id);
+  if (created) {
+    focusBlockAt(store, created.id, 0);
+  }
+}

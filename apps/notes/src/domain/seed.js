@@ -1,8 +1,10 @@
 import { compileBoardDsl } from './math-diagram.js';
+import { buildSamplePapers, buildSeedEvents } from './seed-samples.js';
 
 const REC_TODAY = 'rec_today';
 const DOC_PAPER_01 = 'doc_paper_01';
 const WORK_AGENT = '@work-agent';
+const PARAGRAPH = 'paragraph';
 
 function localTodayIso() {
   const now = new Date();
@@ -41,7 +43,7 @@ const DEMO_BOARD_JSON = JSON.stringify(
     nodes: [
       { id: 'cal', label: 'Pocket Calendar', tone: 'default' },
       { id: 'cloud', label: 'Pocket Cloud (Git)', tone: 'accent' },
-      { id: 'notes', label: 'Pocket Notes', tone: 'ok' },
+      { id: 'notes', label: 'Pocket Papers', tone: 'ok' },
       { id: 'agent', label: 'CLI / HTTP Agent', tone: 'muted' }
     ],
     edges: [
@@ -58,20 +60,16 @@ function buildRecordBlocks(today) {
       id: 'blk_r1',
       kind: 'entry_stamp',
       width: 'body',
-      text: '早会确认 Pocket Notes 采用论文阅读与双画板路线，保持暖纸墨审美。 #pocket',
+      text: '早会确认 Pocket Papers 采用论文阅读与双画板路线，保持暖纸墨审美。 #pocket',
       props: { time: '09:20', author: 'me' }
     },
     {
       id: 'blk_r2',
-      kind: 'pocket_ref',
-      width: 'body',
-      text: '10:30 – 11:30 · Pocket Notes 架构评审',
-      props: {
-        entity_kind: 'event',
-        entity_id: 'evt_review',
-        status: 'EXECUTED',
-        meta: '已关联本页纪要 · 强提醒'
-      }
+      kind: 'events',
+      width: 'outset',
+      text: '今日日程',
+      summary: 'Pocket Calendar 日程时间轴',
+      props: { range: 'today' }
     },
     {
       id: 'blk_r3',
@@ -103,11 +101,11 @@ function buildPaperProseBlocks() {
     },
     {
       id: 'blk_p2',
-      kind: 'paragraph',
+      kind: PARAGRAPH,
       width: 'body',
       text:
         '学术论文与独立博客的秘密在于 **文字收紧、视觉破栏**。' +
-        '正文锁在 `64ch–68ch`，画板与白板优雅破栏展开。点击段落即地编辑。',
+        '正文随屏幕宽度自适应测度，画板与白板优雅破栏展开。点击段落即地编辑。',
       props: {}
     },
     {
@@ -139,8 +137,8 @@ function buildPaperCanvasBlocks() {
       caption: 'Fig. 2 · 基于 Mermaid 纸墨主题的实时矢量渲染',
       summary: 'Record -> Cloud Git Engine -> Docs Library',
       content:
-        'graph LR\nRecord[日常 Record] -->|定时提炼| Agent[@work-agent]\n' +
-        'Agent -->|Proposal| Cloud[Git 审阅分支]\nCloud -->|采纳| Docs[长期文库]',
+        'graph LR\nRecord[日常] -->|定时提炼| Agent[@work-agent]\n' +
+        'Agent -->|Proposal| Cloud[Git 审阅分支]\nCloud -->|采纳| Docs[Papers 库]',
       props: { format: 'mermaid', title: '知识沉淀流' }
     },
     {
@@ -148,7 +146,7 @@ function buildPaperCanvasBlocks() {
       kind: 'whiteboard',
       width: 'wide',
       caption: 'Fig. 3 · 交互式纸墨自由白板（拖拽节点 / 添加形状 / 导出 JSON）',
-      summary: 'Pocket Calendar、Pocket Cloud、Pocket Notes 与 Agent 拓扑',
+      summary: 'Pocket Calendar、Pocket Cloud、Pocket Papers 与 Agent 拓扑',
       content: DEMO_BOARD_JSON,
       props: { title: '系统协作白板' }
     },
@@ -210,8 +208,8 @@ function buildPaperNote(today) {
   return {
     note_id: DOC_PAPER_01,
     kind: 'doc',
-    slug: 'architecture/pocket-notes',
-    title: 'Pocket Notes：人机共编的纸墨文档与双画板系统',
+    slug: 'architecture/pocket-papers',
+    title: 'Pocket Papers：人机共编的纸墨文档与双画板系统',
     anchor_date: null,
     collection: '架构沉淀',
     tags: ['architecture', 'paper', 'ai'],
@@ -228,7 +226,7 @@ function buildPaperNote(today) {
         parent_commit_id: null,
         author: 'me',
         source: 'local',
-        message: '起草 Pocket Notes 架构初稿',
+        message: '起草 Pocket Papers 架构初稿',
         created_at: `${today}T11:10:00Z`,
         blocks: blocks.slice(0, 2)
       },
@@ -259,7 +257,7 @@ function buildDemoCollab(today, paperNote) {
           ...structuredClone(paperNote.blocks),
           {
             id: 'blk_p8',
-            kind: 'paragraph',
+            kind: PARAGRAPH,
             width: 'body',
             text:
               '在无 Shell 环境中，Agent 可直接调用 `GET /v1/agent/guide` ' +
@@ -301,25 +299,10 @@ export function createSeedState() {
   const { proposals, comments } = buildDemoCollab(today, paperNote);
   return {
     today,
-    space: 'record',
-    activeNoteId: REC_TODAY,
-    notes: [recordNote, paperNote],
-    calendarEvents: [
-      {
-        event_id: 'evt_review',
-        start_hhmm: '10:30',
-        end_hhmm: '11:30',
-        title: 'Pocket Notes 架构评审',
-        note_id: REC_TODAY
-      },
-      {
-        event_id: 'evt_sync',
-        start_hhmm: '15:00',
-        end_hhmm: '15:45',
-        title: 'CLI & Agent Skill 对齐',
-        note_id: DOC_PAPER_01
-      }
-    ],
+    space: 'doc',
+    activeNoteId: DOC_PAPER_01,
+    notes: [recordNote, paperNote, ...buildSamplePapers(today)],
+    calendarEvents: buildSeedEvents(today),
     proposals,
     comments
   };

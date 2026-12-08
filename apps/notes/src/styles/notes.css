@@ -206,10 +206,8 @@ body {
 
 .note-header,
 .note-abstract,
-.cal-pulse-strip,
 .proposal-banner,
 .note-references,
-.insert-strip,
 .blk-wrap {
   max-width: var(--note-measure);
   margin-inline: auto;
@@ -285,38 +283,6 @@ body {
 
 .note-abstract p {
   margin: 4px 0 0;
-}
-
-.cal-pulse-strip {
-  margin-bottom: 20px;
-  padding: 10px 14px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 13px;
-}
-
-.cal-pulse-strip summary {
-  font: 500 12px var(--mono);
-  color: var(--ink-2);
-  cursor: pointer;
-}
-
-.cal-pulse-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.cal-pulse-chip {
-  border: 1px solid var(--border);
-  background: var(--paper);
-  color: var(--ink);
-  padding: 4px 10px;
-  border-radius: 6px;
-  font: 400 12.5px var(--sans);
-  cursor: pointer;
 }
 
 .mono-num {
@@ -764,15 +730,6 @@ body {
 .tag-inline {
   font: 400 0.88em var(--mono);
   color: var(--ink-3);
-}
-
-.insert-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 28px;
-  padding-top: 16px;
-  border-top: 1px dashed var(--border);
 }
 
 .blk-media {

@@ -1,4 +1,5 @@
 import { createSeedState } from '../domain/seed.js';
+import { localIsoDate } from '../domain/events-view.js';
 import { buildQueueEntry, withAppendedCommit } from './collab-ops.js';
 import {
   CLOUD_KEY,
@@ -28,6 +29,7 @@ function loadInitialState(initialState) {
     ? savedQueue
     : state.offlineQueue || [];
   state.lastNoteIdBySpace = state.lastNoteIdBySpace || {};
+  state.today = localIsoDate();
   return state;
 }
 
@@ -99,12 +101,28 @@ export class NotesStoreBase {
       (remembered && this.noteById(remembered)) ||
       this.state.notes.find((n) => n.kind === space);
     this.state.activeNoteId = target ? target.note_id : null;
+    this.ui.view = space === 'doc' ? 'home' : 'editor';
     this.resetNoteUi();
     this.emit();
   }
 
+  showPapersHome() {
+    this.state.space = 'doc';
+    this.ui.view = 'home';
+    this.ui.sidebarOpen = false;
+    this.resetNoteUi();
+    this.emit();
+  }
+
+  setPaperFilter(patch) {
+    this.ui.paperFilter = { ...this.ui.paperFilter, ...patch };
+    this.emitUi();
+  }
+
   resetNoteUi() {
     this.ui.editingBlockId = null;
+    this.ui.caretTarget = null;
+    this.ui.tagEditNoteId = null;
     this.ui.diffCommitId = null;
     this.ui.pendingRevertId = null;
     this.ui.commentBlockId = null;
@@ -152,6 +170,7 @@ export class NotesStoreBase {
     }
     this.state.activeNoteId = found.note_id;
     this.state.space = found.kind;
+    this.ui.view = 'editor';
     this.state.lastNoteIdBySpace = {
       ...(this.state.lastNoteIdBySpace || {}),
       [found.kind]: found.note_id

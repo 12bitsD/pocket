@@ -1,18 +1,20 @@
 import { exportNoteMarkdown } from '../domain/blocks.js';
+import { localIsoDate, resolveEventWindow } from '../domain/events-view.js';
 import {
   checkNotesAppUpdate,
   installNotesAppUpdate
 } from '../state/app-update.js';
 import {
   fetchCommitDiff,
+  fetchEventsWindow,
   hydrateStubNote,
   revertNoteViaCloud,
   switchCloudTarget,
   syncCloudWorkspace
 } from '../state/cloud-sync.js';
+import { openImagePicker } from './media-capture.js';
 import {
   CANVAS_ACTION_KEYS,
-  buildPresetBlock,
   cleanGitExportNote,
   dispatchCanvasClick,
   downloadText,
@@ -34,11 +36,56 @@ function captureSelectionQuote() {
   return raw.length >= 2 && raw.length <= 240 ? raw : '';
 }
 
+function switchSidebar(_, s) {
+  if (globalThis.innerWidth <= 780) {
+    s.ui.sidebarOpen = !s.ui.sidebarOpen;
+  } else {
+    s.ui.sidebarCollapsed = !s.ui.sidebarCollapsed;
+  }
+  s.emitUi();
+}
+
+function changeEventRange(d, s) {
+  const range = String(d.eventRange || 'today');
+  const bid = String(d.eventBlock || '');
+  const note = s.activeNote();
+  const blk = (note?.blocks || []).find((b) => b.id === bid);
+  if (!blk) {
+    return;
+  }
+  s.updateBlock(
+    bid,
+    { props: { ...(blk.props || {}), range, event_id: undefined } },
+    `切换日程视图 · ${range}`
+  );
+  const win = resolveEventWindow({ range }, localIsoDate());
+  fetchEventsWindow(s, win.start, win.end);
+}
+
 const CLICK_HANDLERS = Object.freeze({
   setSpace: (d, s) => s.setSpace(d.setSpace),
-  toggleSidebar: (_, s) => {
-    s.ui.sidebarOpen = !s.ui.sidebarOpen;
+  papersHome: (_, s) => s.showPapersHome(),
+  paperTag: (d, s) => {
+    const next = s.ui.paperFilter.tag === d.paperTag ? '' : d.paperTag;
+    s.setPaperFilter({ tag: next });
+  },
+  paperCollection: (d, s) =>
+    s.setPaperFilter({ collection: d.paperCollection }),
+  clearPaperFilter: (_, s) =>
+    s.setPaperFilter({ tag: '', collection: '', query: '' }),
+  paperView: (d, s) => s.setPaperFilter({ view: d.paperView }),
+  uploadImage: (_, s) => openImagePicker(s),
+  eventRange: changeEventRange,
+  toggleSidebarCollapse: switchSidebar,
+  toggleSidebar: switchSidebar,
+  addTag: (d, s) => {
+    s.ui.tagEditNoteId = d.addTag;
     s.emitUi();
+    const inp = document.querySelector('.inline-tag-input');
+    if (inp) {
+      inp.focus();
+      inp.setSelectionRange(inp.value.length, inp.value.length);
+    }
   },
   openNote: (d, s) => {
     const opened = s.openNote(d.openNote);
@@ -68,19 +115,13 @@ const CLICK_HANDLERS = Object.freeze({
     }
   },
   closeOverlay: (_, s) => s.closeOverlays(),
-  newDoc: (_, s) => s.createDoc('新研究笔记', '随笔'),
+  newDoc: (_, s) => s.createDoc('无标题 Paper', '随笔'),
   focusBlock: (d, s) => {
     if (s.activeNote()?.write_policy === 'locked') {
       return;
     }
     s.ui.editingBlockId = d.focusBlock;
     s.emitUi();
-  },
-  insertKind: (d, s) => {
-    const blk = buildPresetBlock(d.insertKind);
-    if (blk) {
-      s.appendBlock(blk, `插入 ${d.insertKind}`);
-    }
   },
   deleteBlock: (d, s) => s.deleteBlock(d.deleteBlock),
   extractBlock: (d, s) => s.extractBlockToDoc(d.extractBlock),
@@ -204,9 +245,12 @@ const ACTION_SELECTOR = [
   .map(toDataAttr)
   .join(',');
 
-export function handleActionClick(target, store) {
+export function handleActionClick(target, store, popover = null) {
   if (target.closest('a.inline-link, audio, video')) {
     return;
+  }
+  if (popover && !target.closest('.cmd-popover')) {
+    popover.close();
   }
   const el = target.closest(ACTION_SELECTOR);
   if (!el) {

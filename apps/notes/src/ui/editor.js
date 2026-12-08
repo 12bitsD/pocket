@@ -1,28 +1,68 @@
 import { escapeHtml } from '../domain/blocks.js';
+import { localIsoDate } from '../domain/events-view.js';
 import { READ_RENDERERS, highlightInline } from './block-renderers.js';
 import { renderHtmlCanvasBlock } from './canvas-html.js';
+import { renderEventsCard } from './events-block.js';
 import { ICONS } from './icons.js';
 import { renderWhiteboardBlock } from './whiteboard.js';
 
-function renderBlockContent(blk, store, { locked, quotes }) {
+const PLACEHOLDERS = Object.freeze({
+  paragraph: '输入正文，键入 / 插入内容块，@ 关联日程或 Agent…',
+  heading: '输入标题…',
+  quote: '输入引文或摘录…',
+  callout: '记录关键结论或提示…',
+  code: '粘贴或编写代码…',
+  math: '输入 LaTeX 公式，例如 E = mc^2',
+  list: '输入列表项…'
+});
+
+function renderEditingTextarea(blk, store) {
+  const raw = blk.kind === 'diagram' ? blk.content || '' : blk.text || '';
+  const rows = Math.max(1, raw.split('\n').length);
+  const nid = escapeHtml(store.activeNote()?.note_id || '');
+  const ph = PLACEHOLDERS[blk.kind] || '输入内容…';
+  return (
+    `<textarea class="typora-input is-${escapeHtml(blk.kind)}" ` +
+    `data-edit-block="${escapeHtml(blk.id)}" data-edit-note="${nid}" ` +
+    `rows="${rows}" placeholder="${escapeHtml(ph)}" ` +
+    `aria-label="编辑内容块">${escapeHtml(raw)}</textarea>`
+  );
+}
+
+function renderEmbedBlock(blk, store) {
+  const isFull = store.ui.fullscreenBlockId === blk.id;
   if (blk.kind === 'html_canvas') {
     return renderHtmlCanvasBlock(blk, {
       isRaw: store.ui.rawBlockIds.has(blk.id),
-      isFull: store.ui.fullscreenBlockId === blk.id
+      isFull
     });
   }
   if (blk.kind === 'whiteboard') {
     return renderWhiteboardBlock(blk, {
-      isFull: store.ui.fullscreenBlockId === blk.id,
+      isFull,
       selectedNode: store.ui.selectedWbNode,
       renameTarget: store.ui.wbRenameTarget
     });
   }
+  if (blk.kind === 'events') {
+    return renderEventsCard(blk, {
+      events: store.state.calendarEvents || [],
+      todayIso: store.state.today || localIsoDate(),
+      now: new Date(),
+      isCloud: Boolean(store.cloud.baseUrl),
+      activeNoteId: store.activeNote()?.note_id
+    });
+  }
+  return null;
+}
+
+function renderBlockContent(blk, store, { locked, quotes }) {
+  const embed = renderEmbedBlock(blk, store);
+  if (embed) {
+    return embed;
+  }
   if (!locked && store.ui.editingBlockId === blk.id) {
-    const raw = blk.kind === 'diagram' ? blk.content || '' : blk.text || '';
-    const rows = Math.max(2, raw.split('\n').length + 1);
-    const nid = escapeHtml(store.activeNote()?.note_id || '');
-    return `<textarea class="typora-input" data-edit-block="${escapeHtml(blk.id)}" data-edit-note="${nid}" rows="${rows}" aria-label="编辑内容块">${escapeHtml(raw)}</textarea>`;
+    return renderEditingTextarea(blk, store);
   }
   const fn = READ_RENDERERS[blk.kind];
   if (fn) {
@@ -32,24 +72,12 @@ function renderBlockContent(blk, store, { locked, quotes }) {
       isFull: store.ui.fullscreenBlockId === blk.id
     });
   }
-  return `<p class="blk-p" data-focus-block="${escapeHtml(blk.id)}">${highlightInline(blk.text, quotes)}</p>`;
-}
-
-function renderCalendarStrip(store) {
-  const events = store.state.calendarEvents || [];
-  if (events.length === 0) {
-    return '';
-  }
-  const chips = events
-    .map((ev) => {
-      const targetAttr = ev.note_id
-        ? `data-open-note="${escapeHtml(ev.note_id)}"`
-        : `data-new-event-note="${escapeHtml(ev.event_id || '')}" ` +
-          `data-event-title="${escapeHtml(ev.title || '会议纪要')}"`;
-      return `<button type="button" class="cal-pulse-chip" ${targetAttr}><span class="mono-num">${escapeHtml(ev.start_hhmm || '')}</span> ${escapeHtml(ev.title || '')}</button>`;
-    })
-    .join('');
-  return `<details class="cal-pulse-strip" open><summary>今日日程脉络 · ${events.length} 场</summary><div class="cal-pulse-row">${chips}</div></details>`;
+  const bid = escapeHtml(blk.id);
+  const emptyCls = blk.text ? '' : ' is-empty';
+  const ph = emptyCls
+    ? ` data-placeholder="${escapeHtml(PLACEHOLDERS.paragraph)}"`
+    : '';
+  return `<p class="blk-p${emptyCls}" data-focus-block="${bid}"${ph}>${highlightInline(blk.text, quotes)}</p>`;
 }
 
 function renderProposalBanner(note, store) {
@@ -62,10 +90,16 @@ function renderProposalBanner(note, store) {
   const first = openProps[0];
   const pid = escapeHtml(first.proposal_id);
   const extra = openProps.length > 1 ? `（共 ${openProps.length} 条待审）` : '';
-  return `<div class="proposal-banner no-print"><span class="banner-dot"></span><span class="banner-text"><strong>${escapeHtml(first.author)}</strong> 提交了待审提案${extra}：${escapeHtml(first.message)}</span><button type="button" class="mini-btn accent" data-merge-proposal="${pid}">一键采纳</button><button type="button" class="mini-btn" data-open-drawer="proposals">查看 Diff</button><button type="button" class="mini-btn" data-discard-proposal="${pid}">忽略</button></div>`;
+  return (
+    `<div class="proposal-banner no-print"><span class="banner-dot"></span>` +
+    `<span class="banner-text"><strong>${escapeHtml(first.author)}</strong> 提交了待审提案${extra}：${escapeHtml(first.message)}</span>` +
+    `<button type="button" class="mini-btn accent" data-merge-proposal="${pid}">一键采纳</button>` +
+    `<button type="button" class="mini-btn" data-open-drawer="proposals">查看 Diff</button>` +
+    `<button type="button" class="mini-btn" data-discard-proposal="${pid}">忽略</button></div>`
+  );
 }
 
-function collectBlockCommentsMeta(noteId, comments) {
+export function collectBlockCommentsMeta(noteId, comments) {
   const counts = new Map();
   const quotes = new Map();
   for (const c of comments || []) {
@@ -100,7 +134,7 @@ function renderReferencesFooter(note) {
   return `<footer class="note-references"><div class="rail-kicker">REFERENCES &amp; LINKS</div><ol>${items}</ol></footer>`;
 }
 
-function renderBlockRow(blk, meta, store, locked) {
+export function renderBlockRow(blk, meta, store, locked) {
   const bid = escapeHtml(blk.id);
   const cCount = meta.counts.get(blk.id) || 0;
   const cBtn = cCount
@@ -108,48 +142,65 @@ function renderBlockRow(blk, meta, store, locked) {
     : `<button type="button" class="blk-cmt-add no-print" data-comment-block="${bid}" title="批注" aria-label="添加批注">${ICONS.comment}</button>`;
   const extBtn =
     !locked && store.activeNote()?.kind === 'record'
-      ? `<button type="button" class="blk-del" data-extract-block="${bid}" title="提升为文库文档" aria-label="提升为文库文档">${ICONS.docs}</button>`
+      ? `<button type="button" class="blk-del" data-extract-block="${bid}" title="提炼为 Paper" aria-label="提炼为 Paper">${ICONS.docs}</button>`
       : '';
   const delBtn = locked
     ? ''
     : `<button type="button" class="blk-del" data-delete-block="${bid}" title="删除" aria-label="删除内容块">${ICONS.trash}</button>`;
   const cls = cCount ? 'blk-wrap has-comments' : 'blk-wrap';
+  const editing = store.ui.editingBlockId === blk.id ? ' is-editing' : '';
   return (
-    `<div class="${cls}" data-block-wrap="${bid}">` +
+    `<div class="${cls}${editing}" data-block-wrap="${bid}">` +
     `${renderBlockContent(blk, store, { locked, quotes: meta.quotes.get(blk.id) })}` +
     `<div class="blk-toolbar no-print">${cBtn}${extBtn}${delBtn}</div></div>`
   );
 }
 
-function renderNoteHeader(note, locked) {
-  const headHash = (note.head_commit_id || 'init').slice(0, 8);
-  const policyBadge = POLICY_BADGES[note.write_policy] || '';
-  const tagsHtml = (note.tags || [])
+function renderNoteTags(note, locked, store) {
+  const nid = escapeHtml(note.note_id);
+  const tags = (note.tags || [])
     .map((t) => `<span class="meta-tag">#${escapeHtml(t)}</span>`)
     .join('');
-  const label =
-    note.kind === 'record' ? 'RECORD' : escapeHtml(note.collection || 'DOC');
+  if (store.ui.tagEditNoteId === note.note_id) {
+    const cur = escapeHtml((note.tags || []).join(', '));
+    return (
+      `${tags}<input class="inline-tag-input" data-tag-input="${nid}" ` +
+      `value="${cur}" placeholder="输入标签，逗号分隔，回车保存" ` +
+      `aria-label="编辑标签">`
+    );
+  }
+  const addBtn = locked
+    ? ''
+    : `<button type="button" class="meta-add-tag no-print" data-add-tag="${nid}" title="添加标签">+ 标签</button>`;
+  return `${tags}${addBtn}`;
+}
+
+function renderNoteHeader(note, locked, store) {
+  const headHash = (note.head_commit_id || 'init').slice(0, 8);
+  const policyBadge = POLICY_BADGES[note.write_policy] || '';
+  const isDoc = note.kind === 'doc';
+  const label = isDoc ? escapeHtml(note.collection || 'Paper') : '日常记录';
   const count = (note.commits || []).length;
+  const verLabel = count ? `v${count} · ${headHash}` : '本地草稿';
   const editAttr = locked
     ? 'contenteditable="false"'
     : 'contenteditable="true"';
+  const backBtn = isDoc
+    ? `<button type="button" class="note-back-btn no-print" data-papers-home>${ICONS.back}<span>Papers</span></button>`
+    : '';
   return `
   <header class="note-header">
-    <h1 class="note-title" ${editAttr} data-note-title="${escapeHtml(note.note_id)}">${escapeHtml(note.title)}</h1>
-    <div class="note-meta-line">
-      <span>${label}</span>
-      <span>·</span>
-      <button type="button" class="meta-link" data-open-drawer="history">commit ${escapeHtml(headHash)} (${count})</button>
-      ${policyBadge}
-      ${tagsHtml}
-    </div>
+    ${backBtn}
+    <div class="note-breadcrumb"><span>${label}</span><span class="crumb-sep">/</span><button type="button" class="meta-link" data-open-drawer="history" title="查看版本历史">${escapeHtml(verLabel)}</button>${policyBadge}</div>
+    <h1 class="note-title" ${editAttr} data-note-title="${escapeHtml(note.note_id)}" data-placeholder="无标题 Paper">${escapeHtml(note.title)}</h1>
+    <div class="note-meta-line">${renderNoteTags(note, locked, store)}</div>
   </header>`;
 }
 
 export function renderArticle(store) {
   const note = store.activeNote();
   if (!note) {
-    return '<div class="empty-state">暂无文档，点击右上角新建。</div>';
+    return '<div class="empty-state">选择或新建一篇 Paper 开始写作。</div>';
   }
   const locked = note.write_policy === 'locked';
   const meta = collectBlockCommentsMeta(note.note_id, store.state.comments);
@@ -159,30 +210,29 @@ export function renderArticle(store) {
   const abstractHtml = note.summary
     ? `<div class="note-abstract"><span class="abstract-kicker">ABSTRACT</span><p>${escapeHtml(note.summary)}</p></div>`
     : '';
-  const pulseHtml = note.kind === 'record' ? renderCalendarStrip(store) : '';
-  const insertStrip = locked
+  const tail = locked
     ? ''
-    : `<div class="insert-strip no-print">
-    <button type="button" class="mini-btn" data-insert-kind="heading">+ 标题</button>
-    <button type="button" class="mini-btn" data-insert-kind="paragraph">+ 段落</button>
-    <button type="button" class="mini-btn" data-insert-kind="list">+ 清单</button>
-    <button type="button" class="mini-btn" data-insert-kind="code">+ 代码</button>
-    <button type="button" class="mini-btn" data-insert-kind="callout">+ 提示框</button>
-    <button type="button" class="mini-btn" data-insert-kind="math">+ 公式</button>
-    <button type="button" class="mini-btn" data-insert-kind="diagram">+ Mermaid</button>
-    <button type="button" class="mini-btn" data-insert-kind="html_canvas">+ HTML 画板</button>
-    <button type="button" class="mini-btn" data-insert-kind="whiteboard">+ 自由白板</button>
-  </div>`;
+    : '<div class="note-surface-tail" data-surface-tail aria-hidden="true"></div>';
   return `
 <article class="note-article" data-numbered="${store.prefs.numbered ? 'on' : 'off'}">
   ${renderProposalBanner(note, store)}
-  ${pulseHtml}
-  ${renderNoteHeader(note, locked)}
+  ${renderNoteHeader(note, locked, store)}
   ${abstractHtml}
   <div class="note-blocks">${blocksHtml}</div>
   ${renderReferencesFooter(note)}
-  ${insertStrip}
+  ${tail}
 </article>`;
+}
+
+function renderMediaDock(store) {
+  const recCls = store.ui.isRecording ? ' is-recording' : '';
+  const recLabel = store.ui.isRecording ? '停止录音' : '语音速记';
+  return (
+    `<div class="media-dock no-print" role="toolbar" aria-label="媒体插入">` +
+    `<button type="button" class="dock-btn" data-upload-image title="上传图片">${ICONS.image}<span>图片</span></button>` +
+    `<button type="button" class="dock-btn${recCls}" id="voice-capture-btn" title="${recLabel}" aria-label="${recLabel}" aria-pressed="${Boolean(store.ui.isRecording)}">${ICONS.mic}<span>${store.ui.isRecording ? '停止' : '录音'}</span></button>` +
+    `</div>`
+  );
 }
 
 export function renderQuickRecordBar(store) {
@@ -190,16 +240,17 @@ export function renderQuickRecordBar(store) {
   if (note?.write_policy === 'locked') {
     return '';
   }
-  const placeholder =
-    note?.kind === 'record'
-      ? '记一笔...（回车追加时间戳块 · # 标题 · $$公式$$ · @agent）'
-      : '快速追加段落到当前文档...';
+  if (store.state.space === 'doc') {
+    return store.ui.view === 'editor' ? renderMediaDock(store) : '';
+  }
   const recCls = store.ui.isRecording ? ' is-recording' : '';
   const recLabel = store.ui.isRecording ? '停止录音' : '语音速记';
-  return `
-<form class="quick-record-bar no-print" id="quick-record-form">
-  <input id="quick-record-input" type="text" autocomplete="off" aria-label="${placeholder}" placeholder="${placeholder}">
-  <button type="button" class="icon-btn rec-btn${recCls}" id="voice-capture-btn" title="${recLabel}" aria-label="${recLabel}" aria-pressed="${Boolean(store.ui.isRecording)}">${ICONS.mic}</button>
-  <button type="submit" class="primary-btn">记入</button>
-</form>`;
+  return (
+    `<form class="quick-record-bar no-print" id="quick-record-form">` +
+    `<input id="quick-record-input" type="text" autocomplete="off" aria-label="记一笔" placeholder="记一笔… 输入 / 插入块，@ 关联日程或 Agent">` +
+    `<button type="button" class="icon-btn" data-upload-image title="上传图片" aria-label="上传图片">${ICONS.image}</button>` +
+    `<button type="button" class="icon-btn rec-btn${recCls}" id="voice-capture-btn" title="${recLabel}" aria-label="${recLabel}" aria-pressed="${Boolean(store.ui.isRecording)}">${ICONS.mic}</button>` +
+    `<button type="submit" class="primary-btn" aria-label="记入">${ICONS.send}<span class="send-label">记入</span></button>` +
+    `</form>`
+  );
 }

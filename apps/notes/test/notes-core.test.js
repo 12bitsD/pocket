@@ -100,6 +100,7 @@ test('Sandboxed HTML canvas injects theme vars and height bridge', () => {
 
 test('Store supports Git commits, revert, comments, and proposal merge', () => {
   const store = new NotesStore();
+  store.setSpace('record');
   const initialCommits = store.activeNote().commits.length;
   store.appendQuickRecord('Logged an offline idea #focus');
   assert.equal(store.activeNote().commits.length, initialCommits + 1);
@@ -116,7 +117,7 @@ test('Store supports Git commits, revert, comments, and proposal merge', () => {
 
   const md = exportNoteMarkdown(store.activeNote());
   assert.match(md, /<!-- blk:blk_p1 -->/);
-  assert.equal(searchNotes(store.state.notes, 'Pocket Notes').length, 1);
+  assert.equal(searchNotes(store.state.notes, 'Pocket Papers').length, 1);
 
   const diffs = diffBlockLists(
     [{ id: 'a', kind: 'paragraph', text: 'v1' }],

@@ -120,6 +120,32 @@ export async function revertNoteViaCloud(commitId, store) {
   }
 }
 
+export async function fetchEventsWindow(store, startIso, endIso) {
+  if (!store.cloud.baseUrl) {
+    return;
+  }
+  try {
+    const client = new PocketNotesCloudClient(store.cloud);
+    const data = await client.rpc('event.list', {
+      start_date: startIso,
+      end_date: endIso
+    });
+    const byKey = new Map();
+    const merged = [
+      ...(store.state.calendarEvents || []),
+      ...(data?.events || [])
+    ];
+    for (const ev of merged) {
+      const day = ev.instance_date || ev.event_date || '';
+      byKey.set(`${ev.event_id}:${day}`, ev);
+    }
+    store.state.calendarEvents = [...byKey.values()];
+    store.emitUi();
+  } catch {
+    store.flash('日程拉取失败，已展示本地缓存');
+  }
+}
+
 function applyPulledWorkspace(store, synced) {
   store.state.notes = mergeSyncedNotes(store.state.notes, synced.notes);
   const missing =
