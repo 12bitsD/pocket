@@ -113,6 +113,7 @@ android {
                     logger.warn('Skipping Robolectric tests: no Linux arm64 native runtime')
                     filter {
                         excludeTestsMatching 'com.pocket.calendar.PocketWidgetProviderTest'
+                        excludeTestsMatching 'com.pocket.calendar.SystemBarInsetBridgeTest'
                     }
                 }
             }

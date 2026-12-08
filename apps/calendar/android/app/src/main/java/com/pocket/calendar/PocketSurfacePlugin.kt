@@ -50,6 +50,19 @@ class PocketSurfacePlugin : Plugin() {
     }
 
     @PluginMethod
+    fun getSafeAreaInsets(call: PluginCall) {
+        val insets = SystemBarInsetBridge.currentInsets()
+        call.resolve(
+            JSObject().apply {
+                put("top", insets.top)
+                put("right", insets.right)
+                put("bottom", insets.bottom)
+                put("left", insets.left)
+            }
+        )
+    }
+
+    @PluginMethod
     fun stopLiveUpdate(call: PluginCall) {
         FluidAlertService.stop(context)
         call.resolve(JSObject().apply { put("stopped", true) })
