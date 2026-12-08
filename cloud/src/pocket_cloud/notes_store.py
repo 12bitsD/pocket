@@ -6,7 +6,6 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .errors import RpcError
-from .notes_auth import check_note_acl, enforce_write_policy
 from .notes_blocks import (
     BLOB_BLOCK_KINDS,
     BLOB_KIND_MAP,
@@ -15,15 +14,15 @@ from .notes_blocks import (
 from .notes_views import extract_search_text
 from .sync_log import log_upsert
 
-__all__ = (
-    "CommitRequest", "check_note_acl", "commit_note_blocks",
-    "dehydrate_blocks", "enforce_write_policy", "ensure_daily_record",
-    "fetch_commit_blocks", "fetch_note_by_ref", "hydrate_blocks",
-    "lock_note_for_update", "parse_semantic_date", "serialize_note_row",
-    "store_blob",
-)
-
 ISO_DATE_LEN = 10
+NOTE_NOT_FOUND = "NOTE_NOT_FOUND"
+
+
+@dataclass(frozen=True)
+class NoteRef:
+    namespace: str
+    ref: str
+    today: date
 
 
 @dataclass(frozen=True)
@@ -37,6 +36,7 @@ class CommitRequest:
     base_commit_id: str | None = None
     milestone_tag: str | None = None
     allow_rebase: bool = False
+    locked: dict | None = None
 
 
 async def store_blob(
@@ -70,10 +70,9 @@ async def _verify_blob_hashes(
     found = {row[0] for row in await cursor.fetchall()}
     missing = hashes - found
     if missing:
+        bad = sorted(missing)[0]
         raise RpcError(
-            422,
-            "INVALID_BLOB_HASH",
-            f"Unknown blob_hash in namespace: {sorted(missing)[0]}",
+            422, "INVALID_BLOB_HASH", f"Unknown blob_hash in namespace: {bad}"
         )
 
 
@@ -174,33 +173,49 @@ def parse_semantic_date(ref: str, today: date) -> date | None:
     return None
 
 
+def _note_ref_sql(target: NoteRef) -> tuple[str, tuple]:
+    sem_date = parse_semantic_date(target.ref, target.today)
+    if sem_date is not None:
+        return (
+            "SELECT * FROM notes WHERE namespace = %s AND kind = 'record' "
+            "AND anchor_date = %s AND deleted_at IS NULL",
+            (target.namespace, sem_date),
+        )
+    return (
+        "SELECT * FROM notes WHERE namespace = %s AND deleted_at IS NULL "
+        "AND (note_id = %s OR slug = %s) "
+        "ORDER BY (note_id = %s) DESC LIMIT 1",
+        (target.namespace, target.ref, target.ref, target.ref),
+    )
+
+
+async def _select_note_ref(conn, sql: str, args: tuple, suffix: str):
+    async with conn.cursor(row_factory=dict_row) as cur:
+        await cur.execute(sql + suffix, args)
+        return await cur.fetchone()
+
+
 async def fetch_note_by_ref(
     conn, *, namespace: str, ref: str, today: date
 ) -> dict | None:
-    sem_date = parse_semantic_date(ref, today)
-    async with conn.cursor(row_factory=dict_row) as cur:
-        if sem_date is not None:
-            await cur.execute(
-                """
-                SELECT * FROM notes
-                WHERE namespace = %s AND kind = 'record'
-                  AND anchor_date = %s AND deleted_at IS NULL
-                """,
-                (namespace, sem_date),
-            )
-        else:
-            await cur.execute(
-                """
-                SELECT * FROM notes
-                WHERE namespace = %s AND deleted_at IS NULL
-                  AND (note_id = %s OR slug = %s)
-                ORDER BY (note_id = %s) DESC
-                LIMIT 1
-                """,
-                (namespace, ref, ref, ref),
-            )
-        row = await cur.fetchone()
+    sql, args = _note_ref_sql(NoteRef(namespace, ref, today))
+    row = await _select_note_ref(conn, sql, args, "")
     return serialize_note_row(row) if row is not None else None
+
+
+async def lock_note_by_ref(
+    tx, *, namespace: str, ref: str, today: date
+) -> dict:
+    sql, args = _note_ref_sql(NoteRef(namespace, ref, today))
+    row = await _select_note_ref(tx, sql, args, " FOR UPDATE")
+    if row is None:
+        raise RpcError(
+            404,
+            NOTE_NOT_FOUND,
+            f"Note not found: {ref}",
+            hint="Use note.list or GET /v1/notes to inspect available notes.",
+        )
+    return serialize_note_row(row)
 
 
 async def lock_note_for_update(tx, *, namespace: str, note_id: str) -> dict:
@@ -215,7 +230,7 @@ async def lock_note_for_update(tx, *, namespace: str, note_id: str) -> dict:
         )
         row = await cur.fetchone()
     if row is None:
-        raise RpcError(404, "NOTE_NOT_FOUND", f"Note not found: {note_id}")
+        raise RpcError(404, NOTE_NOT_FOUND, f"Note not found: {note_id}")
     return serialize_note_row(row)
 
 
@@ -305,16 +320,16 @@ async def fetch_commit_blocks(
 
 
 async def commit_note_blocks(tx, req: CommitRequest, now) -> tuple[dict, str]:
-    locked = await lock_note_for_update(
+    locked = req.locked or await lock_note_for_update(
         tx, namespace=req.namespace, note_id=req.note["note_id"]
     )
     head = locked.get("head_commit_id")
     has_base = req.base_commit_id is not None
-    if has_base and req.base_commit_id != head and not req.allow_rebase:
+    stale_base = has_base and req.base_commit_id != head
+    if stale_base and not req.allow_rebase:
+        msg = f"Base commit {req.base_commit_id} behind HEAD {head}"
         raise RpcError(
-            409,
-            "COMMIT_CONFLICT",
-            f"Base commit {req.base_commit_id} behind HEAD {head}",
+            409, "COMMIT_CONFLICT", msg,
             hint="Fetch latest head_commit_id and re-apply patch.",
         )
     search_text = extract_search_text(locked, req.blocks)
@@ -347,9 +362,8 @@ async def commit_note_blocks(tx, req: CommitRequest, now) -> tuple[dict, str]:
         )
         row = await cur.fetchone()
     if row is None:
-        raise RpcError(
-            404, "NOTE_NOT_FOUND", f"Note missing: {locked['note_id']}"
-        )
+        msg = f"Note missing: {locked['note_id']}"
+        raise RpcError(404, NOTE_NOT_FOUND, msg)
     updated = serialize_note_row(row)
     await log_upsert(
         tx, namespace=req.namespace, entity_type="note", snapshot=updated

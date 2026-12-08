@@ -40,10 +40,6 @@ body {
   border-bottom: 1px solid var(--rule);
 }
 
-.mobile-menu-btn {
-  display: none;
-}
-
 .topbar-badge {
   display: inline-flex;
   align-items: center;
@@ -285,12 +281,6 @@ body {
   margin: 4px 0 0;
 }
 
-.mono-num {
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--vermilion);
-}
-
 .proposal-banner {
   display: flex;
   flex-wrap: wrap;
@@ -504,30 +494,6 @@ body {
   border-bottom: 1.5px solid var(--vermilion);
   border-radius: 2px;
   padding: 0 2px;
-}
-
-.blk-entry {
-  display: grid;
-  grid-template-columns: 48px auto 1fr;
-  gap: 8px;
-  align-items: baseline;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--rule);
-}
-
-.entry-time {
-  font: 400 12px var(--mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-3);
-}
-
-.entry-author {
-  font: 500 11.5px var(--mono);
-  color: var(--ink-2);
-}
-
-.entry-author.is-agent {
-  color: var(--pine);
 }
 
 .blk-pocket-ref {
@@ -1353,9 +1319,6 @@ body {
     height: auto;
     padding: calc(8px + env(safe-area-inset-top, 0px)) 12px 8px;
     gap: 8px;
-  }
-  .mobile-menu-btn {
-    display: inline-flex;
   }
   .brand-mark {
     display: none;

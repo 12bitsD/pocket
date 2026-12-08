@@ -20,7 +20,16 @@ class WriteTx:
 
 
 async def open_pool(database_url: str):
-    pool = AsyncConnectionPool(database_url, open=False)
+    pool = AsyncConnectionPool(
+        database_url,
+        open=False,
+        min_size=1,
+        max_size=20,
+        timeout=10.0,
+        max_idle=60.0,
+        max_lifetime=1800.0,
+        reconnect_timeout=5.0,
+    )
     await pool.open()
     return pool
 

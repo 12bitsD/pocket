@@ -209,3 +209,45 @@ async def test_notes_assets_download_and_locked_merge(client):
     )
     assert blocked.status_code == 403
     assert blocked.json()["error"]["code"] == "DOC_LOCKED"
+
+
+async def test_note_workspace_returns_single_snapshot(client):
+    created = await _rpc(
+        client,
+        "note.create",
+        dict(
+            title="Review Paper",
+            collection="研究",
+            markdown="First insight paragraph.",
+        ),
+        write=True,
+    )
+    doc_id = created.json()["data"]["note"]["note_id"]
+    await _rpc(
+        client,
+        "proposal.create",
+        dict(
+            ref=doc_id,
+            ops=[dict(op="append", block=dict(kind="paragraph", text="More"))],
+            author="@work-agent",
+        ),
+        write=True,
+    )
+    await _rpc(
+        client,
+        "comment.add",
+        dict(ref=doc_id, body="Looks good"),
+        write=True,
+    )
+    res = await _rpc(client, "note.workspace", dict(active_ref=doc_id))
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert len(data["notes"]) == 1
+    assert data["notes"][0]["block_count"] == 1
+    assert "First insight" in data["notes"][0]["excerpt"]
+    assert data["active_note"]["blocks"][0]["text"] == (
+        "First insight paragraph."
+    )
+    assert len(data["proposals"]) == 1
+    assert "diff" in data["proposals"][0]
+    assert len(data["comments"]) == 1

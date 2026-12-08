@@ -1,6 +1,6 @@
 import { buildCommandBlock } from '../domain/commands.js';
 import { localIsoDate, resolveEventWindow } from '../domain/events-view.js';
-import { fetchEventsWindow } from '../state/cloud-sync.js';
+import { fetchEventsWindow } from '../state/notes-live.js';
 import { autoResizeTextarea } from './editor-controller.js';
 import { openImagePicker } from './media-capture.js';
 

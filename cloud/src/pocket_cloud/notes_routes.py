@@ -33,10 +33,14 @@ from .notes_svc import (
     patch_note,
     update_note_meta,
 )
+from .notes_workspace import get_note_workspace
 
 
 def build_notes_routes(route_fn) -> dict:
     return {
+        "note.workspace": route_fn(
+            get_note_workspace, tx="read", scope="note.read"
+        ),
         "context.today": route_fn(
             get_today_context, tx="read", scope="note.read"
         ),

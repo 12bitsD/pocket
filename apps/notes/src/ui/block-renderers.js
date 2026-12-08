@@ -1,10 +1,10 @@
 import {
+  buildCalendarDeepLink,
   escapeHtml,
   renderInlineMarkdown,
   safeWidth
 } from '../domain/blocks.js';
 import { renderLatexHtml, renderMermaidSvg } from '../domain/math-diagram.js';
-import { buildCalendarDeepLink } from '../state/cloud-client.js';
 import { ICONS } from './icons.js';
 
 const VALID_TONES = new Set([
