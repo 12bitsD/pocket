@@ -18,11 +18,11 @@ from .notes_blocks import (
     normalize_block,
     normalize_blocks,
 )
+from .notes_blobs import hydrate_blocks
 from .notes_dsl import compile_whiteboard_dsl, validate_html_canvas
 from .notes_store import (
     fetch_commit_blocks,
     fetch_note_by_ref,
-    hydrate_blocks,
     parse_semantic_date,
     serialize_note_row,
 )

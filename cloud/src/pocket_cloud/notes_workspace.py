@@ -6,13 +6,13 @@ from .notes_auth import (
     note_allowed_by_rules,
     parse_limit,
 )
+from .notes_blobs import hydrate_blocks
 from .notes_comments import list_comments
 from .notes_diff import diff_blocks
 from .notes_proposals import serialize_proposal
 from .notes_read_svc import get_note
 from .notes_store import (
     fetch_commit_blocks,
-    hydrate_blocks,
     parse_semantic_date,
     serialize_note_row,
 )
