@@ -7,6 +7,7 @@ import {
 } from './block-caret.js';
 import { splitListBlock } from './list-editing.js';
 import { pasteProseBlocks } from './paste-blocks.js';
+import { playTactileCue } from './tactile.js';
 
 export { autoResizeTextarea, focusBlockAt, insertParagraphAfter };
 
@@ -99,6 +100,7 @@ function handleBackspaceAtStart(store, ta, noteId) {
     return true;
   }
   if (!ta.value) {
+    playTactileCue(store, 'delete');
     store.removeEmptyBlock(noteId, blk.id);
     focusNeighborOrNew(store, noteId, note.blocks, prev);
     return true;
@@ -189,6 +191,7 @@ export class EditorTypingController {
       return false;
     }
     this.flushPending();
+    playTactileCue(this.store, 'complete');
     this.store.updateBlockByNote(
       noteId, bid, shortcut, 'Markdown 快捷转换'
     );

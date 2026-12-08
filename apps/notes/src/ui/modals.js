@@ -89,7 +89,8 @@ function renderThemeModal(store) {
     ),
     optChip(p.measure === 'wide', prefAttr('measure', 'wide'), '宽栏 宽幅'),
     optChip(p.numbered, 'data-toggle-numbered', '章节自动编号'),
-    optChip(p.showComments, 'data-toggle-comments', '页边批注栏')
+    optChip(p.showComments, 'data-toggle-comments', '页边批注栏'),
+    optChip(p.sound !== false, 'data-toggle-sound', '纸墨质感音效')
   ].join('');
   return `
 <div class="modal-head"><strong>阅读主题与论文排版</strong><button type="button" class="icon-btn" data-close-overlay aria-label="关闭">${ICONS.close}</button></div>

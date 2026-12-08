@@ -204,6 +204,7 @@ const CLICK_HANDLERS = Object.freeze({
   toggleNumbered: (_, s) => s.updatePrefs({ numbered: !s.prefs.numbered }),
   toggleComments: (_, s) =>
     s.updatePrefs({ showComments: !s.prefs.showComments }),
+  toggleSound: (_, s) => s.updatePrefs({ sound: s.prefs.sound === false }),
   triggerPrint: (_, s) => {
     const note = s.activeNote();
     const prevTitle = document.title;

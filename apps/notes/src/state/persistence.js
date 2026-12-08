@@ -11,6 +11,7 @@ export const DEFAULT_PREFS = Object.freeze({
   measure: 'paper',
   numbered: true,
   showComments: true,
+  sound: true,
   pdfTemplate: 'paper'
 });
 
