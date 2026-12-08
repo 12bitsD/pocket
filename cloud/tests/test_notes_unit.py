@@ -1,5 +1,7 @@
 import base64
+import importlib.util
 import json
+from pathlib import Path
 
 import httpx
 import pytest
@@ -507,3 +509,62 @@ async def test_notes_web_mount_and_config_resolution(tmp_path):
         asset = await client.get("/notes/assets/index-a1b2.js")
         assert asset.status_code == 200
         assert "immutable" in asset.headers["cache-control"]
+
+
+def _load_caddy_route_script():
+    script = (
+        Path(__file__).resolve().parents[2]
+        / "scripts"
+        / "ensure-notes-caddy-route.py"
+    )
+    spec = importlib.util.spec_from_file_location("ensure_notes_caddy", script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+CADDY_SITE_FIXTURES = (
+    (
+        "https://43.143.237.222 {\n"
+        "\thandle /v1/* {\n\t\treverse_proxy 127.0.0.1:8787\n\t}\n"
+        "\thandle /healthz {\n\t\treverse_proxy 127.0.0.1:8787\n\t}\n"
+        "\thandle {\n\t\trespond 404\n\t}\n"
+        "}\n"
+    ),
+    (
+        "43.143.237.222 {\n"
+        "\treverse_proxy /v1/* 127.0.0.1:8787\n"
+        "\treverse_proxy /healthz 127.0.0.1:8787\n"
+        "}\n"
+    ),
+    (
+        "https://43.143.237.222 {\n"
+        "\troute {\n"
+        "\t\thandle /v1/* {\n\t\t\treverse_proxy 127.0.0.1:8787\n\t\t}\n"
+        "\t\trespond 404\n"
+        "\t}\n"
+        "}\n"
+    ),
+)
+
+
+def test_ensure_notes_caddy_route_variants_and_idempotency():
+    mod = _load_caddy_route_script()
+    prefix = "https://watch.example.com {\n\trespond 200\n}\n"
+    for site in CADDY_SITE_FIXTURES:
+        updated, changed = mod.ensure_notes_route(
+            text=prefix + site, host="43.143.237.222"
+        )
+        assert changed
+        assert updated.startswith(prefix)
+        assert "handle /notes* {" in updated
+        again, changed_again = mod.ensure_notes_route(
+            text=updated, host="43.143.237.222"
+        )
+        assert not changed_again and again == updated
+
+    full = "https://43.143.237.222 {\n\treverse_proxy 127.0.0.1:8787\n}\n"
+    same, changed_full = mod.ensure_notes_route(
+        text=full, host="43.143.237.222"
+    )
+    assert not changed_full and same == full
