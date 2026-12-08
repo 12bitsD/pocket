@@ -24,6 +24,20 @@ class PocketNotesPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun getSafeAreaInsets(call: PluginCall) {
+        val i = SystemBarInsetBridge.currentInsets()
+        call.resolve(
+            JSObject().apply {
+                put("top", i.top)
+                put("right", i.right)
+                put("bottom", i.bottom)
+                put("left", i.left)
+                put("keyboard", i.keyboard)
+            }
+        )
+    }
+
+    @PluginMethod
     fun setSystemBars(call: PluginCall) {
         val dark = call.getBoolean("dark") ?: false
         activity?.runOnUiThread {

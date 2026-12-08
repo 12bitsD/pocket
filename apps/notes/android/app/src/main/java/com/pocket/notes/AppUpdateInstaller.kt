@@ -35,7 +35,7 @@ object AppUpdateInstaller {
     private const val APK_MIME = "application/vnd.android.package-archive"
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 60_000
-    private const val MAX_APK_BYTES = 80L * 1024L * 1024L
+    private const val MAX_APK_BYTES = 20L * 1024L * 1024L
     private const val MAX_REDIRECTS = 5
     private val REDIRECT_CODES = setOf(
         HttpURLConnection.HTTP_MOVED_PERM,
@@ -176,7 +176,7 @@ object AppUpdateInstaller {
                         if (read <= 0) break
                         total += read
                         if (total > MAX_APK_BYTES) {
-                            throw IllegalStateException("APK exceeds 80MB")
+                            throw IllegalStateException("安装包超过 20MB 上限")
                         }
                         if (length > 0L) {
                             val pct = (total * 100L / length).toInt()

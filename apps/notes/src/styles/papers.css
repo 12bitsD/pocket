@@ -5,6 +5,17 @@
   --stage-pad-y: clamp(20px, 3.2vw, 44px);
   --side-w: clamp(210px, 17vw, 260px);
   --paper-max: 1640px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-keyboard: 0px;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overscroll-behavior-y: none;
 }
 
 html,
@@ -797,8 +808,8 @@ body:has(.quick-record-bar) .note-stage {
 /* Compact Media Dock (Papers Editor) --------------------------------------- */
 .media-dock {
   position: fixed;
-  right: calc(22px + env(safe-area-inset-right, 0px));
-  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  right: calc(22px + var(--safe-right));
+  bottom: calc(20px + var(--safe-bottom));
   display: inline-flex;
   gap: 4px;
   padding: 5px;
@@ -830,6 +841,31 @@ body:has(.quick-record-bar) .note-stage {
 
 .send-label {
   margin-left: 4px;
+}
+
+@media (pointer: coarse) {
+  .pop-item {
+    min-height: 44px;
+    padding: 8px 10px;
+  }
+  .ev-tab {
+    min-height: 34px;
+    padding: 6px 12px;
+  }
+  .dock-btn {
+    min-height: 38px;
+    padding: 8px 12px;
+  }
+  .paper-tag-chip,
+  .meta-add-tag {
+    min-height: 32px;
+    padding: 5px 10px;
+  }
+  .notes-topbar .icon-btn,
+  .notes-topbar .mini-btn {
+    min-height: 34px;
+    min-width: 34px;
+  }
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -878,7 +914,7 @@ body:has(.quick-record-bar) .note-stage {
     flex-wrap: nowrap;
     gap: 6px;
     min-height: 52px;
-    padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px;
+    padding: calc(6px + var(--safe-top)) calc(10px + var(--safe-right)) 6px calc(10px + var(--safe-left));
   }
   .top-left,
   .top-right {
@@ -925,15 +961,33 @@ body:has(.quick-record-bar) .note-stage {
     left: 0;
     bottom: 0;
     max-height: 100dvh;
+    padding-top: calc(16px + var(--safe-top));
+    padding-bottom: calc(16px + var(--safe-bottom));
     background: var(--paper);
     z-index: 60;
   }
   .note-stage {
-    padding: 18px 16px 112px;
+    padding: 18px 16px calc(112px + var(--safe-bottom));
     width: 100%;
   }
   body:has(.quick-record-bar) .note-stage {
-    padding-bottom: 164px;
+    padding-bottom: calc(156px + var(--safe-bottom));
+  }
+  .note-title {
+    font-size: clamp(1.5rem, 6.4vw, 1.85rem);
+    line-height: 1.32;
+    overflow-wrap: anywhere;
+  }
+  .quick-record-bar {
+    bottom: calc(10px + var(--safe-bottom) + var(--safe-keyboard));
+    width: calc(100vw - 20px - var(--safe-left) - var(--safe-right));
+  }
+  .notes-toast {
+    bottom: calc(72px + var(--safe-bottom) + var(--safe-keyboard));
+  }
+  .drawer-panel {
+    padding-top: var(--safe-top);
+    padding-bottom: var(--safe-bottom);
   }
   .note-article,
   .note-header,
@@ -976,8 +1030,8 @@ body:has(.quick-record-bar) .note-stage {
     justify-self: start;
   }
   .media-dock {
-    right: 12px;
-    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    right: calc(12px + var(--safe-right));
+    bottom: calc(12px + var(--safe-bottom) + var(--safe-keyboard));
   }
   .pop-head kbd {
     display: none;
