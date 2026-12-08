@@ -11,8 +11,25 @@ function nextListPrefix(line) {
   if (!m) {
     return '- ';
   }
-  const marker = m[3].includes('[') ? ' [ ] ' : m[3];
-  return `${m[1]}${m[2]}${marker}`;
+  const ordered = /^\d+\.$/.test(m[2]);
+  const marker = ordered ? `${Number(m[2].slice(0, -1)) + 1}.` : '-';
+  const task = m[3].includes('[') ? ' [ ] ' : ' ';
+  return `${m[1]}${marker}${task}`;
+}
+
+export function renumberOrderedList(text) {
+  let n = 0;
+  return text
+    .split('\n')
+    .map((line) => {
+      if (/^\s*\d+\.\s+/.test(line)) {
+        n += 1;
+        return line.replace(/^(\s*)\d+\./, `$1${n}.`);
+      }
+      n = 0;
+      return line;
+    })
+    .join('\n');
 }
 
 function exitList(ctx, lineStart, lineEnd) {
@@ -21,14 +38,16 @@ function exitList(ctx, lineStart, lineEnd) {
   const head = val.slice(0, lineStart).trim();
   const bid = ctx.blk.id;
   if (head) {
-    ctx.store.updateBlockByNote(ctx.noteId, bid, { text: head }, '结束列表');
+    const cleanHead = renumberOrderedList(head);
+    ctx.store.updateBlockByNote(ctx.noteId, bid, { text: cleanHead }, '结束列表');
   } else {
     ctx.store.removeEmptyBlock(ctx.noteId, bid, '结束列表');
   }
   const para = insertParagraphAfter(ctx.store, ctx.noteId, bid);
   if (rest && para) {
     ctx.store.insertBlockAfter(
-      ctx.noteId, para.id, { kind: 'list', text: rest }, '拆分列表'
+      ctx.noteId, para.id,
+      { kind: 'list', text: renumberOrderedList(rest) }, '拆分列表'
     );
   }
   if (para) {
@@ -48,7 +67,8 @@ export function splitListBlock(ctx) {
     return;
   }
   const prefix = nextListPrefix(line);
-  const nextVal = `${val.slice(0, caret)}\n${prefix}${val.slice(caret)}`;
+  const raw = `${val.slice(0, caret)}\n${prefix}${val.slice(caret)}`;
+  const nextVal = prefix.trim().endsWith('.') ? renumberOrderedList(raw) : raw;
   ctx.store.stageBlockText(ctx.noteId, ctx.blk.id, nextVal);
   ctx.ta.value = nextVal;
   const pos = caret + 1 + prefix.length;

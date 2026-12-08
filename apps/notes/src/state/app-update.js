@@ -149,19 +149,31 @@ export async function installNotesAppUpdate(store) {
     return null;
   }
   const base = store.cloud.baseUrl.replace(/\/+$/, '');
-  store.flash(`正在下载 v${release.version_name}…`);
-  const res = await plugin.installAppUpdate({
-    url: `${base}${release.download_path}`,
-    namespace: store.cloud.namespace || 'default',
-    sha256: release.sha256 || '',
-    versionName: release.version_name || ''
+  store.ui.updateProgress = 0;
+  store.emitUi();
+  const sub = await plugin.addListener?.('updateProgress', (ev) => {
+    const raw = Number(ev?.percent) || 0;
+    store.ui.updateProgress = Math.max(0, Math.min(100, raw));
+    store.emitUi();
   });
-  if (res?.status === 'PERMISSION_REQUIRED') {
-    store.flash('请先允许安装未知来源应用，再重试更新');
-  } else {
-    store.flash('已调起系统安装器');
+  try {
+    const res = await plugin.installAppUpdate({
+      url: `${base}${release.download_path}`,
+      namespace: store.cloud.namespace || 'default',
+      sha256: release.sha256 || '',
+      versionName: release.version_name || ''
+    });
+    if (res?.status === 'PERMISSION_REQUIRED') {
+      store.flash('请先允许安装未知来源应用，再重试更新');
+    } else {
+      store.flash('已调起系统安装器');
+    }
+    return res;
+  } finally {
+    sub?.remove?.();
+    store.ui.updateProgress = null;
+    store.emitUi();
   }
-  return res;
 }
 
 export function renderUpdateBanner(store) {
@@ -171,12 +183,22 @@ export function renderUpdateBanner(store) {
   }
   const ver = escapeHtml(upd.version_name || '');
   const notes = upd.notes ? ` · ${escapeHtml(upd.notes)}` : '';
+  const pct = store.ui.updateProgress;
+  const downloading = typeof pct === 'number';
+  const bar = downloading
+    ? `<div class="update-progress"><span style="width:${pct}%"></span></div>`
+    : '';
+  const label = downloading
+    ? `下载中 ${pct}%`
+    : `发现 Pocket Papers 新版 v${ver}${notes}`;
+  const actions = downloading
+    ? ''
+    : `<div class="notes-update-actions">` +
+      `<button type="button" class="primary-btn" data-install-app-update>立即更新</button>` +
+      `<button type="button" class="mini-btn" data-dismiss-app-update>稍后</button></div>`;
   return `
 <div class="notes-update-bar no-print" role="status">
-  <span>发现 Pocket Papers 新版 v${ver}${notes}</span>
-  <div class="notes-update-actions">
-    <button type="button" class="primary-btn" data-install-app-update>立即更新</button>
-    <button type="button" class="mini-btn" data-dismiss-app-update>稍后</button>
-  </div>
+  <div style="flex:1;min-width:0"><span>${label}</span>${bar}</div>
+  ${actions}
 </div>`;
 }

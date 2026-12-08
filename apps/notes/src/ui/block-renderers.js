@@ -130,7 +130,13 @@ export const READ_RENDERERS = Object.freeze({
   },
   code(blk) {
     const lang = escapeHtml(blk.props?.lang || 'text');
-    return `<pre class="blk-code width-outset" data-focus-block="${escapeHtml(blk.id)}"><span class="code-lang">${lang}</span><code>${escapeHtml(blk.text)}</code></pre>`;
+    const bid = escapeHtml(blk.id);
+    return (
+      `<div class="blk-code-card width-outset" data-focus-block="${bid}">` +
+      `<div class="code-head no-print"><span class="code-lang">${lang}</span>` +
+      `<button type="button" class="code-copy" data-copy-code="${bid}" aria-label="复制代码">复制</button></div>` +
+      `<pre class="blk-code"><code>${escapeHtml(blk.text)}</code></pre></div>`
+    );
   },
   math(blk) {
     return `<figure class="blk-math" data-focus-block="${escapeHtml(blk.id)}" role="math" aria-label="${escapeHtml(blk.text)}"><div class="math-display">${renderLatexHtml(blk.text)}</div>${figCaption(blk)}</figure>`;
@@ -143,7 +149,7 @@ export const READ_RENDERERS = Object.freeze({
     return (
       `<figure class="blk-diagram-card width-${w}${full}" data-block-id="${bid}">` +
       `<div class="canvas-bar no-print"><span class="canvas-title">${title}</span>` +
-      `<span class="canvas-meta">MERMAID · ${escapeHtml(w.toUpperCase())}</span>` +
+      `<span class="canvas-meta">矢量图表</span>` +
       `<div class="canvas-actions">` +
       `<button type="button" class="mini-btn" data-cycle-width="${bid}">画幅</button>` +
       `<button type="button" class="mini-btn" data-focus-block="${bid}">${ICONS.code} 源码</button>` +
@@ -166,7 +172,10 @@ export const READ_RENDERERS = Object.freeze({
   'pocket_ref': (blk) => {
     const kind = blk.props?.entity_kind || 'event';
     const eid = String(blk.props?.entity_id || '');
-    const meta = escapeHtml(blk.props?.meta || blk.props?.status || 'SYNCED');
+    const rawMeta = blk.props?.meta === '已提炼至文库'
+      ? '已提炼至 Paper'
+      : blk.props?.meta;
+    const meta = escapeHtml(rawMeta || blk.props?.status || '已同步');
     if (kind === 'note' && eid) {
       return `<button type="button" class="blk-pocket-ref" data-open-note="${escapeHtml(eid)}"><span class="ref-dot"></span><span class="ref-title">${escapeHtml(blk.text)}</span><span class="ref-meta">${meta}</span></button>`;
     }

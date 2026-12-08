@@ -13,8 +13,8 @@ body[data-note-theme="linen"] {
   --ink-3: #645e55;
   --border: #cbc3b4;
   --rule: rgba(26, 25, 23, 0.09);
-  --vermilion: #c44326;
-  --vermilion-wash: rgba(196, 67, 38, 0.09);
+  --vermilion: #b83d22;
+  --vermilion-wash: rgba(184, 61, 34, 0.09);
   --pine: #2d6a4f;
   --pine-wash: rgba(45, 106, 79, 0.1);
   --code-bg: #efeadf;
@@ -36,10 +36,10 @@ body[data-note-theme="charcoal"] {
   --subtle: #2b2925;
   --ink: #ede8df;
   --ink-2: #b4ada0;
-  --ink-3: #a0998d;
+  --ink-3: #a69e91;
   --border: #3d3a34;
   --rule: rgba(237, 232, 223, 0.1);
-  --vermilion: #e05a3f;
+  --vermilion: #e86a4f;
   --vermilion-wash: rgba(224, 90, 63, 0.16);
   --pine: #58a67e;
   --pine-wash: rgba(88, 166, 126, 0.16);
@@ -77,7 +77,7 @@ body[data-note-theme="sage"] {
   --ink-3: #57635a;
   --border: #c2ccc0;
   --rule: rgba(27, 34, 29, 0.09);
-  --vermilion: #ba442a;
+  --vermilion: #b03d24;
   --vermilion-wash: rgba(186, 68, 42, 0.09);
   --pine: #245b43;
   --pine-wash: rgba(36, 91, 67, 0.11);
@@ -93,10 +93,10 @@ body[data-note-theme="sepia-dark"] {
   --subtle: #312c27;
   --ink: #e8dfd3;
   --ink-2: #bcb09f;
-  --ink-3: #a69987;
+  --ink-3: #aba08f;
   --border: #443d35;
   --rule: rgba(232, 223, 211, 0.1);
-  --vermilion: #df674b;
+  --vermilion: #e67357;
   --vermilion-wash: rgba(223, 103, 75, 0.16);
   --pine: #64ab86;
   --pine-wash: rgba(100, 171, 134, 0.15);
@@ -107,9 +107,13 @@ body[data-note-theme="sepia-dark"] {
 }
 
 /* Typography Presets ------------------------------------------------------- */
+html {
+  font-synthesis-weight: none;
+}
+
 body[data-note-preset="paper"] {
   --note-measure: 64ch;
-  --note-leading: 1.74;
+  --note-leading: 1.8;
   --note-size: 16.5px;
   --note-gap: 0.95em;
   --note-body-font: var(--serif);

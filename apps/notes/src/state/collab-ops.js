@@ -258,7 +258,7 @@ export function buildExtractedRef(created) {
     props: {
       entity_kind: 'note',
       entity_id: created.note_id,
-      meta: '已提炼至文库'
+      meta: '已提炼至 Paper'
     }
   };
 }

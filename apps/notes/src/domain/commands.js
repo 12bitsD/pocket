@@ -57,14 +57,21 @@ export function detectTrigger({ text, caret }) {
   return { trigger: m[1], start: pos - m[2].length - 1, query: m[2] };
 }
 
+function commandMatches(cmd, q) {
+  if (cmd.label.toLowerCase().includes(q)) {
+    return true;
+  }
+  return cmd.keys
+    .split(' ')
+    .some((tok) => tok === q || (q.length >= 2 && tok.startsWith(q)));
+}
+
 export function filterSlashCommands(query) {
   const q = String(query || '').trim().toLowerCase();
   if (!q) {
     return SLASH_COMMANDS;
   }
-  return SLASH_COMMANDS.filter(
-    (c) => c.label.toLowerCase().includes(q) || c.keys.includes(q)
-  );
+  return SLASH_COMMANDS.filter((c) => commandMatches(c, q));
 }
 
 const COMMAND_BLOCK_BUILDERS = Object.freeze({

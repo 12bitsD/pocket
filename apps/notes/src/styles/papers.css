@@ -21,6 +21,26 @@ html {
 html,
 body {
   overflow-x: clip;
+  overscroll-behavior-x: none;
+}
+
+::selection {
+  background: rgba(196, 67, 38, 0.2);
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--vermilion);
+  outline-offset: 2px;
+}
+
+.note-article p,
+.note-article li,
+.blk-quote,
+.blk-callout,
+.paper-card-excerpt,
+.paper-card-title {
+  overflow-wrap: anywhere;
 }
 
 .notes-shell {
@@ -186,14 +206,14 @@ body:has(.quick-record-bar) .note-stage {
 }
 
 .note-surface-tail {
-  min-height: clamp(160px, 26vh, 320px);
+  min-height: clamp(180px, 28vh, 340px);
   max-width: var(--note-measure);
   margin-inline: auto;
   cursor: text;
 }
 
 .blk-p.is-empty {
-  min-height: 1.74em;
+  min-height: 1.8em;
   cursor: text;
 }
 
@@ -477,8 +497,31 @@ body:has(.quick-record-bar) .note-stage {
   border-bottom: 1px solid var(--rule);
 }
 
+.ev-row::before {
+  content: '';
+  position: absolute;
+  left: 113px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--rule);
+}
+
+.ev-row:first-child::before {
+  top: 50%;
+}
+
+.ev-row:last-child::before {
+  bottom: 50%;
+}
+
 .ev-row:last-child {
   border-bottom: 0;
+}
+
+.ev-row:has(.is-live) .ev-title {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .ev-time-col {
@@ -805,6 +848,73 @@ body:has(.quick-record-bar) .note-stage {
   color: var(--ink-3);
 }
 
+.paper-pin {
+  color: var(--vermilion);
+  background: var(--vermilion-wash);
+  font: 500 10.5px var(--sans);
+  padding: 1px 5px;
+  border-radius: 3px;
+  margin-right: 6px;
+}
+
+.search-clear {
+  padding: 2px 6px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.cmd-row-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  text-align: left;
+}
+
+.cmd-row-text strong {
+  font: 500 13.5px var(--sans);
+}
+
+.cmd-row-text small {
+  font: 400 11.5px var(--sans);
+  color: var(--ink-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-handle {
+  display: none;
+}
+
+@media (min-width: 640px) {
+  .paper-card.is-list {
+    padding: 12px 18px;
+  }
+  .paper-card.is-list .paper-card-excerpt {
+    -webkit-line-clamp: 1;
+  }
+  .paper-card.is-list .paper-card-foot {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+}
+
+.update-progress {
+  height: 3px;
+  background: var(--subtle);
+  border-radius: 2px;
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.update-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--vermilion);
+  transition: width var(--dur-ui) var(--ease);
+}
+
 /* Compact Media Dock (Papers Editor) --------------------------------------- */
 .media-dock {
   position: fixed;
@@ -862,9 +972,16 @@ body:has(.quick-record-bar) .note-stage {
     padding: 5px 10px;
   }
   .notes-topbar .icon-btn,
-  .notes-topbar .mini-btn {
+  .notes-topbar .mini-btn,
+  .drawer-head .icon-btn,
+  .modal-head .icon-btn {
     min-height: 34px;
     min-width: 34px;
+  }
+  .drawer-head .icon-btn,
+  .modal-head .icon-btn {
+    min-height: 38px;
+    min-width: 38px;
   }
 }
 
@@ -966,8 +1083,11 @@ body:has(.quick-record-bar) .note-stage {
     background: var(--paper);
     z-index: 60;
   }
+  body[data-note-preset="paper"] {
+    --note-leading: 1.78;
+  }
   .note-stage {
-    padding: 18px 16px calc(112px + var(--safe-bottom));
+    padding: 18px clamp(16px, 5vw, 24px) calc(112px + var(--safe-bottom));
     width: 100%;
   }
   body:has(.quick-record-bar) .note-stage {
@@ -986,8 +1106,31 @@ body:has(.quick-record-bar) .note-stage {
     bottom: calc(72px + var(--safe-bottom) + var(--safe-keyboard));
   }
   .drawer-panel {
-    padding-top: var(--safe-top);
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    max-height: 82dvh;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 14px 14px 0 0;
     padding-bottom: var(--safe-bottom);
+    box-shadow: var(--elev-2, 0 -8px 28px rgba(20, 18, 15, 0.14));
+  }
+  .sheet-handle {
+    display: block;
+    width: 36px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border);
+    margin: 8px auto 0;
+  }
+  .drawer-backdrop {
+    align-items: end;
+  }
+  .ev-row::before {
+    left: 103px;
   }
   .note-article,
   .note-header,

@@ -21,6 +21,7 @@ const KIND_LABELS = Object.freeze({
   table: '表格',
   divider: '分隔线',
   entry_stamp: '时间流',
+  events: '日程',
   media: '媒体',
   pocket_ref: '关联',
   html_canvas: 'HTML 画板',
@@ -69,7 +70,7 @@ export function renderMarginComments(store) {
     return '';
   }
   const cards = list.map((c) => renderCommentCard(c, store)).join('');
-  return `<aside class="margin-rail no-print" aria-label="页边批注"><div class="rail-kicker">MARGIN COMMENTS · ${list.length}</div>${cards}</aside>`;
+  return `<aside class="margin-rail no-print" aria-label="页边批注"><div class="rail-kicker">页边批注 · ${list.length}</div>${cards}</aside>`;
 }
 
 function renderCommentCard(cmt, store) {
@@ -309,6 +310,7 @@ export function renderDrawer(store) {
   return `
 <div class="drawer-backdrop no-print" data-close-backdrop></div>
 <aside class="drawer-panel no-print" role="dialog" aria-modal="true" aria-label="${spec.title}">
+  <div class="sheet-handle" aria-hidden="true"></div>
   <div class="drawer-head">
     <strong>${spec.title}</strong>
     <button type="button" class="icon-btn" data-close-overlay aria-label="关闭">${ICONS.close}</button>

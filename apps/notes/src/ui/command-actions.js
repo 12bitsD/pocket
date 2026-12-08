@@ -103,28 +103,39 @@ function applySlashPick(ctx) {
   }
 }
 
-function insertEventReference(store, eventId) {
-  const note = store.activeNote();
-  if (!note) {
-    return;
+function placeMentionBlock(ctx, block, message) {
+  const noteId = ctx.field.dataset?.editNote || ctx.store.activeNote()?.note_id;
+  const bid = ctx.field.dataset?.editBlock;
+  const cleaned = cleanTriggerInBlock(ctx);
+  const current = (ctx.store.noteById(noteId)?.blocks || []).find(
+    (b) => b.id === bid
+  );
+  if (isBlankBlockTarget(current, cleaned)) {
+    ctx.store.updateBlockByNote(noteId, bid, block, message);
+  } else {
+    ctx.store.insertBlockAfter(noteId, bid, block, message);
   }
+  ctx.store.ui.editingBlockId = null;
+  ctx.store.emitUi();
+}
+
+function insertEventReference(ctx, eventId) {
   const props = { range: 'single', event_id: eventId };
-  store.appendBlockToNote(
-    note.note_id,
+  placeMentionBlock(
+    ctx,
     { kind: 'events', width: 'outset', text: '关联日程', props },
     '关联日程'
   );
-  refreshEventsIfNeeded(store, props);
+  refreshEventsIfNeeded(ctx.store, props);
 }
 
-function insertPaperReference(store, noteId) {
-  const note = store.activeNote();
-  const target = store.noteById(noteId);
-  if (!note || !target) {
+function insertPaperReference(ctx, noteId) {
+  const target = ctx.store.noteById(noteId);
+  if (!target) {
     return;
   }
-  store.appendBlockToNote(
-    note.note_id,
+  placeMentionBlock(
+    ctx,
     {
       kind: 'pocket_ref',
       text: target.title || 'Paper',
@@ -140,11 +151,10 @@ function insertPaperReference(store, noteId) {
 
 function applyMentionPick(ctx) {
   if (ctx.item.eventId || ctx.item.noteId) {
-    cleanTriggerInBlock(ctx);
     if (ctx.item.eventId) {
-      insertEventReference(ctx.store, ctx.item.eventId);
+      insertEventReference(ctx, ctx.item.eventId);
     } else {
-      insertPaperReference(ctx.store, ctx.item.noteId);
+      insertPaperReference(ctx, ctx.item.noteId);
     }
     return;
   }

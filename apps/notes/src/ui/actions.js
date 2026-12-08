@@ -32,6 +32,21 @@ function toDataAttr(camelKey) {
   return `[data-${camelKey.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}]`;
 }
 
+function copyBlockCode(blockId, store) {
+  const blk = (store.activeNote()?.blocks || []).find((b) => b.id === blockId);
+  if (!blk) {
+    return;
+  }
+  const done = () => store.flash('已复制代码');
+  if (globalThis.navigator?.clipboard?.writeText) {
+    globalThis.navigator.clipboard.writeText(blk.text || '').then(done, () => {
+      store.flash('复制失败，请手动选择代码');
+    });
+    return;
+  }
+  store.flash('当前环境不支持一键复制');
+}
+
 function captureSelectionQuote() {
   const sel = globalThis.getSelection?.();
   const raw = sel ? String(sel.toString() || '').trim() : '';
@@ -75,6 +90,7 @@ const CLICK_HANDLERS = Object.freeze({
     s.setPaperFilter({ collection: d.paperCollection }),
   clearPaperFilter: (_, s) =>
     s.setPaperFilter({ tag: '', collection: '', query: '' }),
+  clearPaperQuery: (_, s) => s.setPaperFilter({ query: '' }),
   paperView: (d, s) => s.setPaperFilter({ view: d.paperView }),
   uploadImage: (_, s) => openImagePicker(s),
   eventRange: changeEventRange,
@@ -122,6 +138,7 @@ const CLICK_HANDLERS = Object.freeze({
     s.ui.editingBlockId = d.focusBlock;
     s.emitUi();
   },
+  copyCode: (d, s) => copyBlockCode(d.copyCode, s),
   deleteBlock: (d, s) => s.deleteBlock(d.deleteBlock),
   extractBlock: (d, s) => s.extractBlockToDoc(d.extractBlock),
   toggleTask: (d, s) => toggleTaskLine(d.toggleTask, d.taskLine, s),

@@ -131,7 +131,7 @@ function renderReferencesFooter(note) {
         `<li><button type="button" class="ref-jump" data-jump-block="${escapeHtml(r.id)}"><span class="ref-idx">[${idx + 1}]</span> ${escapeHtml(r.text)} <code>${escapeHtml(r.props?.entity_id || '')}</code></button></li>`
     )
     .join('');
-  return `<footer class="note-references"><div class="rail-kicker">REFERENCES &amp; LINKS</div><ol>${items}</ol></footer>`;
+  return `<footer class="note-references"><div class="rail-kicker">引用与关联</div><ol>${items}</ol></footer>`;
 }
 
 export function renderBlockRow(blk, meta, store, locked) {
@@ -208,7 +208,7 @@ export function renderArticle(store) {
     .map((blk) => renderBlockRow(blk, meta, store, locked))
     .join('');
   const abstractHtml = note.summary
-    ? `<div class="note-abstract"><span class="abstract-kicker">ABSTRACT</span><p>${escapeHtml(note.summary)}</p></div>`
+    ? `<div class="note-abstract"><span class="abstract-kicker">摘要</span><p>${escapeHtml(note.summary)}</p></div>`
     : '';
   const tail = locked
     ? ''
@@ -247,7 +247,7 @@ export function renderQuickRecordBar(store) {
   const recLabel = store.ui.isRecording ? '停止录音' : '语音速记';
   return (
     `<form class="quick-record-bar no-print" id="quick-record-form">` +
-    `<input id="quick-record-input" type="text" autocomplete="off" aria-label="记一笔" placeholder="记一笔… 输入 / 插入块，@ 关联日程或 Agent">` +
+    `<textarea id="quick-record-input" rows="1" autocomplete="off" aria-label="记一笔" placeholder="记一笔… Enter 记入，Shift+Enter 换行，/ 或 @ 唤起"></textarea>` +
     `<button type="button" class="icon-btn" data-upload-image title="上传图片" aria-label="上传图片">${ICONS.image}</button>` +
     `<button type="button" class="icon-btn rec-btn${recCls}" id="voice-capture-btn" title="${recLabel}" aria-label="${recLabel}" aria-pressed="${Boolean(store.ui.isRecording)}">${ICONS.mic}</button>` +
     `<button type="submit" class="primary-btn" aria-label="记入">${ICONS.send}<span class="send-label">记入</span></button>` +

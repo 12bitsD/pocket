@@ -190,9 +190,12 @@ export class CommandPopover {
 
   renderMenu(host, field) {
     if (this.items.length === 0) {
+      const hint = this.state?.trigger === '@'
+        ? '没有匹配的日程或 Paper，可输入 @work-agent 协作'
+        : '没有匹配的块类型，按空格或 Esc 继续写作';
       host.innerHTML =
         '<div class="cmd-popover is-empty" role="listbox">' +
-        '<div class="pop-empty">没有匹配项，继续输入正文即可</div></div>';
+        `<div class="pop-empty">${hint}</div></div>`;
       positionPopover(host, caretViewportRect(field));
       return;
     }

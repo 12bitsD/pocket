@@ -18,6 +18,7 @@ import { CommandPopover } from './popover-menu.js';
 import { bindWhiteboardDrag } from './whiteboard.js';
 
 const PAPERS_FILTER_INPUT = 'papers-filter-input';
+const TYPORA_INPUT = 'typora-input';
 
 export { autoResizeTextarea };
 
@@ -148,20 +149,26 @@ function handleTextareaKey(ev, env) {
   env.typing.handleKeydown(ev, ta);
 }
 
+function handleQuickRecordKey(ev, env) {
+  if (env.popover.handleKeydown(ev, ev.target)) {
+    return;
+  }
+  const plainEnter =
+    ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && !ev.metaKey;
+  if (plainEnter) {
+    ev.preventDefault();
+    ev.target.form?.requestSubmit();
+  }
+}
+
 function handleEditorKeydown(ev, env) {
   if (ev.target.dataset?.tagInput) {
     handleTagInputKey(ev, env.store);
-    return;
-  }
-  if (ev.target.closest?.('.typora-input')) {
+  } else if (ev.target.closest?.(`.${TYPORA_INPUT}`)) {
     handleTextareaKey(ev, env);
-    return;
-  }
-  if (ev.target.id === 'quick-record-input') {
-    env.popover.handleKeydown(ev, ev.target);
-    return;
-  }
-  if (ev.target.dataset?.noteTitle && ev.key === 'Enter') {
+  } else if (ev.target.id === 'quick-record-input') {
+    handleQuickRecordKey(ev, env);
+  } else if (ev.target.dataset?.noteTitle && ev.key === 'Enter') {
     ev.preventDefault();
     ev.target.blur();
   }
@@ -238,9 +245,10 @@ const INPUT_HANDLERS = Object.freeze({
 
 function handleInlineInput(ev, env) {
   const el = ev.target;
-  if (el.classList?.contains('typora-input')) {
+  if (el.classList?.contains(TYPORA_INPUT)) {
     env.typing.onInput(el, ev);
   } else if (el.id === 'quick-record-input') {
+    autoResizeTextarea(el);
     env.popover.sync(el);
   } else if (INPUT_HANDLERS[el.id]) {
     INPUT_HANDLERS[el.id](el, env.store);
@@ -254,15 +262,23 @@ function bindTypingEvents(root, env) {
   root.addEventListener('compositionend', (ev) => {
     env.typing.composing = false;
     const el = ev.target;
-    if (el.isConnected && el.classList?.contains('typora-input')) {
+    if (el.isConnected && el.classList?.contains(TYPORA_INPUT)) {
       env.typing.onInput(el);
     }
   });
   root.addEventListener('paste', (ev) => {
+    const plain = ev.clipboardData?.getData('text/plain') || '';
     if (ev.target.dataset?.noteTitle) {
       ev.preventDefault();
-      const plain = ev.clipboardData?.getData('text/plain') || '';
       document.execCommand?.('insertText', false, plain.replace(/\s+/g, ' '));
+      return;
+    }
+    const isProsePaste =
+      ev.target.classList?.contains(TYPORA_INPUT) &&
+      plain &&
+      env.typing.handlePaste(ev.target, plain);
+    if (isProsePaste) {
+      ev.preventDefault();
       return;
     }
     handleImagePaste(ev, env.store);

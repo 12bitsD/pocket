@@ -326,9 +326,9 @@ body {
   opacity: 1;
 }
 
-.blk-h1 { font-size: 1.4em; margin: 1.5em 0 0.5em; line-height: 1.35; }
-.blk-h2 { font-size: 1.18em; margin: 1.3em 0 0.4em; }
-.blk-h3 { font-size: 1.04em; margin: 1.1em 0 0.3em; }
+.blk-h1 { font-size: 1.5em; margin: 1.8em 0 0.6em; line-height: 1.32; font-weight: 600; }
+.blk-h2 { font-size: 1.25em; margin: 1.5em 0 0.5em; line-height: 1.38; font-weight: 600; }
+.blk-h3 { font-size: 1.08em; margin: 1.3em 0 0.4em; line-height: 1.45; font-weight: 600; }
 .blk-p { margin: 0; }
 .blk-quote {
   margin: 0;
@@ -358,19 +358,53 @@ body {
 }
 
 .task-check {
-  accent-color: var(--pine);
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 3.5px;
+  background: var(--card);
   cursor: pointer;
+  flex-shrink: 0;
+  transform: translateY(2px);
+}
+
+.task-check::before {
+  content: '';
+  position: absolute;
+  inset: -10px;
+}
+
+.task-check:checked {
+  background: var(--pine);
+  border-color: var(--pine);
+}
+
+.task-check:checked::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--card);
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(42deg);
 }
 
 .task-row.is-done span {
   text-decoration: line-through;
+  text-decoration-color: var(--border);
   color: var(--ink-3);
 }
 
 .blk-divider {
   border: 0;
-  border-top: 1px solid var(--border);
-  margin: 22px 0;
+  border-top: 1px solid var(--rule);
+  margin: 2em 0;
 }
 
 .blk-table-wrap {
@@ -388,9 +422,18 @@ body {
 
 .blk-table th,
 .blk-table td {
-  padding: 8px 12px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--rule);
   text-align: left;
+}
+
+.blk-table td:first-child,
+.blk-table th:first-child {
+  white-space: nowrap;
+}
+
+.blk-table tbody tr:last-child td {
+  border-bottom: 0;
 }
 
 .blk-table th {
@@ -425,32 +468,53 @@ body {
   background: var(--subtle);
 }
 
-.blk-code {
-  position: relative;
-  margin: 0;
-  padding: 16px 18px;
+.blk-code-card {
   background: var(--code-bg);
   border: 1px solid var(--rule);
   border-radius: 8px;
-  overflow-x: auto;
-  font: 400 13.5px/1.6 var(--mono);
+  overflow: hidden;
+}
+
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--rule);
 }
 
 .code-lang {
-  position: absolute;
-  top: 8px;
-  right: 12px;
-  font-size: 11px;
+  font: 500 11px var(--mono);
   color: var(--ink-3);
+}
+
+.code-copy {
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 11.5px var(--sans);
+  padding: 3px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.code-copy:hover {
+  background: var(--subtle);
+  color: var(--ink);
+}
+
+.blk-code {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  font: 400 13.5px/1.65 var(--mono);
 }
 
 .blk-math {
   margin: 0;
-  padding: 16px;
+  padding: 12px 0;
   text-align: center;
-  background: var(--card);
-  border: 1px solid var(--rule);
-  border-radius: 8px;
   overflow-x: auto;
 }
 
@@ -676,7 +740,7 @@ body {
 }
 
 .inline-code {
-  font: 400 0.88em var(--mono);
+  font: 400 0.86em var(--mono);
   background: var(--code-bg);
   padding: 1px 5px;
   border-radius: 4px;
@@ -738,6 +802,8 @@ body {
   display: block;
   width: 100%;
   height: auto;
+  min-height: 96px;
+  background: var(--subtle);
 }
 
 .note-references {
@@ -789,18 +855,23 @@ body {
 }
 
 .rec-btn.is-recording {
-  background: var(--vermilion);
-  color: var(--paper);
+  background: var(--vermilion-wash);
+  color: var(--vermilion);
   border-color: var(--vermilion);
 }
 
-.quick-record-bar input {
+.quick-record-bar input,
+.quick-record-bar textarea {
   flex: 1;
+  min-width: 0;
   border: 0;
   background: transparent;
   color: var(--ink);
-  font: 400 15px var(--sans);
+  font: 400 15px/1.5 var(--sans);
   outline: none;
+  resize: none;
+  max-height: 132px;
+  padding: 3px 0;
 }
 
 .primary-btn,
@@ -1086,7 +1157,7 @@ body {
 
 .diff-added { border-left-color: var(--pine); }
 .diff-modified { border-left-color: var(--vermilion); }
-.diff-removed { opacity: 0.55; }
+.diff-removed { color: var(--ink-3); background: var(--subtle); }
 
 .modal-card {
   width: min(520px, 92vw);
@@ -1227,8 +1298,12 @@ body {
 .inline-link,
 .inline-link:visited {
   color: var(--vermilion);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.inline-link:hover {
+  text-decoration-style: solid;
 }
 
 .inline-math {
