@@ -29,6 +29,7 @@ from .errors import RpcError
 from .feishu_sync import complete_feishu_callback
 from .namespace import normalize_namespace
 from .notes_http import register_notes_http_routes
+from .notes_web import register_notes_web
 from .rpc import dispatch
 from .scheduler import scheduler_loop
 from .sync_log import WS_CLOSE_INVALID_REQUEST
@@ -267,4 +268,5 @@ def create_app(settings: Settings) -> FastAPI:
     register_feishu_routes(app)
     register_data_routes(app)
     register_notes_http_routes(app)
+    register_notes_web(app, settings.notes_web_dir)
     return app
