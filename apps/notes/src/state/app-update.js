@@ -125,7 +125,7 @@ export function renderUpdateBanner(store) {
   const notes = upd.notes ? ` · ${escapeHtml(upd.notes)}` : '';
   return `
 <div class="notes-update-bar no-print" role="status">
-  <span>发现 Pocket Notes 新版 v${ver}${notes}</span>
+  <span>发现 Pocket Papers 新版 v${ver}${notes}</span>
   <div class="notes-update-actions">
     <button type="button" class="primary-btn" data-install-app-update>立即更新</button>
     <button type="button" class="mini-btn" data-dismiss-app-update>稍后</button>
