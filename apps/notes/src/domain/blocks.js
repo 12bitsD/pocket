@@ -40,6 +40,11 @@ export function safeWidth(raw, fallback = 'body') {
   return VALID_WIDTHS.has(raw) ? raw : fallback;
 }
 
+export function buildCalendarDeepLink(entityKind, entityId) {
+  const kind = encodeURIComponent(String(entityKind || 'event'));
+  return `pocket-calendar://${kind}/${encodeURIComponent(entityId || '')}`;
+}
+
 function isInlineMathValid(expr) {
   const inner = String(expr || '').trim();
   if (!inner || /^\d+(?:[.,]\d+)?$/.test(inner)) {
@@ -186,6 +191,7 @@ function noteSearchCorpus(note) {
     note.title,
     note.slug,
     note.summary,
+    note.excerpt,
     note.collection,
     ...(note.tags || [])
   ];

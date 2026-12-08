@@ -66,18 +66,23 @@ export function parseTagList(raw) {
 
 const SKIP_PREVIEW_KINDS = new Set(['divider']);
 
+function cleanBlockPreview(blk) {
+  if (blk.kind === 'events' || SKIP_PREVIEW_KINDS.has(blk.kind)) {
+    return '';
+  }
+  return String(blockPreview(blk) || '')
+    .replace(/^[#>\-*+\s\d.[\]x]+/, '')
+    .trim();
+}
+
 export function paperExcerpt(note, maxLen = 120) {
   const summary = String(note.summary || '').trim();
-  if (summary) {
-    return summary.slice(0, maxLen);
+  const stubExcerpt = String(note.excerpt || '').trim();
+  if (summary || (note._stub && stubExcerpt)) {
+    return (summary || stubExcerpt).slice(0, maxLen);
   }
   for (const blk of note.blocks || []) {
-    if (blk.kind === 'events' || SKIP_PREVIEW_KINDS.has(blk.kind)) {
-      continue;
-    }
-    const clean = String(blockPreview(blk) || '')
-      .replace(/^[#>\-*+\s\d.[\]x]+/, '')
-      .trim();
+    const clean = cleanBlockPreview(blk);
     if (clean) {
       return clean.slice(0, maxLen);
     }

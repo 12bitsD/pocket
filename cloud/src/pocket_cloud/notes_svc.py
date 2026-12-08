@@ -4,18 +4,19 @@ from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 
 from .errors import RpcError
-from .notes_auth import is_agent_caller, require_owner_auth
+from .notes_auth import (
+    check_note_acl, enforce_write_policy, is_agent_caller, require_owner_auth,
+)
 from .notes_blocks import NOTE_KINDS, WRITE_POLICIES, normalize_blocks
 from .notes_diff import apply_patch_ops
 from .notes_read_svc import (
     INVALID_REF, NOTE_NOT_FOUND, LinkEdge, build_incoming_blocks,
     insert_entity_link, parse_slug, parse_tags, resolve_author,
-    resolve_note_or_fail,
 )
 from .notes_store import (
-    CommitRequest, check_note_acl, commit_note_blocks, enforce_write_policy,
-    ensure_daily_record, fetch_commit_blocks, fetch_note_by_ref,
-    lock_note_for_update, parse_semantic_date, serialize_note_row,
+    CommitRequest, commit_note_blocks, ensure_daily_record,
+    fetch_commit_blocks, lock_note_by_ref, lock_note_for_update,
+    parse_semantic_date, serialize_note_row,
 )
 from .notes_views import extract_search_text
 from .sync_log import log_delete, log_upsert
@@ -67,6 +68,7 @@ async def _create_record_note(
         blocks=normalize_blocks(existing + incoming),
         author=resolve_author(identity, params), source=identity.source,
         message=str(params.get("message") or "Update daily record"),
+        locked=note,
     )
     updated, commit_id = await commit_note_blocks(tx, req, now)
     return dict(note=updated, commit_id=commit_id)
@@ -74,7 +76,7 @@ async def _create_record_note(
 
 async def _insert_doc_row(
     tx, identity, params: dict, *, note_id: str, anchor, now
-) -> None:
+) -> dict:
     title = require_text(params.get("title"), "INVALID_TITLE", "title required")
     policy = str(params.get("write_policy", "direct"))
     if policy == "locked" and is_agent_caller(identity, params):
@@ -88,22 +90,27 @@ async def _insert_doc_row(
     )
     await check_note_acl(tx, identity, candidate, "write")
     try:
-        await tx.execute(
-            """
-            INSERT INTO notes (
-                namespace, note_id, kind, slug, title, anchor_date,
-                collection, tags, summary, write_policy, pinned,
-                created_at, updated_at
-            ) VALUES (%s, %s, 'doc', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            (
-                identity.namespace, note_id, slug, title[:240], anchor,
-                collection[:120], tags,
-                _clean_opt(params, key="summary", fallback="")[:1000],
-                policy, _parse_bool(params.get("pinned"), fallback=False),
-                now, now,
-            ),
-        )
+        async with tx.cursor(row_factory=dict_row) as cur:
+            await cur.execute(
+                """
+                INSERT INTO notes (
+                    namespace, note_id, kind, slug, title, anchor_date,
+                    collection, tags, summary, write_policy, pinned,
+                    created_at, updated_at
+                ) VALUES (
+                    %s, %s, 'doc', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
+                )
+                RETURNING *
+                """,
+                (
+                    identity.namespace, note_id, slug, title[:240], anchor,
+                    collection[:120], tags,
+                    _clean_opt(params, key="summary", fallback="")[:1000],
+                    policy, _parse_bool(params.get("pinned"), fallback=False),
+                    now, now,
+                ),
+            )
+            return serialize_note_row(await cur.fetchone())
     except UniqueViolation as exc:
         raise RpcError(409, "SLUG_CONFLICT", "Slug already in use") from exc
 
@@ -112,17 +119,15 @@ async def _create_doc_note(
     tx, identity, params: dict, *, anchor, now
 ) -> dict:
     note_id = f"doc_{uuid4().hex[:10]}"
-    await _insert_doc_row(
+    note = await _insert_doc_row(
         tx, identity, params, note_id=note_id, anchor=anchor, now=now
-    )
-    note = await fetch_note_by_ref(
-        tx, namespace=identity.namespace, ref=note_id, today=now.date()
     )
     req = CommitRequest(
         namespace=identity.namespace, note=note,
         blocks=build_incoming_blocks(params),
         author=resolve_author(identity, params), source=identity.source,
         message=str(params.get("message", "Create document")),
+        locked=note,
     )
     updated, commit_id = await commit_note_blocks(tx, req, now)
     if params.get("link_event_id"):
@@ -155,11 +160,13 @@ async def create_note(ctx, tx, identity, params: dict) -> dict:
 
 async def _resolve_append_target(tx, identity, ref: str, now) -> dict:
     today = now.date()
-    note = await fetch_note_by_ref(
-        tx, namespace=identity.namespace, ref=ref, today=today
-    )
-    if note is not None:
-        return note
+    try:
+        return await lock_note_by_ref(
+            tx, namespace=identity.namespace, ref=ref, today=today
+        )
+    except RpcError as exc:
+        if exc.code != NOTE_NOT_FOUND:
+            raise
     sem_date = parse_semantic_date(ref, today)
     if sem_date is None:
         raise RpcError(404, NOTE_NOT_FOUND, f"Note not found: {ref}")
@@ -168,7 +175,10 @@ async def _resolve_append_target(tx, identity, ref: str, now) -> dict:
         kind="record", slug=None, collection="", tags=[],
     )
     await check_note_acl(tx, identity, candidate, "append")
-    return await ensure_daily_record(tx, identity.namespace, sem_date, now)
+    note = await ensure_daily_record(tx, identity.namespace, sem_date, now)
+    return await lock_note_for_update(
+        tx, namespace=identity.namespace, note_id=note["note_id"]
+    )
 
 
 def _merge_appended_blocks(
@@ -185,9 +195,6 @@ async def append_note(ctx, tx, identity, params: dict) -> dict:
     ref = require_text(params.get("ref"), INVALID_REF, "ref is required")
     now = ctx.clock()
     note = await _resolve_append_target(tx, identity, ref, now)
-    note = await lock_note_for_update(
-        tx, namespace=identity.namespace, note_id=note["note_id"]
-    )
     await check_note_acl(tx, identity, note, "append")
     enforce_write_policy(identity, note, params)
     incoming = build_incoming_blocks(params)
@@ -205,6 +212,7 @@ async def append_note(ctx, tx, identity, params: dict) -> dict:
         message=str(params.get("message") or "Append content"),
         base_commit_id=params.get("base_commit_id"),
         allow_rebase=params.get("base_commit_id") is None,
+        locked=note,
     )
     updated, commit_id = await commit_note_blocks(tx, req, now)
     old_ids = {blk["id"] for blk in existing}
@@ -217,9 +225,8 @@ async def append_note(ctx, tx, identity, params: dict) -> dict:
 
 async def patch_note(ctx, tx, identity, params: dict) -> dict:
     ref = require_text(params.get("ref"), INVALID_REF, "ref is required")
-    note = await resolve_note_or_fail(ctx, tx, identity, ref)
-    note = await lock_note_for_update(
-        tx, namespace=identity.namespace, note_id=note["note_id"]
+    note = await lock_note_by_ref(
+        tx, namespace=identity.namespace, ref=ref, today=ctx.clock().date()
     )
     await check_note_acl(tx, identity, note, "write")
     enforce_write_policy(identity, note, params)
@@ -237,6 +244,7 @@ async def patch_note(ctx, tx, identity, params: dict) -> dict:
         message=str(params.get("message") or "Patch document"),
         base_commit_id=params.get("base_commit_id"),
         milestone_tag=params.get("milestone_tag"),
+        locked=note,
     )
     updated, commit_id = await commit_note_blocks(tx, req, ctx.clock())
     return dict(note=updated, commit_id=commit_id)
@@ -266,9 +274,8 @@ def _build_meta_fields(note: dict, params: dict) -> dict:
 
 async def update_note_meta(ctx, tx, identity, params: dict) -> dict:
     ref = require_text(params.get("ref"), INVALID_REF, "ref is required")
-    note = await resolve_note_or_fail(ctx, tx, identity, ref)
-    note = await lock_note_for_update(
-        tx, namespace=identity.namespace, note_id=note["note_id"]
+    note = await lock_note_by_ref(
+        tx, namespace=identity.namespace, ref=ref, today=ctx.clock().date()
     )
     await check_note_acl(tx, identity, note, "write")
     fields = _build_meta_fields(note, params)
@@ -313,9 +320,8 @@ async def update_note_meta(ctx, tx, identity, params: dict) -> dict:
 
 async def delete_note(ctx, tx, identity, params: dict) -> dict:
     ref = require_text(params.get("ref"), INVALID_REF, "ref is required")
-    note = await resolve_note_or_fail(ctx, tx, identity, ref)
-    note = await lock_note_for_update(
-        tx, namespace=identity.namespace, note_id=note["note_id"]
+    note = await lock_note_by_ref(
+        tx, namespace=identity.namespace, ref=ref, today=ctx.clock().date()
     )
     await check_note_acl(tx, identity, note, "write")
     enforce_write_policy(identity, note, params)

@@ -96,14 +96,6 @@ export function groupFlatComments(flatComments) {
   return roots;
 }
 
-export function mergeProposalsById(existing, incoming) {
-  const map = new Map((existing || []).map((p) => [p.proposal_id, p]));
-  for (const prop of incoming || []) {
-    map.set(prop.proposal_id, prop);
-  }
-  return [...map.values()];
-}
-
 export function buildNewDoc(title, collection = '', initialBlocks = null) {
   const nowIso = new Date().toISOString();
   const noteId = uid('doc');
@@ -151,10 +143,20 @@ export function buildNewDoc(title, collection = '', initialBlocks = null) {
 export const RPC_NOTE_PATCH = 'note.patch';
 
 export function mergeSyncedNotes(localNotes, remoteNotes) {
-  const remoteMap = new Map(remoteNotes.map((n) => [n.note_id, n]));
-  const merged = [...remoteNotes];
+  const localMap = new Map((localNotes || []).map((n) => [n.note_id, n]));
+  const remoteIds = new Set(remoteNotes.map((n) => n.note_id));
+  const merged = remoteNotes.map((remote) => {
+    const local = localMap.get(remote.note_id);
+    const sameHead =
+      local && !local._stub && local.head_commit_id === remote.head_commit_id;
+    if (!sameHead) {
+      return remote;
+    }
+    const { _stub, ...meta } = remote;
+    return { ...meta, blocks: local.blocks, commits: local.commits };
+  });
   for (const local of localNotes || []) {
-    if (!remoteMap.has(local.note_id) && local._localOnly) {
+    if (local._localOnly && !remoteIds.has(local.note_id)) {
       merged.push(local);
     }
   }

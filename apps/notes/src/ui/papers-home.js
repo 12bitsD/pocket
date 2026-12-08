@@ -56,7 +56,7 @@ function renderPaperCard(note, todayIso, viewMode) {
     .join('');
   const col = escapeHtml(note.collection || '未分组');
   const date = escapeHtml(formatPaperDate(note.updated_at, todayIso));
-  const count = (note.blocks || []).length;
+  const count = note.block_count ?? (note.blocks || []).length;
   const openProp = (note._openProposals || 0) > 0;
   const badge = openProp
     ? '<span class="paper-review-dot" title="有待审提案"></span>'

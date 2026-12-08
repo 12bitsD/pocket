@@ -1,4 +1,4 @@
-from .auth import issue_token
+from .auth import invalidate_token_cache, issue_token
 from .errors import RpcError
 from .validators import require_text
 
@@ -75,4 +75,5 @@ async def revoke_token(ctx, conn, identity, params):
     )
     if await cursor.fetchone() is None:
         raise RpcError(404, "TOKEN_NOT_FOUND", "Revocable token not found")
+    invalidate_token_cache()
     return dict(token_id=token_id, revoked=True)

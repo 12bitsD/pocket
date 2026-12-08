@@ -5,6 +5,7 @@ from psycopg.rows import dict_row
 
 from .errors import RpcError
 from .notes_auth import (
+    check_note_acl,
     load_agent_acl_rules,
     normalize_agent_id,
     note_allowed_by_rules,
@@ -17,12 +18,11 @@ from .notes_blocks import (
     normalize_block,
     normalize_blocks,
 )
+from .notes_blobs import hydrate_blocks
 from .notes_dsl import compile_whiteboard_dsl, validate_html_canvas
 from .notes_store import (
-    check_note_acl,
     fetch_commit_blocks,
     fetch_note_by_ref,
-    hydrate_blocks,
     parse_semantic_date,
     serialize_note_row,
 )

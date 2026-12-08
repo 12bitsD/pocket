@@ -5,14 +5,14 @@ from psycopg.rows import dict_row
 
 from .errors import RpcError
 from .notes_auth import (
-    is_agent_caller, load_agent_acl_rules, normalize_agent_id,
+    check_note_acl, is_agent_caller, load_agent_acl_rules, normalize_agent_id,
     note_allowed_by_rules, parse_limit, require_owner_auth,
 )
 from .notes_blocks import INVALID_REF
 from .notes_diff import resolve_comment_anchor
 from .notes_proposals import create_proposal, merge_proposal
 from .notes_read_svc import resolve_author, resolve_note_or_fail
-from .notes_store import check_note_acl, fetch_commit_blocks
+from .notes_store import fetch_commit_blocks
 from .sync_log import SyncEntry, append_sync_log
 from .validators import require_text
 

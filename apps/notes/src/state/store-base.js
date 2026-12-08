@@ -18,6 +18,27 @@ import {
 
 const MAX_LOCAL_COMMITS = 30;
 
+function isSingleReplace(entry, params) {
+  const ops = entry?.params?.ops;
+  const next = params?.ops;
+  return Boolean(
+    ops?.length === 1 &&
+    next?.length === 1 &&
+    ops[0]?.op === 'replace' &&
+    next[0]?.op === 'replace' &&
+    ops[0]?.block_id === next[0]?.block_id
+  );
+}
+
+function canCoalescePatch(last, method, params) {
+  return Boolean(
+    method === 'note.patch' &&
+    last?.method === 'note.patch' &&
+    last.params?.ref === params?.ref &&
+    isSingleReplace(last, params)
+  );
+}
+
 function loadInitialState(initialState) {
   if (isValidSavedState(initialState)) {
     return initialState;
@@ -49,6 +70,10 @@ export class NotesStoreBase {
     this._onQueue = typeof fn === 'function' ? fn : null;
   }
 
+  setStubLoader(fn) {
+    this._onOpenStub = typeof fn === 'function' ? fn : null;
+  }
+
   subscribe(fn) {
     this._listeners.add(fn);
     return () => this._listeners.delete(fn);
@@ -69,8 +94,6 @@ export class NotesStoreBase {
 
   emit() {
     const ok = persistWorkspaceState(this.state);
-    safeWriteJson(PREFS_KEY, this.prefs);
-    safeWriteJson(CLOUD_KEY, this.cloud);
     if (!ok && !this.ui.toast) {
       this.flash('本地存储空间不足，已精简旧版本缓存');
     }
@@ -179,6 +202,9 @@ export class NotesStoreBase {
     this.ui.sidebarOpen = false;
     this.resetNoteUi();
     this.emit();
+    if (found._stub) {
+      this._onOpenStub?.(found);
+    }
     return found;
   }
 
@@ -188,12 +214,14 @@ export class NotesStoreBase {
         ? PRESET_DEFAULTS[patch.preset]
         : {};
     this.prefs = { ...this.prefs, ...extra, ...patch };
-    this.emit();
+    safeWriteJson(PREFS_KEY, this.prefs);
+    this.emitUi();
   }
 
   updateCloud(patch) {
     this.cloud = { ...this.cloud, ...patch };
-    this.emit();
+    safeWriteJson(CLOUD_KEY, this.cloud);
+    this.emitUi();
   }
 
   resetLocalForCloudSwitch() {
@@ -235,6 +263,16 @@ export class NotesStoreBase {
 
   enqueueMutation(method, params, meta = null) {
     const prev = this.state.offlineQueue || [];
+    const last = prev[prev.length - 1];
+    if (canCoalescePatch(last, method, params)) {
+      const mergedParams = {
+        ...params,
+        message: last.params.message || params.message
+      };
+      const merged = buildQueueEntry(method, mergedParams, meta);
+      this.state.offlineQueue = [...prev.slice(0, -1), merged];
+      return;
+    }
     this.state.offlineQueue = [...prev, buildQueueEntry(method, params, meta)];
   }
 

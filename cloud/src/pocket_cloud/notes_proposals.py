@@ -4,16 +4,16 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .errors import RpcError
-from .notes_auth import parse_limit, require_owner_auth
+from .notes_auth import (
+    check_note_acl, enforce_write_policy, parse_limit, require_owner_auth,
+)
+from .notes_blobs import dehydrate_blocks
 from .notes_blocks import INVALID_REF, normalize_blocks
 from .notes_diff import apply_patch_ops, diff_blocks
 from .notes_read_svc import resolve_author, resolve_note_or_fail
 from .notes_store import (
     CommitRequest,
-    check_note_acl,
     commit_note_blocks,
-    dehydrate_blocks,
-    enforce_write_policy,
     fetch_commit_blocks,
     lock_note_for_update,
 )
@@ -23,7 +23,7 @@ from .validators import require_text
 PROPOSAL_NOT_OPEN = "PROPOSAL_NOT_OPEN"
 
 
-def _serialize_proposal(row: dict) -> dict:
+def serialize_proposal(row: dict) -> dict:
     resolved = row.get("resolved_at")
     return dict(
         proposal_id=row["proposal_id"],
@@ -79,7 +79,7 @@ async def _verify_comment_on_note(
 def _attach_open_diffs(rows: list[dict], cur_blocks: list[dict]) -> list[dict]:
     items = []
     for row in rows:
-        prop = _serialize_proposal(row)
+        prop = serialize_proposal(row)
         if prop["status"] == "open":
             prop["diff"] = diff_blocks(cur_blocks, prop["preview_tree"])
         items.append(prop)
@@ -182,7 +182,7 @@ async def create_proposal(ctx, tx, identity, params: dict) -> dict:
             created_at=ctx.clock(),
         ),
     )
-    prop = _serialize_proposal(row)
+    prop = serialize_proposal(row)
     prop["diff"] = diff_blocks(base_blocks, stored)
     await _log_proposal_sync(
         tx, namespace=identity.namespace, proposal_id=pid,

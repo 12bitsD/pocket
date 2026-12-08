@@ -6,6 +6,7 @@ from .auth import Identity
 from .calendar_svc import list_events
 from .errors import RpcError
 from .notes_auth import (
+    check_note_acl,
     load_agent_acl_rules,
     normalize_agent_id,
     note_allowed_by_rules,
@@ -20,7 +21,7 @@ from .notes_read_svc import (
     insert_entity_link,
     resolve_note_or_fail,
 )
-from .notes_store import check_note_acl, fetch_note_by_ref
+from .notes_store import fetch_note_by_ref
 from .notes_svc import append_note, create_note
 from .todo_svc import list_todos
 from .validators import parse_iso_date, require_text

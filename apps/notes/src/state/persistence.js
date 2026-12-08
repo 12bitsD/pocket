@@ -107,19 +107,31 @@ export function isValidSavedState(candidate) {
   return Array.isArray(candidate.notes) && candidate.notes.length > 0;
 }
 
+const SNAPSHOT_COMMITS_KEPT = 3;
+const COMMIT_META_KEPT = 12;
+
+function slimNoteForStorage(note) {
+  const commits = note.commits || [];
+  if (commits.length <= SNAPSHOT_COMMITS_KEPT) {
+    return note;
+  }
+  const tail = commits.slice(-COMMIT_META_KEPT);
+  const keepFrom = tail.length - SNAPSHOT_COMMITS_KEPT;
+  const slimmed = tail.map((cmt, idx) => {
+    if ((idx >= keepFrom && !cmt._remote) || !Array.isArray(cmt.blocks)) {
+      return cmt;
+    }
+    const { blocks, ...meta } = cmt;
+    return meta;
+  });
+  return { ...note, commits: slimmed };
+}
+
 export function persistWorkspaceState(state) {
   const queue = Array.isArray(state.offlineQueue) ? state.offlineQueue : [];
+  const notes = (state.notes || []).map(slimNoteForStorage);
+  const body = { ...state, notes, offlineQueue: [] };
+  const ok = safeWriteJson(STORAGE_KEY, body);
   safeWriteJson(QUEUE_KEY, queue);
-  const body = { ...state, offlineQueue: [] };
-  if (safeWriteJson(STORAGE_KEY, body)) {
-    return true;
-  }
-  const trimmed = {
-    ...body,
-    notes: (state.notes || []).map((n) => ({
-      ...n,
-      commits: (n.commits || []).slice(-5)
-    }))
-  };
-  return safeWriteJson(STORAGE_KEY, trimmed);
+  return ok;
 }

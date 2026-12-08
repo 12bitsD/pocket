@@ -5,12 +5,6 @@ import { NotesSyncSocket, buildWsUrl } from './sync-socket.js';
 export { buildWsUrl };
 
 const RPC_TIMEOUT_MS = 15000;
-const SETTLED_OK = 'fulfilled';
-
-export function buildCalendarDeepLink(entityKind, entityId) {
-  const kind = encodeURIComponent(String(entityKind || 'event'));
-  return `pocket-calendar://${kind}/${encodeURIComponent(entityId || '')}`;
-}
 
 async function parseJsonSafe(resp) {
   try {
@@ -102,6 +96,7 @@ export class PocketNotesCloudClient {
         method: 'POST',
         headers: this.headers(),
         body: JSON.stringify(body),
+        keepalive: write,
         signal: ctrl?.signal
       });
       const json = await parseJsonSafe(resp);
@@ -117,62 +112,53 @@ export class PocketNotesCloudClient {
   }
 
   async hydrateNote(meta) {
-    const [fullRes, histRes, propsRes] = await Promise.allSettled([
-      this.rpc('note.get', { ref: meta.note_id, view: 'blocks' }),
-      this.rpc('note.history', { ref: meta.note_id, limit: 20 }),
-      this.rpc('proposal.list', { ref: meta.note_id, status: 'open' })
-    ]);
-    if (fullRes.status === 'rejected') {
-      throw fullRes.reason;
-    }
-    const full = fullRes.value;
-    const hist = histRes.status === SETTLED_OK ? histRes.value : {};
-    const props = propsRes.status === SETTLED_OK ? propsRes.value : {};
-    const commits = (hist.commits || []).map((c) => ({ ...c, _remote: true }));
+    const full = await this.rpc('note.get', {
+      ref: meta.note_id,
+      view: 'blocks'
+    });
     const hydrated = {
       ...meta,
       ...(full.note || {}),
       blocks: full.blocks || [],
-      commits,
+      commits: meta.commits || [],
       _remote: true
     };
     delete hydrated._stub;
-    return { note: hydrated, proposals: props.proposals || [] };
+    return { note: hydrated, proposals: [] };
   }
 
-  async pullWorkspace() {
-    const [ctx, list, cmtsRes] = await Promise.all([
-      this.rpc('context.today', {}),
-      this.rpc('note.list', { limit: 60 }),
-      this.rpc('comment.list', {})
-    ]);
-    const metas = list.notes || [];
-    const settled = await Promise.allSettled(
-      metas.slice(0, 12).map((meta) => this.hydrateNote(meta))
-    );
-    const top = settled
-      .filter((r) => r.status === SETTLED_OK)
-      .map((r) => r.value);
-    const tail = metas.slice(12).map((meta) => ({
-      ...meta,
-      blocks: [],
-      commits: [],
-      _stub: true,
-      _remote: true
-    }));
-    const rawComments = cmtsRes.comments || ctx.open_comments || [];
+  async pullWorkspace(activeRef = null) {
+    const data = await this.rpc('note.workspace', {
+      limit: 100,
+      active_ref: activeRef || undefined
+    });
+    const active = data.active_note;
+    const notes = (data.notes || []).map((meta) => {
+      if (active?.note?.note_id === meta.note_id) {
+        return {
+          ...meta,
+          ...active.note,
+          blocks: active.blocks || [],
+          commits: [],
+          _remote: true
+        };
+      }
+      return { ...meta, blocks: [], commits: [], _stub: true, _remote: true };
+    });
     return {
-      context: ctx,
-      notes: [...top.map((t) => t.note), ...tail],
-      events: ctx.events || [],
-      comments: groupFlatComments(rawComments),
-      proposals: top.flatMap((t) => t.proposals)
+      context: {},
+      notes,
+      events: data.events || [],
+      comments: groupFlatComments(data.comments || []),
+      proposals: data.proposals || [],
+      syncSeq: Number(data.sync_seq || 0)
     };
   }
 
   async flushQueue(queue) {
     const items = [...(queue || [])];
     const doneIds = new Set();
+    const acked = [];
     const maps = { notes: new Map(), comments: new Map() };
     for (const item of items) {
       const params = remapParams(item.params, maps);
@@ -183,15 +169,18 @@ export class PocketNotesCloudClient {
         });
         doneIds.add(item.requestId);
         recordCreatedMapping(item, res, maps);
+        if (res?.note?.note_id) {
+          acked.push({ localRef: params.ref || params.note_id, res });
+        }
       } catch (err) {
         if (isPermanentClientError(err)) {
           doneIds.add(item.requestId);
           continue;
         }
-        return { doneIds, maps, blocked: true };
+        return { doneIds, maps, acked, blocked: true };
       }
     }
-    return { doneIds, maps, blocked: false };
+    return { doneIds, maps, acked, blocked: false };
   }
 
   openSyncSocket(onPush, { lastSeq = 0, onAppUpdate = null } = {}) {

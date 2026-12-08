@@ -5,13 +5,15 @@ import {
   installNotesAppUpdate
 } from '../state/app-update.js';
 import {
-  fetchCommitDiff,
-  fetchEventsWindow,
-  hydrateStubNote,
-  revertNoteViaCloud,
   switchCloudTarget,
   syncCloudWorkspace
 } from '../state/cloud-sync.js';
+import {
+  ensureNoteHistory,
+  fetchCommitDiff,
+  fetchEventsWindow,
+  revertNoteViaCloud
+} from '../state/notes-live.js';
 import { openImagePicker } from './media-capture.js';
 import {
   CANVAS_ACTION_KEYS,
@@ -87,12 +89,7 @@ const CLICK_HANDLERS = Object.freeze({
       inp.setSelectionRange(inp.value.length, inp.value.length);
     }
   },
-  openNote: (d, s) => {
-    const opened = s.openNote(d.openNote);
-    if (opened?._stub) {
-      hydrateStubNote(opened, s);
-    }
-  },
+  openNote: (d, s) => s.openNote(d.openNote),
   newEventNote: (d, s) => {
     const evtId = String(d.newEventNote || '');
     const title = String(d.eventTitle || '').trim() || evtId || '会议纪要';
@@ -111,6 +108,8 @@ const CLICK_HANDLERS = Object.freeze({
       const first = (note?.commits || [])[0];
       if (note && first && !Array.isArray(first.blocks)) {
         fetchCommitDiff(note.note_id, first.commit_id, s);
+      } else if (note && !first) {
+        ensureNoteHistory(s, note.note_id);
       }
     }
   },

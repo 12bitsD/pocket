@@ -1,17 +1,15 @@
 from psycopg.rows import dict_row
 
 from .errors import RpcError
-from .notes_auth import parse_limit
+from .notes_auth import check_note_acl, enforce_write_policy, parse_limit
 from .notes_blocks import INVALID_REF
 from .notes_diff import diff_blocks
 from .notes_read_svc import resolve_author, resolve_note_or_fail
 from .notes_store import (
     CommitRequest,
-    check_note_acl,
     commit_note_blocks,
-    enforce_write_policy,
     fetch_commit_blocks,
-    lock_note_for_update,
+    lock_note_by_ref,
 )
 from .validators import require_text
 
@@ -106,9 +104,8 @@ async def revert_note(ctx, tx, identity, params: dict) -> dict:
     target = require_text(
         params.get("commit_id"), "INVALID_COMMIT", "commit_id is required"
     )
-    note = await resolve_note_or_fail(ctx, tx, identity, ref)
-    note = await lock_note_for_update(
-        tx, namespace=identity.namespace, note_id=note["note_id"]
+    note = await lock_note_by_ref(
+        tx, namespace=identity.namespace, ref=ref, today=ctx.clock().date()
     )
     await check_note_acl(tx, identity, note, "write")
     enforce_write_policy(identity, note, params)
@@ -125,6 +122,7 @@ async def revert_note(ctx, tx, identity, params: dict) -> dict:
         source=identity.source,
         message=str(params.get("message") or f"Revert to {target[:10]}"),
         base_commit_id=params.get("base_commit_id"),
+        locked=note,
     )
     updated, commit_id = await commit_note_blocks(tx, req, ctx.clock())
     return dict(note=updated, commit_id=commit_id, reverted_to=target)
