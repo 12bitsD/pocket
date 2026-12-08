@@ -3,6 +3,7 @@ import asyncio
 from dataclasses import dataclass, replace
 import json
 import os
+from pathlib import Path
 import sys
 from uuid import uuid4
 
@@ -300,6 +301,13 @@ def new_request_id():
     return f"req_{uuid4().hex}"
 
 
+def resolve_notes_web_dir(env) -> str:
+    raw = env.get("POCKET_NOTES_WEB_DIR", "").strip()
+    if raw.lower() in ("off", "none", "disabled"):
+        return ""
+    return raw or str(Path(__file__).resolve().parents[2] / "web" / "notes")
+
+
 def load_config(env):
     from .config import Settings
     from .crypto import encryption_key
@@ -315,6 +323,7 @@ def load_config(env):
             assets_dir=env.get("POCKET_ASSETS_DIR", "").strip(),
             feishu_app_id=env.get("POCKET_FEISHU_APP_ID", "").strip(),
             feishu_app_secret=env.get("POCKET_FEISHU_APP_SECRET", "").strip(),
+            notes_web_dir=resolve_notes_web_dir(env),
         )
     except KeyError as error:
         raise CliError(

@@ -1,9 +1,12 @@
+import base64
 import json
 
 import httpx
 import pytest
 
 from pocket_cloud import cli, cli_notes_sync
+from pocket_cloud.app import create_app
+from pocket_cloud.config import Settings
 from pocket_cloud.cli_notes_sync import read_push_dir, write_pull_dir
 from pocket_cloud.cli_profile import (
     active_profile,
@@ -454,3 +457,53 @@ def test_l2_critic_regressions():
         ],
     )
     assert disambig["state"] == "relocated" and disambig["block_id"] == "b2"
+
+
+def _web_test_settings(notes_web_dir: str = "") -> Settings:
+    return Settings(
+        database_url="postgresql://unused",
+        bootstrap_key="test-bootstrap",
+        secret_key=base64.b64encode(bytes(range(32))).decode(),
+        public_url="https://t",
+        scheduler_enabled=False,
+        notes_web_dir=notes_web_dir,
+    )
+
+
+async def test_notes_web_mount_and_config_resolution(tmp_path):
+    default_dir = cli.resolve_notes_web_dir({})
+    assert default_dir.endswith("/web/notes")
+    blank = cli.resolve_notes_web_dir({"POCKET_NOTES_WEB_DIR": ""})
+    assert blank == default_dir
+    assert cli.resolve_notes_web_dir({"POCKET_NOTES_WEB_DIR": "off"}) == ""
+    custom = cli.resolve_notes_web_dir({"POCKET_NOTES_WEB_DIR": " /srv/n "})
+    assert custom == "/srv/n"
+
+    bare_app = create_app(_web_test_settings())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=bare_app), base_url="https://t"
+    ) as client:
+        assert (await client.get("/notes/")).status_code == 404
+        assert (await client.get("/healthz")).status_code == 200
+
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text(
+        "<!doctype html><title>Pocket Notes</title>", encoding="utf-8"
+    )
+    (tmp_path / "assets" / "index-a1b2.js").write_text(
+        "export default 1;", encoding="utf-8"
+    )
+    mounted_app = create_app(_web_test_settings(notes_web_dir=str(tmp_path)))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=mounted_app), base_url="https://t"
+    ) as client:
+        redirect = await client.get("/notes", follow_redirects=False)
+        assert redirect.status_code == 308
+        assert redirect.headers["location"] == "/notes/"
+        home = await client.get("/notes/")
+        assert home.status_code == 200
+        assert "Pocket Notes" in home.text
+        assert home.headers["cache-control"] == "no-cache"
+        asset = await client.get("/notes/assets/index-a1b2.js")
+        assert asset.status_code == 200
+        assert "immutable" in asset.headers["cache-control"]

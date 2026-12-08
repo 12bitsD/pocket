@@ -15,3 +15,4 @@ class Settings:
     assets_dir: str = ""
     feishu_app_id: str = ""
     feishu_app_secret: str = ""
+    notes_web_dir: str = ""

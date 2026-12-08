@@ -233,6 +233,13 @@ Pocket Notes 与 Pocket Calendar 保持 **双独立客户端应用（Web + Andro
 - **HTML 画板防注入**：前端始终通过 `<iframe sandbox="allow-scripts">`（禁止 `allow-same-origin`、`allow-top-navigation`、`allow-forms` 外泄）+ 严格 CSP 渲染，杜绝脚本窃取主站 Token 或操作父窗口。
 - **无公开分享**：所有接口均需有效 `namespace`（及按需 Bearer Token），不存在匿名公开 URL。
 
+### 6.1 线上 Web 挂载（`/notes/`）
+
+- `cloud/Dockerfile` 使用多阶段构建：先在 Node 22 阶段执行 `npm --workspace @pocket/notes run build`，再把 `apps/notes/dist` 拷入镜像的 `/app/cloud/web/notes`（仅打包 Notes，不含 Calendar）。
+- `pocket-cloud` 启动时通过 `cloud/src/pocket_cloud/notes_web.py` 将该目录挂载到 `/notes/`（`/notes` 308 跳转至 `/notes/`）；`index.html` 返回 `Cache-Control: no-cache`，带 hash 的 `/notes/assets/*` 返回长缓存 `immutable`。
+- 默认读取 `POCKET_NOTES_WEB_DIR`；未设置或留空时使用默认路径 `cloud/web/notes`，设为 `off` 可显式关闭挂载。目录不存在（如未构建的本地源码运行）时自动跳过挂载，不影响 API。
+- 经 Caddy 同源访问 `https://<host>/notes/` 时，打开顶栏云端连接弹窗会自动预填当前 `window.location.origin`，填写 `namespace`（及可选 Token）即可直连同源 `/v1/rpc/*` 与 `wss://<host>/v1/link`。
+
 ---
 
 ## 7. 分阶段实施路线（Phased Roadmap）

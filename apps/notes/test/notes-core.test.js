@@ -27,6 +27,7 @@ import {
   buildSandboxedSrcdoc,
   buildStandaloneCanvasHtml
 } from '../src/ui/canvas-html.js';
+import { renderModal, resolveCloudBaseUrl } from '../src/ui/modals.js';
 import {
   addWhiteboardNode,
   connectWhiteboardNodes,
@@ -309,5 +310,37 @@ test('Notes native OTA bridge handles versions and WS frames', async () => {
     assert.equal(seen.length, 2);
   } finally {
     globalThis.Capacitor = prevCap;
+  }
+});
+
+test('Cloud modal prefills same-origin URL outside native shell', () => {
+  const httpsLoc = { protocol: 'https:', origin: 'https://pocket.example.com' };
+  const httpLoc = { protocol: 'http:', origin: 'http://127.0.0.1:8787' };
+  assert.equal(
+    resolveCloudBaseUrl('', httpsLoc),
+    'https://pocket.example.com'
+  );
+  assert.equal(resolveCloudBaseUrl('', httpLoc), 'http://127.0.0.1:8787');
+  assert.equal(
+    resolveCloudBaseUrl('https://saved.example.com', httpsLoc),
+    'https://saved.example.com'
+  );
+  const fileLoc = { protocol: 'file:', origin: 'null' };
+  assert.equal(resolveCloudBaseUrl('', fileLoc), '');
+  assert.equal(resolveCloudBaseUrl('', null), '');
+
+  const store = new NotesStore();
+  store.ui.modal = 'cloud';
+  store.cloud.baseUrl = '';
+  const prevLoc = globalThis.location;
+  globalThis.location = httpsLoc;
+  try {
+    assert.match(renderModal(store), /value="https:\/\/pocket\.example\.com"/);
+  } finally {
+    if (prevLoc === undefined) {
+      delete globalThis.location;
+    } else {
+      globalThis.location = prevLoc;
+    }
   }
 });

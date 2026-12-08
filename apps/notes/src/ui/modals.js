@@ -10,6 +10,18 @@ import { ICONS } from './icons.js';
 
 const ON_CLS = ' is-on';
 
+export function resolveCloudBaseUrl(
+  savedBaseUrl,
+  locationLike = globalThis.location
+) {
+  if (savedBaseUrl || getNotesNativePlugin() || !locationLike) {
+    return savedBaseUrl || '';
+  }
+  const isHttp =
+    locationLike.protocol === 'http:' || locationLike.protocol === 'https:';
+  return isHttp ? locationLike.origin : '';
+}
+
 export function renderSearchResults(store) {
   const matches = searchNotes(store.state.notes, store.ui.searchQuery);
   const rawIdx = store.ui.searchIndex || 0;
@@ -115,7 +127,7 @@ function renderCloudModal(store) {
   return `
 <div class="modal-head"><strong>连接 Pocket Cloud</strong><button type="button" class="icon-btn" data-close-overlay aria-label="关闭">${ICONS.close}</button></div>
 <form id="cloud-connect-form" class="cloud-form">
-  <label>服务地址<input name="baseUrl" type="url" value="${escapeHtml(store.cloud.baseUrl)}" placeholder="https://pocket.example.com"></label>
+  <label>服务地址<input name="baseUrl" type="url" value="${escapeHtml(resolveCloudBaseUrl(store.cloud.baseUrl))}" placeholder="https://pocket.example.com"></label>
   <label>Namespace<input name="namespace" type="text" value="${escapeHtml(store.cloud.namespace)}" placeholder="default"></label>
   <label>Token（可选）<input name="token" type="password" value="${escapeHtml(store.cloud.token)}" placeholder="pck_..."></label>
   ${updateRow}

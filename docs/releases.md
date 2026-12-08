@@ -25,6 +25,7 @@ git push origin calendar-v0.2.0
   - Every APK is hard-gated at `<= 5,000,000` bytes by `scripts/build-android-apk.sh`.
 - **`notes-v<version>`**:
   - `dist/notes-<version>.zip` — standalone Pocket Notes Web package.
+  - In addition, every `main` production deploy (`deploy.yml`) builds `apps/notes` inside `cloud/Dockerfile` and mounts it at `https://<host>/notes/` on `pocket-cloud` (see `docs/notes/architecture.md` §6.1).
 
 ## Local packaging
 
