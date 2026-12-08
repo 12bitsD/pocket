@@ -111,6 +111,6 @@ jobs:
             echo 'Caddy reload failed; rolled back' >&2
             exit 1
           fi
-          curl -fsS --max-time 15 "https://$DEPLOY_HOST/notes/" | grep -q "Pocket Notes"
-          echo "Pocket Notes Web verified at https://$DEPLOY_HOST/notes/"
+          curl -fsS --max-time 15 "https://$DEPLOY_HOST/notes/" | grep -q "<title>Pocket Papers</title>"
+          echo "Pocket Papers Web verified at https://$DEPLOY_HOST/notes/"
           REMOTE

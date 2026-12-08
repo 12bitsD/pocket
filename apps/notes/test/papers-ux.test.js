@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   buildCommandBlock,
@@ -209,6 +210,15 @@ function makeContainer() {
     }
   };
 }
+
+test('deploy workflow live probe matches the Notes HTML title', () => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const wfPath = '../../../.github/workflows/deploy.yml';
+  const wf = readFileSync(new URL(wfPath, import.meta.url), 'utf8');
+  const title = /<title>[^<]+<\/title>/.exec(html)?.[0];
+  assert.ok(title);
+  assert.ok(wf.includes(`/notes/" | grep -q "${title}"`));
+});
 
 test('reconcileBlockRows tracks props changes and reorders safely', () => {
   const prevDoc = globalThis.document;
