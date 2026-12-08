@@ -1,76 +1,7 @@
-import { compileBoardDsl } from '../domain/math-diagram.js';
 import { buildStandaloneCanvasHtml } from './canvas-html.js';
 import { addWhiteboardNode, deleteWhiteboardNode } from './whiteboard.js';
 
 const WIDTH_CYCLE = Object.freeze(['body', 'outset', 'wide']);
-
-const PRESET_HTML_CANVAS =
-  '<div style="padding:20px;background:var(--card);color:var(--ink);' +
-  'font-family:var(--sans)"><h3>交互画板</h3>' +
-  '<p style="color:var(--ink-2)">直接使用 Pocket 纸墨 CSS 变量。</p></div>';
-
-const PRESET_BOARD_DSL = Object.freeze({
-  title: '架构草图',
-  nodes: [
-    { id: 'n1', label: '想法输入', tone: 'default' },
-    { id: 'n2', label: 'Agent 整理', tone: 'accent' }
-  ],
-  edges: [{ from: 'n1', to: 'n2', label: 'refine' }]
-});
-
-const SIMPLE_PRESETS = Object.freeze({
-  heading: { kind: 'heading', text: '新章节标题', props: { level: 2 } },
-  paragraph: {
-    kind: 'paragraph',
-    text: '新段落，支持 **加粗**、`行内代码` 与 `$a^2 + b^2 = c^2$`。'
-  },
-  list: { kind: 'list', text: '- [ ] 待办事项 1\n- [ ] 待办事项 2' },
-  code: {
-    kind: 'code',
-    width: 'outset',
-    text: '// 在此编写代码\nconsole.log("Pocket Notes");',
-    props: { lang: 'js' }
-  },
-  callout: {
-    kind: 'callout',
-    text: '补充关键结论或审阅提示。',
-    props: { tone: 'tip' }
-  },
-  math: {
-    kind: 'math',
-    text: '\\int_0^\\infty e^{-x^2} dx = \\frac{\\sqrt{\\pi}}{2}',
-    caption: 'Eq. · 数学公式'
-  },
-  diagram: {
-    kind: 'diagram',
-    width: 'outset',
-    content: 'graph LR\nInput[输入] --> Process[处理] --> Output[交付]',
-    caption: 'Fig. · Mermaid 矢量图'
-  },
-  html_canvas: {
-    kind: 'html_canvas',
-    width: 'wide',
-    summary: '自定义 HTML 交互画板',
-    content: PRESET_HTML_CANVAS,
-    props: { title: '新建 HTML 画板', isolated_theme: false }
-  }
-});
-
-export function buildPresetBlock(kind) {
-  if (SIMPLE_PRESETS[kind]) {
-    return structuredClone(SIMPLE_PRESETS[kind]);
-  }
-  if (kind === 'whiteboard') {
-    return {
-      kind: 'whiteboard',
-      width: 'wide',
-      summary: '自由白板',
-      content: JSON.stringify(compileBoardDsl(PRESET_BOARD_DSL)),
-      props: { title: '自由白板' }
-    };
-  }
-  return null;
-}
 
 export function safeFileSlug(raw, fallback) {
   const clean = String(raw || '')

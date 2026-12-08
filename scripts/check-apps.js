@@ -189,7 +189,8 @@ const BANNED_NOTES_HEX = Object.freeze([
 function checkNotesDesignStandard(rootDir) {
   const cssFiles = [
     path.join(rootDir, 'packages', 'design-system', 'notes-themes.css'),
-    path.join(rootDir, 'apps', 'notes', 'src', 'styles', 'notes.css')
+    path.join(rootDir, 'apps', 'notes', 'src', 'styles', 'notes.css'),
+    path.join(rootDir, 'apps', 'notes', 'src', 'styles', 'papers.css')
   ];
   for (const file of cssFiles) {
     const name = path.basename(file);

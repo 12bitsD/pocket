@@ -136,10 +136,17 @@ body[data-note-font="serif"] { --note-body-font: var(--serif); }
 body[data-note-size="sm"] { --note-size: 15px; }
 body[data-note-size="md"] { --note-size: 16.5px; }
 body[data-note-size="lg"] { --note-size: 17.5px; }
-body[data-note-measure="narrow"] { --note-measure: 60ch; }
-body[data-note-measure="paper"] { --note-measure: 64ch; }
-body[data-note-measure="balanced"] { --note-measure: 68ch; }
-body[data-note-measure="wide"] { --note-measure: 74ch; }
+body[data-note-measure="narrow"] { --note-measure: min(62ch, 100%); }
+body[data-note-measure="paper"] { --note-measure: clamp(620px, 54vw, 780px); }
+body[data-note-measure="balanced"] { --note-measure: clamp(660px, 60vw, 860px); }
+body[data-note-measure="wide"] { --note-measure: clamp(720px, 68vw, 980px); }
+@media (max-width: 900px) {
+  body[data-note-measure="paper"],
+  body[data-note-measure="balanced"],
+  body[data-note-measure="wide"] {
+    --note-measure: 100%;
+  }
+}
 
 /* Auto Academic Section Numbering (Paper Preset or Toggle) ----------------- */
 .note-article[data-numbered="on"] {

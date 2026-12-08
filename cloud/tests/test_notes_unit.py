@@ -565,3 +565,20 @@ def test_ensure_notes_caddy_route_variants_and_idempotency():
         text=full, host="43.143.237.222"
     )
     assert not changed_full and same == full
+
+
+def test_events_block_normalizes_and_exports_markdown():
+    blk = normalize_block(
+        {
+            "id": "blk_ev1",
+            "kind": "events",
+            "text": "今日日程",
+            "props": {"range": "today"},
+        }
+    )
+    assert blk["kind"] == "events"
+    assert blk["props"]["range"] == "today"
+    note = dict(note_id="doc_ev", kind="doc", title="日程纪要")
+    md = render_read_markdown(note, [blk])
+    assert "日程" in md
+    assert "blk_ev1" in md

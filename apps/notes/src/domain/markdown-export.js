@@ -53,7 +53,8 @@ const MD_FORMATTERS = Object.freeze({
     return `- [${k} ${b.props?.entity_id || ''}] ${b.text || ''}`;
   },
   entry_stamp: (b) =>
-    `**${b.props?.time || ''}** \`${b.props?.author || 'me'}\` ${b.text || ''}`
+    `**${b.props?.time || ''}** \`${b.props?.author || 'me'}\` ${b.text || ''}`,
+  events: (b) => `> **日程** · ${b.text || b.props?.range || 'today'}`
 });
 
 function formatBlockMd(blk) {

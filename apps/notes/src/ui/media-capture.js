@@ -148,7 +148,7 @@ export class VoiceRecorderController {
 }
 
 function pickPastedImageFile(ev, store) {
-  if (store.ui.modal || ev.target?.closest?.('input, textarea')) {
+  if (store.ui.modal || ev.target?.closest?.('#cloud-connect-form')) {
     return null;
   }
   const items = [...(ev.clipboardData?.items || [])];
@@ -156,16 +156,15 @@ function pickPastedImageFile(ev, store) {
   return imgItem ? imgItem.getAsFile() : null;
 }
 
-export async function handleImagePaste(ev, store) {
-  const file = pickPastedImageFile(ev, store);
-  if (!file) {
+export async function insertImageFile(file, store) {
+  if (!file || !ALLOWED_IMAGE_MIMES.has(file.type)) {
+    store.flash('请选择 PNG / JPG / WebP / GIF 图片');
     return false;
   }
   if (file.size > MAX_PASTE_IMAGE_BYTES) {
-    store.flash('图片超过 4MB 限制，请压缩后再粘贴');
-    return true;
+    store.flash('图片超过 4MB 限制，请压缩后再上传');
+    return false;
   }
-  ev.preventDefault();
   const targetNoteId = store.activeNote()?.note_id;
   if (!targetNoteId) {
     return false;
@@ -174,17 +173,44 @@ export async function handleImagePaste(ev, store) {
   if (!dataUrl) {
     return false;
   }
+  const name = String(file.name || '截图').replace(/\.[a-z0-9]+$/i, '');
   store.appendBlockToNote(
     targetNoteId,
     {
       kind: 'media',
       width: 'outset',
-      text: file.name || '粘贴截图',
-      caption: `Fig. · ${file.name || '截图附件'}`,
+      text: name,
+      caption: `Fig. · ${name}`,
       props: { kind: 'image', src: dataUrl }
     },
-    '粘贴图片附件'
+    '插入图片'
   );
-  store.flash('已粘贴图片到当前文档');
+  store.flash('已插入图片');
+  return true;
+}
+
+export function openImagePicker(store) {
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.accept = [...ALLOWED_IMAGE_MIMES].join(',');
+  picker.multiple = true;
+  picker.style.display = 'none';
+  document.body.appendChild(picker);
+  picker.addEventListener('change', async () => {
+    for (const file of picker.files || []) {
+      await insertImageFile(file, store);
+    }
+    picker.remove();
+  });
+  picker.click();
+}
+
+export async function handleImagePaste(ev, store) {
+  const file = pickPastedImageFile(ev, store);
+  if (!file) {
+    return false;
+  }
+  ev.preventDefault();
+  await insertImageFile(file, store);
   return true;
 }

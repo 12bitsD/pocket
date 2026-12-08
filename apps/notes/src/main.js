@@ -1,3 +1,9 @@
+import '../../../packages/design-system/fonts.css';
+import '../../../packages/design-system/tokens.css';
+import '../../../packages/design-system/notes-themes.css';
+import './styles/notes.css';
+import './styles/papers.css';
+
 import { THEME_LIST, escapeHtml } from './domain/blocks.js';
 import {
   renderUpdateBanner,
@@ -6,14 +12,22 @@ import {
 import { CloudSyncCoordinator } from './state/cloud-sync.js';
 import { NotesStore } from './state/store.js';
 import { bindCanvasHeightListener } from './ui/canvas-html.js';
-import { renderArticle, renderQuickRecordBar } from './ui/editor.js';
+import {
+  collectBlockCommentsMeta,
+  renderArticle,
+  renderBlockRow,
+  renderQuickRecordBar
+} from './ui/editor.js';
+import { reconcileBlockRows } from './ui/reconcile-blocks.js';
+import { autoResizeTextarea } from './ui/editor-controller.js';
 import { ICONS } from './ui/icons.js';
 import {
   renderDrawer,
   renderMarginComments,
   renderModal
 } from './ui/panels.js';
-import { autoResizeTextarea, bindShellEvents } from './ui/shell-events.js';
+import { renderPapersHome } from './ui/papers-home.js';
+import { bindShellEvents } from './ui/shell-events.js';
 
 const ACTIVE_CLS = ' is-active';
 
@@ -27,8 +41,8 @@ function applyBodyPrefs(prefs, note) {
   b.dataset.pdfTemplate = prefs.pdfTemplate;
   document.documentElement.dataset.noteTheme = prefs.theme;
   document.title = note?.title
-    ? `${note.title} · Pocket Notes`
-    : 'Pocket Notes';
+    ? `${note.title} · Pocket Papers`
+    : 'Pocket Papers';
   const themeEntry = THEME_LIST.find((t) => t.id === prefs.theme);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta && themeEntry) {
@@ -37,35 +51,88 @@ function applyBodyPrefs(prefs, note) {
   syncNativeSystemBars(prefs.theme);
 }
 
-function renderSidebar(store) {
-  const active = store.activeNote();
-  const filtered = store.state.notes.filter(
-    (n) => n.kind === store.state.space
-  );
-  const rows = filtered
+function renderSidebarRows(store, active) {
+  const isHome = store.state.space === 'doc' && store.ui.view === 'home';
+  const filter = store.ui.paperFilter;
+  const filtered = store.state.notes
+    .filter((n) => n.kind === store.state.space)
+    .filter(
+      (n) => !isHome || !filter.tag || (n.tags || []).includes(filter.tag)
+    )
+    .filter(
+      (n) =>
+        !isHome ||
+        !filter.collection ||
+        (n.collection || '未分组') === filter.collection
+    );
+  return filtered
     .map((n) => {
-      const cls = n.note_id === active?.note_id ? ACTIVE_CLS : '';
-      const sub = `${n.collection || n.anchor_date || 'DOC'} · ${(n.blocks || []).length} 块`;
+      const on = !isHome && n.note_id === active?.note_id ? ACTIVE_CLS : '';
+      const sub =
+        n.kind === 'doc'
+          ? `${n.collection || 'Paper'} · ${(n.tags || [])
+              .slice(0, 2)
+              .map((t) => `#${t}`)
+              .join(' ')}`
+          : `${n.anchor_date || ''} · ${(n.blocks || []).length} 条`;
       return (
-        `<button type="button" class="side-note-btn${cls}" ` +
+        `<button type="button" class="side-note-btn${on}" ` +
         `data-open-note="${escapeHtml(n.note_id)}">` +
         `<span class="side-note-title">${escapeHtml(n.title)}</span>` +
-        `<span class="side-note-meta">${escapeHtml(sub)}</span></button>`
+        `<span class="side-note-meta">${escapeHtml(sub.trim())}</span></button>`
       );
     })
     .join('');
-  const title =
-    store.state.space === 'record' ? 'DAILY RECORD' : 'DOCS LIBRARY';
+}
+
+function sidebarKicker(store) {
+  if (store.state.space !== 'doc') {
+    return '日常记录';
+  }
+  return store.ui.view === 'home' ? '当前筛选' : 'Papers 目录';
+}
+
+function renderSidebar(store) {
+  const isDoc = store.state.space === 'doc';
+  const isHome = isDoc && store.ui.view === 'home';
   const openCls = store.ui.sidebarOpen ? ' is-open' : '';
+  const homeBtn = isDoc
+    ? `<button type="button" class="side-home-btn${isHome ? ACTIVE_CLS : ''}" data-papers-home>${ICONS.grid}<span>Papers 总览</span></button>`
+    : '';
+  const title = sidebarKicker(store);
+  const rows = renderSidebarRows(store, store.activeNote());
+  const collapsed = store.ui.sidebarCollapsed ? ' is-collapsed' : '';
   return (
     `<div class="sidebar-backdrop no-print${openCls}" data-close-backdrop></div>` +
-    `<aside class="notes-sidebar no-print${openCls}" aria-label="文档列表">` +
-    `<div class="side-kicker">${title}</div>` +
-    `${rows || '<p class="muted-note" style="padding:8px">暂无文档</p>'}</aside>`
+    `<aside class="notes-sidebar no-print${openCls}${collapsed}" aria-label="目录导航">` +
+    `${homeBtn}<div class="side-kicker">${title}</div>` +
+    `${rows || '<p class="muted-note" style="padding:8px">暂无匹配条目</p>'}</aside>`
   );
 }
 
+function restoreCaret(root, store) {
+  const target = store.ui.caretTarget;
+  store.ui.caretTarget = null;
+  if (!target || store.ui.editingBlockId !== target.blockId) {
+    return false;
+  }
+  const ta = root.querySelector(
+    `[data-edit-block="${CSS.escape(target.blockId)}"]`
+  );
+  if (!ta) {
+    return false;
+  }
+  ta.focus();
+  const pos = Math.min(target.offset ?? ta.value.length, ta.value.length);
+  ta.setSelectionRange(pos, pos);
+  autoResizeTextarea(ta);
+  return true;
+}
+
 function restoreFocusAfterRender(root, store) {
+  if (restoreCaret(root, store)) {
+    return;
+  }
   if (store.ui.wbRenameTarget) {
     const inp = root.querySelector('.wb-rename-overlay input');
     inp?.focus();
@@ -81,8 +148,9 @@ function restoreFocusAfterRender(root, store) {
     }
     return;
   }
-  if (store.ui.modal === 'search') {
-    const inp = root.querySelector('#global-search-input');
+  const focusId = store.ui.modal === 'search' ? '#global-search-input' : null;
+  if (focusId) {
+    const inp = root.querySelector(focusId);
     if (inp && document.activeElement !== inp) {
       inp.focus();
       inp.setSelectionRange(inp.value.length, inp.value.length);
@@ -97,52 +165,159 @@ function renderTopbar(store, note) {
   const openProps = (store.state.proposals || []).filter(
     (p) => p.note_id === note?.note_id && p.status === 'open'
   ).length;
-  const recCls = store.state.space === 'record' ? ACTIVE_CLS : '';
   const docCls = store.state.space === 'doc' ? ACTIVE_CLS : '';
+  const recCls = store.state.space === 'record' ? ACTIVE_CLS : '';
   const statusCls = ` is-${escapeHtml(store.cloud.status || 'local')}`;
+  const inEditor = store.ui.view === 'editor';
   const propBtn = openProps
     ? `<button type="button" class="mini-btn accent" data-open-drawer="proposals" aria-label="待审提案">提案 <span class="topbar-badge">${openProps}</span></button>`
     : '';
+  const editorBtns = inEditor
+    ? `<button type="button" class="icon-btn" data-open-drawer="comments" title="批注" aria-label="批注">${ICONS.comment}${openCmts ? `<span class="topbar-badge">${openCmts}</span>` : ''}</button>` +
+      `<button type="button" class="icon-btn" data-open-drawer="history" title="版本历史" aria-label="版本历史">${ICONS.history}</button>` +
+      `<button type="button" class="icon-btn" data-open-modal="pdf" title="PDF 导出" aria-label="PDF 导出">${ICONS.pdf}</button>`
+    : '';
+  const collapseCls = store.ui.sidebarCollapsed ? ' is-collapsed' : '';
   return `
   <header class="notes-topbar no-print">
     <div class="top-left">
-      <button type="button" class="icon-btn mobile-menu-btn" data-toggle-sidebar aria-label="切换目录">${ICONS.docs}</button>
-      <span class="brand-mark"><span>$</span> pocket/notes</span>
+      <button type="button" class="icon-btn sidebar-toggle-btn${collapseCls}" data-toggle-sidebar-collapse aria-label="切换侧栏" title="收起或展开侧栏">${ICONS.docs}</button>
+      <span class="brand-mark"><span>$</span> pocket/papers</span>
       <nav class="space-tabs" aria-label="主空间">
-        <button type="button" class="space-tab${recCls}" data-set-space="record">${ICONS.record} 记录</button>
-        <button type="button" class="space-tab${docCls}" data-set-space="doc">${ICONS.docs} 文库</button>
+        <button type="button" class="space-tab${docCls}" data-set-space="doc">${ICONS.grid} Papers</button>
+        <button type="button" class="space-tab${recCls}" data-set-space="record">${ICONS.record} 日常</button>
       </nav>
     </div>
     <div class="top-right">
-      <button type="button" class="mini-btn" data-open-modal="search" aria-label="全局搜索">${ICONS.search} 搜索</button>
+      <button type="button" class="mini-btn search-trigger" data-open-modal="search" aria-label="全局搜索">${ICONS.search}<span>搜索</span></button>
       ${propBtn}
       <button type="button" class="icon-btn" data-open-modal="theme" title="主题与排版" aria-label="主题与排版">${ICONS.theme}</button>
-      <button type="button" class="icon-btn" data-open-drawer="comments" title="批注" aria-label="批注">${ICONS.comment}${openCmts ? `<span class="topbar-badge">${openCmts}</span>` : ''}</button>
-      <button type="button" class="icon-btn" data-open-drawer="history" title="Git 历史" aria-label="Git 历史">${ICONS.history}</button>
-      <button type="button" class="icon-btn" data-open-modal="pdf" title="PDF 导出" aria-label="PDF 导出">${ICONS.pdf}</button>
+      ${editorBtns}
       <button type="button" class="icon-btn" data-open-modal="cloud" title="云端连接" aria-label="云端连接">${ICONS.cloud}<span class="cloud-dot${statusCls}"></span></button>
       <button type="button" class="primary-btn" data-new-doc>${ICONS.plus} 新建</button>
     </div>
   </header>`;
 }
 
-function renderApp(root, store) {
-  const note = store.activeNote();
-  applyBodyPrefs(store.prefs, note);
-  root.innerHTML = `
-<div class="notes-shell">
+function renderStage(store) {
+  if (store.state.space === 'doc' && store.ui.view === 'home') {
+    return renderPapersHome(store);
+  }
+  return renderArticle(store);
+}
+
+function captureActiveCaret() {
+  const el = document.activeElement;
+  if (!el?.dataset?.editBlock) {
+    return null;
+  }
+  return { blockId: el.dataset.editBlock, offset: el.selectionStart };
+}
+
+function syncNoteHeaderDom(root, note) {
+  const titleEl = root.querySelector('.note-title');
+  if (titleEl && document.activeElement !== titleEl) {
+    const next = note.title || '';
+    if (titleEl.textContent !== next) {
+      titleEl.textContent = next;
+    }
+  }
+  const crumb = root.querySelector('.note-breadcrumb .meta-link');
+  const headHash = (note.head_commit_id || 'init').slice(0, 8);
+  const count = (note.commits || []).length;
+  if (crumb) {
+    crumb.textContent = count ? `v${count} · ${headHash}` : '本地草稿';
+  }
+}
+
+function editorChromeSig(store) {
+  return JSON.stringify({
+    raw: [...(store.ui.rawBlockIds || [])],
+    full: store.ui.fullscreenBlockId || '',
+    wbNode: store.ui.selectedWbNode || '',
+    wbRename: store.ui.wbRenameTarget || '',
+    comments: (store.state.comments || []).length,
+    events: (store.state.calendarEvents || []).length,
+    proposals: (store.state.proposals || []).length
+  });
+}
+
+function editorStateStamp(store, note) {
+  const overlay = store.ui.modal || store.ui.drawer ? '1' : '0';
+  return JSON.stringify([
+    note?.note_id || '',
+    store.ui.tagEditNoteId || '',
+    editorChromeSig(store),
+    overlay
+  ]);
+}
+
+function screenStamp(store, note) {
+  return `${store.state.space}:${store.ui.view}:${note?.note_id || ''}`;
+}
+
+function tryFastEditorRender(root, store, note) {
+  const overlayOpen = store.ui.modal || store.ui.drawer;
+  const inEditor = Boolean(note && store.ui.view === 'editor');
+  const stamp = editorStateStamp(store, note);
+  const reusable =
+    inEditor && !overlayOpen && root.dataset.editorStamp === stamp;
+  const blocksEl = reusable ? root.querySelector('.note-blocks') : null;
+  if (!blocksEl) {
+    return false;
+  }
+  syncNoteHeaderDom(root, note);
+  const locked = note.write_policy === 'locked';
+  const meta = collectBlockCommentsMeta(note.note_id, store.state.comments);
+  reconcileBlockRows(
+    blocksEl,
+    note.blocks || [],
+    (blk) => renderBlockRow(blk, meta, store, locked),
+    store.ui.editingBlockId
+  );
+  restoreFocusAfterRender(root, store);
+  return true;
+}
+
+function renderShellHtml(store, note, inEditor) {
+  const collapsed = store.ui.sidebarCollapsed ? ' is-side-collapsed' : '';
+  const homeCls = store.ui.view === 'home' ? ' is-home' : '';
+  const rail = inEditor ? renderMarginComments(store) : '';
+  return `
+<div class="notes-shell${collapsed}">
   ${renderTopbar(store, note)}
   ${renderUpdateBanner(store)}
-  <div class="notes-workspace">
+  <div class="notes-workspace${homeCls}">
     ${renderSidebar(store)}
-    <main class="note-stage">${renderArticle(store)}</main>
-    ${renderMarginComments(store)}
+    <main class="note-stage" data-editor-surface>${renderStage(store)}</main>
+    ${rail}
   </div>
 </div>
 ${renderQuickRecordBar(store)}
 ${renderDrawer(store)}
 ${renderModal(store)}`;
+}
+
+function renderApp(root, store) {
+  const inEditor = store.ui.view === 'editor';
+  const note = inEditor ? store.activeNote() : null;
+  applyBodyPrefs(store.prefs, note);
+  if (tryFastEditorRender(root, store, note)) {
+    return;
+  }
+  const liveCaret = store.ui.caretTarget || captureActiveCaret();
+  const nextScreen = screenStamp(store, note);
+  const screenChanged = root.dataset.screen !== nextScreen;
+  root.dataset.screen = nextScreen;
+  root.dataset.editorStamp = editorStateStamp(store, note);
+  root.innerHTML = renderShellHtml(store, note, inEditor);
+  if (liveCaret) {
+    store.ui.caretTarget = liveCaret;
+  }
   restoreFocusAfterRender(root, store);
+  if (screenChanged && !store.ui.caretTarget) {
+    window.scrollTo({ top: 0, left: 0 });
+  }
 }
 
 function mountToastHost(store) {
@@ -178,6 +353,11 @@ function mount() {
     return;
   }
   const store = new NotesStore();
+  if (store.state.space === 'doc') {
+    store.ui.view = 'home';
+  } else {
+    store.ui.view = 'editor';
+  }
   const coordinator = new CloudSyncCoordinator(store);
   bindCanvasHeightListener();
   mountToastHost(store);

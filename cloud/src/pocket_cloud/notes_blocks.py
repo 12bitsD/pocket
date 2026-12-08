@@ -11,7 +11,7 @@ BLOCK_KINDS = frozenset(
     {
         "heading", "paragraph", "quote", "callout", "list", "code", "math",
         "table", "divider", "entry_stamp", "media", "pocket_ref",
-        "html_canvas", "diagram", "whiteboard",
+        "html_canvas", "diagram", "whiteboard", "events",
     }
 )
 BLOCK_WIDTHS = frozenset({"body", "outset", "wide"})

@@ -22,6 +22,17 @@ export const PRESET_DEFAULTS = Object.freeze({
 
 export function createInitialUiState() {
   return {
+    view: 'home',
+    paperFilter: {
+      query: '',
+      tag: '',
+      collection: '',
+      sort: 'recent',
+      view: 'grid'
+    },
+    caretTarget: null,
+    tagEditNoteId: null,
+    sidebarCollapsed: false,
     editingBlockId: null,
     commentBlockId: null,
     commentQuote: '',

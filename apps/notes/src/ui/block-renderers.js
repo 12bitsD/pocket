@@ -153,9 +153,15 @@ export const READ_RENDERERS = Object.freeze({
   },
   'entry_stamp': (blk, ctx) => {
     const time = escapeHtml(blk.props?.time || '');
-    const author = escapeHtml(blk.props?.author || 'me');
-    const cls = author.startsWith('@') ? ' is-agent' : '';
-    return `<div class="blk-entry" data-focus-block="${escapeHtml(blk.id)}"><span class="entry-time">${time}</span><span class="entry-author${cls}">${author}</span><div class="entry-body">${highlightInline(blk.text, ctx.quotes)}</div></div>`;
+    const author = String(blk.props?.author || 'me');
+    const chip = author.startsWith('@')
+      ? `<span class="entry-agent">${escapeHtml(author)}</span>`
+      : '';
+    return (
+      `<div class="blk-entry" data-focus-block="${escapeHtml(blk.id)}">` +
+      `<div class="entry-body">${chip}${highlightInline(blk.text, ctx.quotes)}</div>` +
+      `<span class="entry-whisper no-print" aria-hidden="true">${time}</span></div>`
+    );
   },
   'pocket_ref': (blk) => {
     const kind = blk.props?.entity_kind || 'event';

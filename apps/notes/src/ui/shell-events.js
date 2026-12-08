@@ -1,135 +1,52 @@
 import { searchNotes } from '../domain/blocks.js';
-import { handleActionClick, handleCloudSubmit } from './actions.js';
+import { parseTagList } from '../domain/papers.js';
+import { handleActionClick } from './actions.js';
+import { applyCommandPick } from './command-actions.js';
+import {
+  EditorTypingController,
+  autoResizeTextarea,
+  focusTailParagraph
+} from './editor-controller.js';
+import {
+  commitEditedBlock,
+  handleFocusOut,
+  handleFormSubmit
+} from './form-handlers.js';
 import { VoiceRecorderController, handleImagePaste } from './media-capture.js';
 import { renderSearchResults } from './panels.js';
-import { bindWhiteboardDrag, renameWhiteboardNode } from './whiteboard.js';
+import { CommandPopover } from './popover-menu.js';
+import { bindWhiteboardDrag } from './whiteboard.js';
 
-export function autoResizeTextarea(ta) {
-  ta.style.height = 'auto';
-  ta.style.height = `${Math.max(56, ta.scrollHeight + 4)}px`;
+const PAPERS_FILTER_INPUT = 'papers-filter-input';
+
+export { autoResizeTextarea };
+
+function flushActiveTextarea(store) {
+  const el = document.activeElement;
+  const bid = el?.dataset?.editBlock;
+  if (bid && store.ui.editingBlockId === bid) {
+    commitEditedBlock(
+      el.dataset.editNote || store.activeNote()?.note_id,
+      el.dataset.editBlock,
+      el.value,
+      store
+    );
+    return true;
+  }
+  return false;
 }
 
-function submitQuickRecord(root, store) {
-  const inp = root.querySelector('#quick-record-input');
-  if (!inp || !inp.value.trim()) {
-    return;
-  }
-  const added = store.appendQuickRecord(inp.value);
-  const nextInp = root.querySelector('#quick-record-input');
-  if (nextInp) {
-    nextInp.value = '';
-    nextInp.focus();
-  }
-  if (added) {
-    const sel = `[data-block-wrap="${CSS.escape(added.id)}"]`;
-    root.querySelector(sel)?.scrollIntoView?.({
-      behavior: 'smooth',
-      block: 'nearest'
-    });
-  }
-}
-
-function submitWbRename(form, store) {
-  const bid = form.dataset.wbRenameForm;
-  const nid = form.dataset.wbNodeId;
-  const label = String(new FormData(form).get('label') || '').trim();
-  const blk = (store.activeNote()?.blocks || []).find((b) => b.id === bid);
-  store.ui.wbRenameTarget = null;
-  if (blk && label) {
-    const next = renameWhiteboardNode(blk.content, nid, label);
-    store.updateBlock(bid, { content: next }, '编辑白板节点');
-  } else {
-    store.emitUi();
-  }
-}
-
-function submitNewComment(form, store) {
-  const body = new FormData(form).get('body');
-  const note = store.activeNote();
-  if (!note || !body) {
-    return;
-  }
-  store.addComment({
-    noteId: note.note_id,
-    blockId: store.ui.commentBlockId,
-    quote: store.ui.commentQuote || '',
-    body: String(body)
-  });
-  store.ui.commentBlockId = null;
-  store.ui.commentQuote = '';
-  store.emitUi();
-}
-
-async function handleFormSubmit(form, root, store, reconnectWs) {
-  if (form.id === 'quick-record-form') {
-    submitQuickRecord(root, store);
-  } else if (form.dataset.wbRenameForm) {
-    submitWbRename(form, store);
-  } else if (form.id === 'new-comment-form') {
-    submitNewComment(form, store);
-  } else if (form.dataset.replyForm) {
-    const reply = new FormData(form).get('reply');
-    store.replyComment(form.dataset.replyForm, String(reply || ''));
-  } else if (form.id === 'cloud-connect-form') {
-    await handleCloudSubmit(form, store, reconnectWs);
-  }
-}
-
-function commitEditedBlock(editNoteId, editId, val, store) {
-  const note = store.noteById(editNoteId) || store.activeNote();
-  const blk = (note?.blocks || []).find((b) => b.id === editId);
-  store.ui.editingBlockId = null;
-  if (note && blk) {
-    const key = blk.kind === 'diagram' ? 'content' : 'text';
-    if ((blk[key] || '') !== val) {
-      store.updateBlockByNote(note.note_id, editId, { [key]: val }, '编辑正文块');
-      return;
-    }
-  }
-  store.emitUi();
-}
-
-function handleFocusOut(ev, store) {
-  const target = ev.target;
-  if (target.dataset?.noteTitle) {
-    const noteId = target.dataset.noteTitle;
-    const txt = target.textContent;
-    setTimeout(() => store.renameNoteTitle(noteId, txt), 0);
-    return;
-  }
-  if (target.dataset?.editBlock) {
-    const val = target.value;
-    const editId = target.dataset.editBlock;
-    const editNote = target.dataset.editNote || store.activeNote()?.note_id;
-    setTimeout(() => {
-      if (store.ui.editingBlockId === editId) {
-        commitEditedBlock(editNote, editId, val, store);
-      }
-    }, 0);
-    return;
-  }
-  const canvasId = target.dataset?.canvasSrc;
-  if (canvasId) {
-    const val = target.value;
-    const noteId = store.activeNote()?.note_id;
-    setTimeout(() => {
-      const blk = (store.noteById(noteId)?.blocks || []).find(
-        (b) => b.id === canvasId
-      );
-      if (blk && (blk.content || '') !== val) {
-        store.updateBlockByNote(noteId, canvasId, { content: val }, '更新画板');
-      }
-    }, 0);
-  }
-}
-
-function handleEscapeKey(store) {
-  if (store.ui.wbRenameTarget) {
+function handleEscapeKey(store, popover) {
+  if (popover?.isOpen()) {
+    popover.close();
+  } else if (store.ui.wbRenameTarget) {
     store.ui.wbRenameTarget = null;
     store.emitUi();
   } else if (store.ui.editingBlockId) {
-    store.ui.editingBlockId = null;
-    store.emitUi();
+    if (!flushActiveTextarea(store)) {
+      store.ui.editingBlockId = null;
+      store.emitUi();
+    }
   } else if (store.ui.fullscreenBlockId) {
     store.ui.fullscreenBlockId = null;
     store.emitUi();
@@ -161,7 +78,7 @@ function handleSearchKeydown(ev, root, store) {
   }
 }
 
-function bindGlobalShortcuts(root, store) {
+function bindGlobalShortcuts(root, store, popover) {
   window.addEventListener('keydown', (ev) => {
     if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
       ev.preventDefault();
@@ -173,7 +90,7 @@ function bindGlobalShortcuts(root, store) {
       return;
     }
     if (ev.key === 'Escape') {
-      handleEscapeKey(store);
+      handleEscapeKey(store, popover);
       return;
     }
     if (store.ui.modal === 'search') {
@@ -182,25 +99,66 @@ function bindGlobalShortcuts(root, store) {
   });
 }
 
-function handleEditorKeydown(ev, store) {
-  const ta = ev.target.closest?.('.typora-input');
-  if (ta) {
-    if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
-      ev.preventDefault();
-      commitEditedBlock(
-        ta.dataset.editNote || store.activeNote()?.note_id,
-        ta.dataset.editBlock,
-        ta.value,
-        store
-      );
-      return;
-    }
-    if (ev.key === 'Tab') {
-      ev.preventDefault();
-      const s = ta.selectionStart;
-      ta.value = `${ta.value.slice(0, s)}  ${ta.value.slice(ta.selectionEnd)}`;
-      ta.setSelectionRange(s + 2, s + 2);
-    }
+function handleTagInputKey(ev, store) {
+  const el = ev.target;
+  if (ev.key === 'Enter') {
+    ev.preventDefault();
+    const noteId = el.dataset.tagInput;
+    store.ui.tagEditNoteId = null;
+    store.updateNoteMeta(noteId, { tags: parseTagList(el.value) }, '更新标签');
+  } else if (ev.key === 'Escape') {
+    store.ui.tagEditNoteId = null;
+    store.emitUi();
+  }
+}
+
+function handleTextareaKey(ev, env) {
+  const ta = ev.target;
+  if (ev.key === 'Escape') {
+    ev.preventDefault();
+    env.typing.flushPending();
+    env.popover.close();
+    commitEditedBlock(
+      ta.dataset.editNote || env.store.activeNote()?.note_id,
+      ta.dataset.editBlock,
+      ta.value,
+      env.store
+    );
+    return;
+  }
+  if ((ev.metaKey || ev.ctrlKey) && ev.key === 'Enter') {
+    ev.preventDefault();
+    env.typing.flushPending();
+    env.popover.close();
+    commitEditedBlock(
+      ta.dataset.editNote || env.store.activeNote()?.note_id,
+      ta.dataset.editBlock,
+      ta.value,
+      env.store
+    );
+    return;
+  }
+  if (ev.key === 'Tab' && !env.popover.isOpen()) {
+    ev.preventDefault();
+    const s = ta.selectionStart;
+    ta.value = `${ta.value.slice(0, s)}  ${ta.value.slice(ta.selectionEnd)}`;
+    ta.setSelectionRange(s + 2, s + 2);
+    return;
+  }
+  env.typing.handleKeydown(ev, ta);
+}
+
+function handleEditorKeydown(ev, env) {
+  if (ev.target.dataset?.tagInput) {
+    handleTagInputKey(ev, env.store);
+    return;
+  }
+  if (ev.target.closest?.('.typora-input')) {
+    handleTextareaKey(ev, env);
+    return;
+  }
+  if (ev.target.id === 'quick-record-input') {
+    env.popover.handleKeydown(ev, ev.target);
     return;
   }
   if (ev.target.dataset?.noteTitle && ev.key === 'Enter') {
@@ -209,10 +167,11 @@ function handleEditorKeydown(ev, store) {
   }
 }
 
-function bindNativeBackHandler(store) {
+function bindNativeBackHandler(store, popover) {
   globalThis.__pocketNotesHandleBack = () => {
     const hasOverlay = Boolean(
-      store.ui.wbRenameTarget ||
+      popover?.isOpen() ||
+        store.ui.wbRenameTarget ||
         store.ui.editingBlockId ||
         store.ui.fullscreenBlockId ||
         store.ui.modal ||
@@ -222,21 +181,70 @@ function bindNativeBackHandler(store) {
     if (!hasOverlay) {
       return false;
     }
-    handleEscapeKey(store);
+    handleEscapeKey(store, popover);
     return true;
   };
 }
 
-export function bindShellEvents(root, store, reconnectWs) {
-  const voice = new VoiceRecorderController(store);
-  root.addEventListener('click', (ev) => {
-    if (ev.target.closest('#voice-capture-btn')) {
-      voice.toggle();
-      return;
+function handleSurfaceClick(ev, store) {
+  if (ev.target.closest('[data-surface-tail]')) {
+    focusTailParagraph(store);
+    return;
+  }
+  const stage = ev.target.closest('[data-editor-surface]');
+  if (stage && ev.target === stage && store.ui.view === 'editor') {
+    focusTailParagraph(store);
+  }
+}
+
+function updatePapersGridOnly(store) {
+  const inp = document.getElementById(PAPERS_FILTER_INPUT);
+  const pos = inp?.selectionStart;
+  store.emitUi();
+  const next = document.getElementById(PAPERS_FILTER_INPUT);
+  if (next && typeof pos === 'number') {
+    next.focus();
+    next.setSelectionRange(pos, pos);
+  }
+}
+
+const INPUT_HANDLERS = Object.freeze({
+  'global-search-input': (el, store) => {
+    store.ui.searchQuery = el.value;
+    store.ui.searchIndex = 0;
+    const listEl = document.querySelector('.cmd-list');
+    if (listEl) {
+      listEl.innerHTML = renderSearchResults(store);
     }
-    handleActionClick(ev.target, store);
+  },
+  [PAPERS_FILTER_INPUT]: (el, store) => {
+    store.ui.paperFilter.query = el.value;
+    updatePapersGridOnly(store);
+  }
+});
+
+function handleInlineInput(ev, env) {
+  const el = ev.target;
+  if (el.classList?.contains('typora-input')) {
+    env.typing.onInput(el, ev);
+  } else if (el.id === 'quick-record-input') {
+    env.popover.sync(el);
+  } else if (INPUT_HANDLERS[el.id]) {
+    INPUT_HANDLERS[el.id](el, env.store);
+  }
+}
+
+function bindTypingEvents(root, env) {
+  root.addEventListener('compositionstart', () => {
+    env.typing.composing = true;
   });
-  root.addEventListener('keydown', (ev) => handleEditorKeydown(ev, store));
+  root.addEventListener('compositionend', (ev) => {
+    env.typing.composing = false;
+    const el = ev.target;
+    if (el.isConnected && el.classList?.contains('typora-input')) {
+      env.typing.onInput(el);
+    }
+  });
   root.addEventListener('paste', (ev) => {
     if (ev.target.dataset?.noteTitle) {
       ev.preventDefault();
@@ -244,26 +252,42 @@ export function bindShellEvents(root, store, reconnectWs) {
       document.execCommand?.('insertText', false, plain.replace(/\s+/g, ' '));
       return;
     }
-    handleImagePaste(ev, store);
+    handleImagePaste(ev, env.store);
   });
+  root.addEventListener('focusout', (ev) => {
+    env.typing.composing = false;
+    handleFocusOut(ev, env.store, env.typing);
+  });
+  root.addEventListener('input', (ev) => handleInlineInput(ev, env));
+}
+
+export function bindShellEvents(root, store, reconnectWs) {
+  const voice = new VoiceRecorderController(store);
+  const popover = new CommandPopover(store, applyCommandPick(store, voice));
+  const typing = new EditorTypingController(store, popover);
+  const env = { store, voice, popover, typing };
+  popover.bind();
+  root.addEventListener('click', (ev) => {
+    if (ev.target.closest('#voice-capture-btn')) {
+      voice.toggle();
+      return;
+    }
+    handleActionClick(ev.target, store, popover);
+    handleSurfaceClick(ev, store);
+  });
+  root.addEventListener('keydown', (ev) => handleEditorKeydown(ev, env));
   root.addEventListener('submit', (ev) => {
     ev.preventDefault();
+    popover.close();
     handleFormSubmit(ev.target, root, store, reconnectWs);
   });
-  root.addEventListener('focusout', (ev) => handleFocusOut(ev, store));
-  root.addEventListener('input', (ev) => {
-    if (ev.target.classList?.contains('typora-input')) {
-      autoResizeTextarea(ev.target);
-    } else if (ev.target.id === 'global-search-input') {
-      store.ui.searchQuery = ev.target.value;
-      store.ui.searchIndex = 0;
-      const listEl = root.querySelector('.cmd-list');
-      if (listEl) {
-        listEl.innerHTML = renderSearchResults(store);
-      }
+  root.addEventListener('change', (ev) => {
+    if (ev.target.matches('[data-paper-sort]')) {
+      store.setPaperFilter({ sort: ev.target.value });
     }
   });
+  bindTypingEvents(root, env);
   bindWhiteboardDrag(root, store);
-  bindGlobalShortcuts(root, store);
-  bindNativeBackHandler(store);
+  bindGlobalShortcuts(root, store, popover);
+  bindNativeBackHandler(store, popover);
 }
