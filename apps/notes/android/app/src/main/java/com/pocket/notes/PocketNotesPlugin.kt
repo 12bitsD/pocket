@@ -1,5 +1,7 @@
 package com.pocket.notes
 
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
@@ -35,6 +37,32 @@ class PocketNotesPlugin : Plugin() {
                 put("keyboard", i.keyboard)
             }
         )
+    }
+
+    @PluginMethod
+    fun haptic(call: PluginCall) {
+        val cue = call.getString("cue") ?: "tap"
+        val webView = bridge?.webView
+        activity?.runOnUiThread {
+            if (webView != null) {
+                webView.performHapticFeedback(hapticConstant(cue))
+            }
+        }
+        call.resolve()
+    }
+
+    private fun hapticConstant(cue: String): Int {
+        val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        return when (cue) {
+            "commit", "complete" ->
+                if (modern) HapticFeedbackConstants.CONFIRM
+                else HapticFeedbackConstants.VIRTUAL_KEY
+            "delete", "error" ->
+                if (modern) HapticFeedbackConstants.REJECT
+                else HapticFeedbackConstants.LONG_PRESS
+            "toggle", "record" -> HapticFeedbackConstants.CLOCK_TICK
+            else -> HapticFeedbackConstants.KEYBOARD_TAP
+        }
     }
 
     @PluginMethod

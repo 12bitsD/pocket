@@ -1,0 +1,298 @@
+/* Pocket Papers — Tactile Motion & Feedback Layer (GPU-only) --------------- */
+
+@keyframes papers-rise-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes papers-pop-in {
+  from { opacity: 0; transform: translateY(5px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes papers-sheet-in {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@keyframes papers-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes papers-toast-in {
+  from { opacity: 0; transform: translate(-50%, 10px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+@keyframes papers-live-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+@keyframes papers-rec-pulse {
+  0% { box-shadow: 0 0 0 0 var(--vermilion-wash); }
+  70% { box-shadow: 0 0 0 7px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+@keyframes papers-undo-drain {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+@keyframes papers-ink-flash {
+  0% { background-color: var(--vermilion-wash); }
+  100% { background-color: transparent; }
+}
+
+.primary-btn,
+.mini-btn,
+.icon-btn,
+.chip-opt,
+.dock-btn,
+.ev-tab,
+.pop-item,
+.cmd-row,
+.side-note-btn,
+.side-home-btn,
+.code-copy,
+.meta-add-tag,
+.paper-tag-chip,
+.paper-card-tag,
+.search-trigger,
+.toast-undo {
+  transition: transform 110ms var(--ease),
+    background-color var(--dur-ui) var(--ease),
+    color var(--dur-ui) var(--ease),
+    border-color var(--dur-ui) var(--ease);
+}
+
+.primary-btn:active,
+.mini-btn:active,
+.icon-btn:active,
+.chip-opt:active,
+.dock-btn:active,
+.ev-tab:active,
+.pop-item:active,
+.cmd-row:active,
+.side-note-btn:active,
+.side-home-btn:active,
+.code-copy:active,
+.meta-add-tag:active,
+.paper-tag-chip:active,
+.paper-card-tag:active,
+.search-trigger:active,
+.toast-undo:active {
+  transform: scale(0.96);
+}
+
+.space-tab {
+  transition: background-color var(--dur-ui) var(--ease),
+    color var(--dur-ui) var(--ease),
+    transform 110ms var(--ease);
+}
+
+.space-tab:active {
+  transform: scale(0.97);
+}
+
+.note-back-btn {
+  transition: color var(--dur-ui) var(--ease), transform 110ms var(--ease);
+}
+
+.paper-card {
+  animation: papers-rise-in 220ms var(--ease) both;
+  transition: transform var(--dur-ui) var(--ease),
+    border-color var(--dur-ui) var(--ease),
+    box-shadow var(--dur-ui) var(--ease);
+}
+
+.paper-card:nth-child(2) { animation-delay: 18ms; }
+.paper-card:nth-child(3) { animation-delay: 36ms; }
+.paper-card:nth-child(4) { animation-delay: 54ms; }
+.paper-card:nth-child(n + 5) { animation-delay: 68ms; }
+
+.paper-card:active {
+  transform: scale(0.985);
+}
+
+.cmd-popover {
+  animation: papers-pop-in 140ms var(--ease) both;
+}
+
+.pop-icon {
+  transition: background-color var(--dur-ui) var(--ease),
+    border-color var(--dur-ui) var(--ease);
+}
+
+.pop-item.is-active .pop-icon {
+  border-color: var(--border);
+  color: var(--ink);
+}
+
+.modal-card {
+  animation: papers-pop-in 160ms var(--ease) both;
+}
+
+.modal-backdrop,
+.drawer-backdrop {
+  animation: papers-fade-in 160ms var(--ease) both;
+}
+
+.drawer-panel {
+  animation: papers-fade-in 180ms var(--ease) both;
+}
+
+@media (max-width: 780px) {
+  .drawer-panel {
+    animation: papers-sheet-in 220ms var(--ease) both;
+  }
+}
+
+.blk-wrap {
+  animation: papers-fade-in 160ms var(--ease) both;
+}
+
+.blk-wrap.is-editing {
+  animation: none;
+}
+
+.task-row span {
+  transition: color var(--dur-ui) var(--ease);
+}
+
+.task-check {
+  transition: background-color 110ms var(--ease),
+    border-color 110ms var(--ease),
+    transform 110ms var(--ease);
+}
+
+.task-check:active {
+  transform: translateY(2px) scale(0.9);
+}
+
+.task-check:checked::after {
+  animation: papers-fade-in 110ms var(--ease) both;
+}
+
+.inline-tag-input {
+  animation: papers-pop-in 140ms var(--ease) both;
+}
+
+.meta-tag {
+  transition: background-color var(--dur-ui) var(--ease),
+    transform 110ms var(--ease);
+}
+
+.note-title {
+  background-image: linear-gradient(var(--ink), var(--ink));
+  background-repeat: no-repeat;
+  background-position: 0 100%;
+  background-size: 0 1.5px;
+  padding-bottom: 4px;
+  transition: background-size 220ms var(--ease);
+}
+
+.note-title:focus {
+  background-size: 100% 1.5px;
+}
+
+.ev-dot.is-live {
+  animation: papers-live-breathe 2.2s ease-in-out infinite;
+}
+
+.rec-btn.is-recording,
+.dock-btn.is-recording {
+  animation: papers-rec-pulse 1.6s var(--ease) infinite;
+}
+
+.notes-toast {
+  position: fixed;
+  animation: papers-toast-in 180ms var(--ease) both;
+}
+
+.notes-toast .toast-undo {
+  position: relative;
+  overflow: hidden;
+}
+
+.notes-toast .toast-undo::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: currentColor;
+  opacity: 0.45;
+  transform-origin: left;
+  animation: papers-undo-drain 4.5s linear forwards;
+}
+
+.notes-update-bar {
+  animation: papers-rise-in 180ms var(--ease) both;
+}
+
+.code-copy[data-copied="1"] {
+  color: var(--pine);
+  background: var(--pine-wash);
+}
+
+.blk-code-card,
+.blk-callout,
+.blk-pocket-ref,
+.blk-table-wrap {
+  transition: border-color var(--dur-ui) var(--ease),
+    transform var(--dur-ui) var(--ease);
+}
+
+.blk-canvas-card,
+.blk-diagram-card {
+  transition: max-width 220ms var(--ease);
+}
+
+.blk-wrap.is-fresh {
+  animation: papers-ink-flash 600ms var(--ease) both;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .note-back-btn:hover {
+    transform: translateX(-2px);
+  }
+  .ev-row:hover {
+    background: color-mix(in srgb, var(--subtle) 45%, transparent);
+  }
+  .blk-pocket-ref:hover {
+    border-color: var(--ink-3);
+  }
+  .blk-code-card:hover,
+  .blk-table-wrap:hover {
+    border-color: var(--border);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .paper-card,
+  .cmd-popover,
+  .modal-card,
+  .modal-backdrop,
+  .drawer-backdrop,
+  .drawer-panel,
+  .blk-wrap,
+  .notes-toast,
+  .notes-update-bar,
+  .inline-tag-input,
+  .ev-dot.is-live,
+  .rec-btn.is-recording,
+  .dock-btn.is-recording {
+    animation: none !important;
+  }
+  .primary-btn:active,
+  .mini-btn:active,
+  .icon-btn:active,
+  .paper-card:active,
+  .space-tab:active {
+    transform: none !important;
+  }
+}

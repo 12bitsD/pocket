@@ -6,6 +6,7 @@ import {
   filterSlashCommands
 } from '../domain/commands.js';
 import { ICONS } from './icons.js';
+import { playTactileCue } from './tactile.js';
 
 const MENTION_GROUPS = ['关联日程', 'Agent 协作', '引用 Paper'];
 
@@ -127,6 +128,9 @@ export class CommandPopover {
   }
 
   close() {
+    if (this.state) {
+      playTactileCue(this.store, 'close');
+    }
     this.state = null;
     this.items = [];
     if (this.host) {
@@ -183,6 +187,9 @@ export class CommandPopover {
     this.items = items;
     if (`${trig.trigger}:${trig.start}` !== prevKey) {
       this.index = 0;
+      if (!prevKey && items.length > 0) {
+        playTactileCue(this.store, 'open');
+      }
     }
     this.index = Math.min(this.index, Math.max(0, items.length - 1));
     this.renderMenu(host, field);
@@ -232,6 +239,7 @@ export class CommandPopover {
     if (!item || !field || !trig) {
       return;
     }
+    playTactileCue(this.store, 'commit');
     this.close();
     this.onPick({ item, field, trig });
   }

@@ -3,6 +3,7 @@ import '../../../packages/design-system/tokens.css';
 import '../../../packages/design-system/notes-themes.css';
 import './styles/notes.css';
 import './styles/papers.css';
+import './styles/tactile.css';
 
 import { THEME_LIST, escapeHtml } from './domain/blocks.js';
 import {
@@ -29,6 +30,7 @@ import {
 } from './ui/panels.js';
 import { renderPapersHome } from './ui/papers-home.js';
 import { bindShellEvents } from './ui/shell-events.js';
+import { bindTactileFeedback } from './ui/tactile.js';
 
 const ACTIVE_CLS = ' is-active';
 
@@ -365,6 +367,7 @@ function mount() {
   mountToastHost(store);
   store.subscribe(() => renderApp(root, store));
   bindShellEvents(root, store, coordinator.reconnect);
+  bindTactileFeedback(root, store);
   renderApp(root, store);
   coordinator.start();
 }
