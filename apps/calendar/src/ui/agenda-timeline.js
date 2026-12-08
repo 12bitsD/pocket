@@ -62,18 +62,38 @@ export function buildGapRowHtml(prev, cur, renderCtx) {
   return `<div class="row-gap" aria-hidden="true">空档 ${formatGapLabel(gap)}</div>`;
 }
 
-export function buildNowLineHtml(prev, cur, renderCtx) {
+function canRenderNowLine(renderCtx) {
   const todayIso = renderCtx.ctx?.state?.todayIso;
-  if (renderCtx.leftLabel || renderCtx.iso !== todayIso) {
+  return !renderCtx.leftLabel && !renderCtx.suppressNow &&
+    renderCtx.iso === todayIso;
+}
+
+function nowMinutes(nowMs) {
+  const now = new Date(nowMs);
+  return now.getHours() * 60 + now.getMinutes();
+}
+
+function isNowBetween(prev, cur, mins) {
+  const afterPrev = !prev || itemEndMins(prev) <= mins;
+  return afterPrev && Boolean(cur) && itemStartMins(cur) > mins;
+}
+
+export function resolveNowSlotIndex(sorted, renderCtx) {
+  if (!canRenderNowLine(renderCtx)) {
+    return -1;
+  }
+  const mins = nowMinutes(renderCtx.nowMs);
+  return sorted.findIndex((item, idx) =>
+    isNowBetween(sorted[idx - 1] || null, item, mins)
+  );
+}
+
+export function buildNowLineHtml(prev, cur, renderCtx) {
+  if (!canRenderNowLine(renderCtx) ||
+      !isNowBetween(prev, cur, nowMinutes(renderCtx.nowMs))) {
     return '';
   }
   const now = new Date(renderCtx.nowMs);
-  const mins = now.getHours() * 60 + now.getMinutes();
-  const afterPrev = !prev || itemEndMins(prev) <= mins;
-  const beforeCur = cur && itemStartMins(cur) > mins;
-  if (!afterPrev || !beforeCur) {
-    return '';
-  }
   const hhmm = `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
   return `<div class="now-line" aria-label="当前时间 ${hhmm}">` +
     `<span>now ${hhmm}</span></div>`;

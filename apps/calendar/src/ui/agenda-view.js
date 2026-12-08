@@ -25,7 +25,8 @@ import {
   buildNowLineHtml,
   dayItemSortKey,
   itemEndMins,
-  itemStartMins
+  itemStartMins,
+  resolveNowSlotIndex
 } from './agenda-timeline.js';
 import { CHECK_ICON, CHEVRON_RIGHT_ICON } from './icons.js';
 import { CHEVRON_LEFT_SVG, CHEVRON_RIGHT_SVG } from './underlay.js';
@@ -180,13 +181,17 @@ function todosOnDate(state, iso) {
 export function buildDayItemRowsHtml(items, renderCtx) {
   const sorted = [...items]
     .sort((a, b) => dayItemSortKey(a).localeCompare(dayItemSortKey(b)));
+  const nowIdx = resolveNowSlotIndex(sorted, renderCtx);
   return sorted.map((item, idx) => {
     const prev = sorted[idx - 1] || null;
     const row = item.todo_id
       ? buildTodoAgendaRowHtml(item, renderCtx)
       : buildEventRowHtml(item, renderCtx);
     const gap = buildGapRowHtml(prev, item, renderCtx);
-    return `${gap}${buildNowLineHtml(prev, item, renderCtx)}${row}`;
+    const nowLine = idx === nowIdx
+      ? buildNowLineHtml(prev, item, renderCtx)
+      : '';
+    return `${gap}${nowLine}${row}`;
   }).join('');
 }
 
@@ -287,18 +292,24 @@ export function renderAgendaView(state, nowMs, expandedKey, ui) {
     (a, b) => dayItemSortKey(a).localeCompare(dayItemSortKey(b))
   );
   const rows = buildMergedDayRowsHtml(slot.others, todayTodos, renderCtx);
-  const boundary = buildHeroBoundaryHtml(merged, slot.next, renderCtx);
-  const hasRows = slot.next || todayTodos.length > 0;
-  const emptyRest = !slot.allEnded && hasRows
-    ? '<div class="row compact"><span class="row-meta">今日无其他安排</span></div>'
-    : '';
+  const boundaryCtx = rows.includes('class="now-line"')
+    ? { ...renderCtx, suppressNow: true }
+    : renderCtx;
+  const boundary = buildHeroBoundaryHtml(merged, slot.next, boundaryCtx);
   return `<div class="foreground-stack">
     ${buildAppUpdateBannerHtml(state)}
     ${buildAgendaOfflineBanner(state)}
     ${hasActiveMeAlarm(state) ? buildPermissionAlertHtml(state.nativePermissions) : ''}
     ${buildHeroSlotHtml(state, slot, now, ctx)}
     <div class="col-head"><span>今日 · ${formatChineseDate(state.todayIso)}</span></div>
-    <div class="rows">${rows || emptyRest}${boundary}</div>
+    <div class="rows">${rows || buildEmptyRestHtml(slot, todayTodos)}${boundary}</div>
     ${buildTomorrowSectionHtml(state, now, ctx)}
   </div>`;
+}
+
+function buildEmptyRestHtml(slot, todayTodos) {
+  const hasRows = slot.next || todayTodos.length > 0;
+  return !slot.allEnded && hasRows
+    ? '<div class="row compact"><span class="row-meta">今日无其他安排</span></div>'
+    : '';
 }

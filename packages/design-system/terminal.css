@@ -76,7 +76,9 @@ button[aria-busy="true"] {
 
 .phone {
   --safe-top: max(env(safe-area-inset-top, 0px), var(--native-inset-top, 0px));
+  --safe-right: max(env(safe-area-inset-right, 0px), var(--native-inset-right, 0px));
   --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--native-inset-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left, 0px), var(--native-inset-left, 0px));
   position: relative;
   isolation: isolate;
   inline-size: min(420px, 100%);
@@ -1771,7 +1773,7 @@ button:active:not(:disabled) { opacity: 0.82; }
   .ascii-canvas { display: none; }
   .bottom-nav { backdrop-filter: none; }
   .topbar {
-    padding: calc(8px + var(--safe-top)) 18px 10px;
+    padding: calc(8px + var(--safe-top)) calc(18px + var(--safe-right)) 10px calc(18px + var(--safe-left));
     border-block-end: 1px solid var(--rule);
   }
   #create-button {
@@ -1786,14 +1788,15 @@ button:active:not(:disabled) { opacity: 0.82; }
   .bottom-nav {
     background: var(--paper);
     padding-block-end: var(--safe-bottom);
+    padding-inline: var(--safe-left) var(--safe-right);
   }
   .nav-item { min-block-size: 54px; gap: 3px; font-size: 11px; }
   .nav-item kbd { display: none; }
   .nav-item[aria-current="page"] { background: transparent; }
   .dialog-body {
-    padding: 14px 18px calc(30px + env(safe-area-inset-bottom, 16px));
+    padding: 14px 18px calc(30px + var(--safe-bottom));
   }
-  .toast { inset-block-end: calc(66px + env(safe-area-inset-bottom, 0px)); }
+  .toast { inset-block-end: calc(66px + var(--safe-bottom)); }
   .composer-input,
   .field input,
   .field select,
@@ -2748,7 +2751,7 @@ body[data-theme="black"] .cmd-quiet.mini.alarm { color: #f07158; }
 .quick-card-scrim {
   position: absolute;
   inset: 0;
-  inset-block-end: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px));
+  inset-block-end: calc(var(--nav-h) + var(--safe-bottom));
   background: rgba(26, 25, 23, 0.18);
   pointer-events: auto;
 }

@@ -3,6 +3,7 @@ import '../../../packages/design-system/terminal.css';
 
 import { createAppStore } from './state/app-store.js';
 import { resolveLaunchRoute } from './native/native-alarm-mapper.js';
+import { bindNativeSafeArea } from './native/safe-area.js';
 import {
   attachUpdateProgressListener,
   consumeNativeExtras,
@@ -257,6 +258,11 @@ function bootBrowserApp() {
     return;
   }
   const hasWin = typeof window !== 'undefined';
+  bindNativeSafeArea(
+    document,
+    globalThis?.Capacitor?.Plugins?.PocketSurface,
+    hasWin ? window : null
+  );
   const rawSearch = hasWin ? window.location.search : '';
   const boot = parseUrlBootstrap(rawSearch);
   let app = null;

@@ -57,7 +57,9 @@ class MainActivity : BridgeActivity() {
         super.onCreate(savedInstanceState)
         bridge?.webView?.importantForAccessibility =
             View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        bridge?.webView?.let { SystemBarInsetBridge.attach(it) }
+        bridge?.webView?.let { web ->
+            SystemBarInsetBridge.attach(this, web, bridge)
+        }
         captureCreateAction(intent)
         applySystemBars(dark = isSystemNightMode())
         onBackPressedDispatcher.addCallback(this, backCallback)
