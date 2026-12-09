@@ -13,11 +13,6 @@ export { DEFAULT_PREFS };
 const RPC_NOTE_APPEND = 'note.append';
 
 export class NotesStore extends NotesCollabStore {
-  constructor(initialState = null) {
-    super(initialState);
-    this._quietTimers = new Map();
-  }
-
   appendQuickRecord(rawText) {
     const note = this.activeNote();
     const blk = parseQuickInput(rawText, note?.kind || 'record');
@@ -163,7 +158,7 @@ export class NotesStore extends NotesCollabStore {
     }
   }
 
-  saveBlockQuiet(noteId, blockId, patch, message = '编辑正文') {
+  saveBlockQuiet(noteId, blockId, patch) {
     const note = this.noteById(noteId);
     const idx = note ? note.blocks.findIndex((b) => b.id === blockId) : -1;
     if (idx < 0) {
@@ -174,33 +169,8 @@ export class NotesStore extends NotesCollabStore {
     this.queueIfCloud(RPC_NOTE_PATCH, {
       ref: note.note_id,
       ops: [{ op: 'replace', block_id: blockId, block: note.blocks[idx] }],
-      message
+      message: '编辑正文'
     });
-  }
-
-  saveBlockDebounced(note, blockId, patch) {
-    const blk = note?.blocks.find((b) => b.id === blockId);
-    if (!note || !blk) {
-      return;
-    }
-    Object.assign(blk, patch);
-    const noteId = note.note_id;
-    globalThis.clearTimeout(this._quietTimers.get(blockId));
-    const timer = globalThis.setTimeout(() => {
-      this._quietTimers.delete(blockId);
-      const latest = this.noteById(noteId)?.blocks.find(
-        (b) => b.id === blockId
-      );
-      if (latest) {
-        this.saveBlockQuiet(
-          noteId,
-          blockId,
-          { content: latest.content },
-          '调整白板节点'
-        );
-      }
-    }, 280);
-    this._quietTimers.set(blockId, timer);
   }
 
   updateNoteMeta(noteId, patch, message = '更新 Paper 元信息') {

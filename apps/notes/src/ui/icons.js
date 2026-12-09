@@ -34,7 +34,6 @@ export const ICONS = Object.freeze({
   math: `<svg ${SVG_ATTR}><path d="M18 6.5H9.5l4.5 5.5-4.5 5.5H18M5.5 8l2.5 3.5M8 8l-2.5 3.5"/></svg>`,
   diagram: `<svg ${SVG_ATTR}><rect x="3.5" y="4.5" width="6" height="5" rx="1"/><rect x="14.5" y="4.5" width="6" height="5" rx="1"/><rect x="9" y="15" width="6" height="5" rx="1"/><path d="M6.5 9.5v3h11v-3M12 12.5V15"/></svg>`,
   canvas: `<svg ${SVG_ATTR}><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9h17M7 6.8h.01M9.5 6.8h.01"/></svg>`,
-  whiteboard: `<svg ${SVG_ATTR}><rect x="3.5" y="4.5" width="17" height="13" rx="1.5"/><path d="M8 20.5l4-3 4 3M8 11l2.5-2.5 2 2 3-3"/></svg>`,
   calendar: `<svg ${SVG_ATTR}><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8 3.5v4M16 3.5v4M8 13.5h3M8 16.5h5"/></svg>`,
   image: `<svg ${SVG_ATTR}><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4.5 17.5l4.5-4.5 3 3 3.5-3.5 4 4"/></svg>`,
   grid: `<svg ${SVG_ATTR}><rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/></svg>`,

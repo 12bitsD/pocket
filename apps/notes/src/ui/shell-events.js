@@ -15,12 +15,7 @@ import {
 import { VoiceRecorderController, handleImagePaste } from './media-capture.js';
 import { renderSearchResults } from './panels.js';
 import { CommandPopover } from './popover-menu.js';
-import {
-  bindWhiteboardInteractions,
-  closeWbRenameInPlace,
-  handleWbKeydown,
-  setWbConnectMode
-} from './whiteboard-interact.js';
+import { bindCanvasViewer } from './canvas-viewer.js';
 
 const PAPERS_FILTER_INPUT = 'papers-filter-input';
 const TYPORA_INPUT = 'typora-input';
@@ -93,12 +88,7 @@ function bindGlobalShortcuts(root, store, popover) {
       return;
     }
     if (ev.key === 'Escape') {
-      if (!handleWbKeydown(ev, root, store)) {
-        handleEscapeKey(store, popover);
-      }
-      return;
-    }
-    if (!popover?.isOpen() && handleWbKeydown(ev, root, store)) {
+      handleEscapeKey(store, popover);
       return;
     }
     if (store.ui.modal === 'search') {
@@ -194,16 +184,8 @@ function stepBackNavigation(store) {
   return false;
 }
 
-function bindNativeBackHandler(root, store, popover) {
+function bindNativeBackHandler(store, popover) {
   globalThis.__pocketNotesHandleBack = () => {
-    if (store.ui.wbRenameTarget) {
-      closeWbRenameInPlace(root, store);
-      return true;
-    }
-    if (store.ui.wbConnect) {
-      setWbConnectMode(root, store, null);
-      return true;
-    }
     const hasOverlay = Boolean(
       popover?.isOpen() ||
         store.ui.editingBlockId ||
@@ -330,7 +312,7 @@ export function bindShellEvents(root, store, reconnectWs) {
     }
   });
   bindTypingEvents(root, env);
-  bindWhiteboardInteractions(root, store);
+  bindCanvasViewer(root, store);
   bindGlobalShortcuts(root, store, popover);
-  bindNativeBackHandler(root, store, popover);
+  bindNativeBackHandler(store, popover);
 }

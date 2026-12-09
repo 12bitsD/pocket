@@ -108,7 +108,7 @@ export function buildNewDoc(title, collection = '', initialBlocks = null) {
             id: uid('blk'),
             kind: 'paragraph',
             width: 'body',
-            text: '在这里开始写作，支持 Markdown 实时渲染、`$公式$`、HTML 交互画板与自由白板。',
+            text: '在这里开始写作，支持 Markdown 实时渲染、`$公式$`、Mermaid 图表与可缩放查看的 HTML 画板。',
             props: {}
           }
         ];

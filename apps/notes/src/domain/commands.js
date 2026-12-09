@@ -1,22 +1,12 @@
 import { SLASH_COMMANDS, SLASH_GROUPS } from './command-catalog.js';
-import { compileBoardDsl } from './math-diagram.js';
 
 export { SLASH_COMMANDS, SLASH_GROUPS };
 
 const CANVAS_PRESET =
   '<div style="padding:20px;background:var(--card);color:var(--ink);' +
-  'font-family:var(--sans)"><h3>交互画板</h3>' +
-  '<p style="color:var(--ink-2)">双击或点「源码」编辑 HTML，' +
-  '可直接使用 Pocket 纸墨 CSS 变量。</p></div>';
-
-const BOARD_PRESET = Object.freeze({
-  title: '架构草图',
-  nodes: [
-    { id: 'n1', label: '研究问题', tone: 'default' },
-    { id: 'n2', label: '方法与验证', tone: 'accent' }
-  ],
-  edges: [{ from: 'n1', to: 'n2', label: 'refine' }]
-});
+  'font-family:var(--sans)"><h3>HTML 画板</h3>' +
+  '<p style="color:var(--ink-2)">点「源码」编写 HTML（可直接使用纸墨 CSS 变量）；' +
+  '点「放大」可像图片一样拖拽平移与缩放查看。</p></div>';
 
 function headingShortcut(level) {
   return (m) => ({ kind: 'heading', text: m[1], props: { level } });
@@ -106,16 +96,9 @@ const COMMAND_BLOCK_BUILDERS = Object.freeze({
   html_canvas: () => ({
     kind: 'html_canvas',
     width: 'wide',
-    summary: 'HTML 交互画板',
+    summary: 'HTML 画板',
     content: CANVAS_PRESET,
-    props: { title: '交互画板', isolated_theme: false }
-  }),
-  whiteboard: () => ({
-    kind: 'whiteboard',
-    width: 'wide',
-    summary: '自由白板',
-    content: JSON.stringify(compileBoardDsl(BOARD_PRESET)),
-    props: { title: '自由白板' }
+    props: { title: 'HTML 画板', isolated_theme: false }
   }),
   events: () => ({
     kind: 'events',
@@ -127,7 +110,7 @@ const COMMAND_BLOCK_BUILDERS = Object.freeze({
 });
 
 const AUTO_FOLLOW_BLOCKS = new Set([
-  'divider', 'table', 'diagram', 'html_canvas', 'whiteboard', 'events'
+  'divider', 'table', 'diagram', 'html_canvas', 'events'
 ]);
 
 export function buildCommandBlock(commandId) {

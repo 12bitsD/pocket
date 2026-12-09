@@ -26,7 +26,7 @@ const KIND_LABELS = Object.freeze({
   pocket_ref: '关联',
   html_canvas: 'HTML 画板',
   diagram: 'Mermaid 图',
-  whiteboard: '自由白板'
+  whiteboard: '画板快照'
 });
 
 const ANCHOR_LABELS = Object.freeze({

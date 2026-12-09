@@ -10,7 +10,6 @@ import {
   searchNotes
 } from '../src/domain/blocks.js';
 import {
-  compileBoardDsl,
   renderLatexHtml,
   renderMermaidSvg
 } from '../src/domain/math-diagram.js';
@@ -23,18 +22,13 @@ import { buildWsUrl } from '../src/state/cloud-client.js';
 import { NotesSyncSocket } from '../src/state/sync-socket.js';
 import { groupFlatComments } from '../src/state/collab-ops.js';
 import { NotesStore } from '../src/state/store.js';
+import { renderBoardSnapshotSvg } from '../src/ui/board-snapshot.js';
 import {
   buildSandboxedSrcdoc,
-  buildStandaloneCanvasHtml
+  buildStandaloneCanvasHtml,
+  renderHtmlCanvasBlock
 } from '../src/ui/canvas-html.js';
 import { renderModal, resolveCloudBaseUrl } from '../src/ui/modals.js';
-import {
-  addWhiteboardNode,
-  connectWhiteboardNodes,
-  deleteWhiteboardNode,
-  moveWhiteboardNode,
-  renameWhiteboardNode
-} from '../src/ui/whiteboard.js';
 
 test('Typora inline markdown & quick input parser handle prose', () => {
   const html = renderInlineMarkdown('**bold** `$x^2$` ==hi== @work-agent #ai');
@@ -55,7 +49,7 @@ test('Typora inline markdown & quick input parser handle prose', () => {
   assert.equal(stamp.props.author, 'me');
 });
 
-test('Academic math, Mermaid SVG, and Whiteboard DSL render cleanly', () => {
+test('Academic math, Mermaid SVG, and legacy board snapshots render', () => {
   const eq = renderLatexHtml('\\sum_{i=1}^{n} \\frac{x_i}{n}');
   assert.match(eq, /∑/);
   assert.match(eq, /math-frac/);
@@ -65,26 +59,21 @@ test('Academic math, Mermaid SVG, and Whiteboard DSL render cleanly', () => {
   assert.match(svg, /Record/);
   assert.match(svg, /Docs/);
 
-  const scene = compileBoardDsl({
-    title: 'Flow',
-    nodes: [
-      { id: 'a', label: 'A' },
-      { id: 'b', label: 'B', tone: 'accent' }
-    ],
-    edges: [{ from: 'a', to: 'b', label: 'go' }]
+  const legacy = JSON.stringify({
+    elements: [
+      { id: 'a', type: 'rectangle', x: 40, y: 40, label: 'Gateway' },
+      { id: 'b', type: 'diamond', x: 300, y: 40, label: 'Check' }
+    ]
   });
-  assert.equal(scene.elements.length, 3);
-  const nextJson = addWhiteboardNode(JSON.stringify(scene), 'diamond');
-  const parsed = JSON.parse(nextJson);
-  assert.equal(parsed.elements.length, 4);
-  const movedJson = moveWhiteboardNode(nextJson, 'a', 40, 20);
-  const movedA = JSON.parse(movedJson).elements.find((e) => e.id === 'a');
-  assert.equal(movedA.x, 76);
-  const renamed = renameWhiteboardNode(movedJson, 'a', 'Gateway');
-  assert.equal(
-    JSON.parse(renamed).elements.find((e) => e.id === 'a').label,
-    'Gateway'
+  const snap = renderBoardSnapshotSvg(legacy, 'blk_old');
+  assert.match(snap, /Gateway/);
+  assert.match(snap, /polygon/);
+  const card = renderHtmlCanvasBlock(
+    { id: 'blk_old', kind: 'whiteboard', content: legacy },
+    { isRaw: false, isFull: true }
   );
+  assert.match(card, /cv-stage/);
+  assert.match(card, /画板快照/);
   assert.equal(
     buildWsUrl('https://pocket.example.com/', 'work'),
     'wss://pocket.example.com/v1/link?namespace=work'
@@ -221,18 +210,7 @@ test('Audit-1000 rendering: nested LaTeX, currency, Mermaid, CSP', () => {
   assert.match(standalone, /--paper:/);
 });
 
-test('Audit-1000 collab: whiteboard, comments, undo, export, search', () => {
-  const board = compileBoardDsl({
-    nodes: [{ id: 'n1', label: 'A' }, { id: 'n2', label: 'B' }],
-    edges: []
-  });
-  const linked = connectWhiteboardNodes(
-    JSON.stringify(board), 'n1', 'n2', 'ok'
-  );
-  assert.equal(JSON.parse(linked).elements.length, 3);
-  const pruned = deleteWhiteboardNode(linked, 'n1');
-  assert.equal(JSON.parse(pruned).elements.length, 1);
-
+test('Audit-1000 collab: comments, undo, export, search', () => {
   const nestedCmts = groupFlatComments([
     { comment_id: 'r1', body: 'root', parent_comment_id: null },
     { comment_id: 'r2', body: 'lvl1', parent_comment_id: 'r1' },

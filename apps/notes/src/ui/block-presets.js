@@ -1,5 +1,5 @@
+import { renderBoardSnapshotSvg } from './board-snapshot.js';
 import { buildStandaloneCanvasHtml } from './canvas-html.js';
-import { addWhiteboardNode, deleteWhiteboardNode } from './whiteboard.js';
 
 const WIDTH_CYCLE = Object.freeze(['body', 'outset', 'wide']);
 
@@ -81,24 +81,15 @@ const CANVAS_HANDLERS = Object.freeze({
     store.emitUi();
   },
   downloadHtml({ bid, blk }) {
-    const html = buildStandaloneCanvasHtml(blk.content || '', {
+    const isSnapshot = blk.kind === 'whiteboard';
+    const body = isSnapshot
+      ? renderBoardSnapshotSvg(blk.content, bid)
+      : blk.content || '';
+    const html = buildStandaloneCanvasHtml(body, {
       isolatedTheme: Boolean(blk.props?.isolated_theme)
     });
     const name = `${safeFileSlug(blk.props?.title, bid)}.html`;
     downloadText(name, html, 'text/html');
-  },
-  wbAdd({ bid, blk, d, store }) {
-    const next = addWhiteboardNode(blk.content, d.shape);
-    store.updateBlock(bid, { content: next }, '白板新增节点');
-  },
-  wbDel({ bid, blk, d, store }) {
-    const next = deleteWhiteboardNode(blk.content, d.node);
-    store.ui.selectedWbNode = null;
-    store.updateBlock(bid, { content: next }, '删除白板节点');
-  },
-  wbExport({ bid, blk }) {
-    const name = `${safeFileSlug(blk.props?.title, bid)}.board.json`;
-    downloadText(name, blk.content || '{}', 'application/json');
   }
 });
 
