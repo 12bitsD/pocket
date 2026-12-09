@@ -1,7 +1,7 @@
-import { searchNotes } from '../domain/blocks.js';
 import { parseTagList } from '../domain/papers.js';
 import { handleActionClick } from './actions.js';
 import { applyCommandPick } from './command-actions.js';
+import { bindCanvasViewer } from './canvas-viewer.js';
 import {
   EditorTypingController,
   autoResizeTextarea,
@@ -12,109 +12,19 @@ import {
   handleFocusOut,
   handleFormSubmit
 } from './form-handlers.js';
+import {
+  bindGlobalShortcuts,
+  bindNativeBackHandler,
+  isImeEvent
+} from './global-keys.js';
 import { VoiceRecorderController, handleImagePaste } from './media-capture.js';
-import { renderSearchResults } from './panels.js';
 import { CommandPopover } from './popover-menu.js';
-import { bindCanvasViewer } from './canvas-viewer.js';
+import { indentTextareaLines } from './textarea-indent.js';
 
 const PAPERS_FILTER_INPUT = 'papers-filter-input';
 const TYPORA_INPUT = 'typora-input';
 
-export { autoResizeTextarea };
-
-function flushActiveTextarea(store) {
-  const el = document.activeElement;
-  const bid = el?.dataset?.editBlock;
-  if (bid && store.ui.editingBlockId === bid) {
-    commitEditedBlock(
-      el.dataset.editNote || store.activeNote()?.note_id,
-      el.dataset.editBlock,
-      el.value,
-      store
-    );
-    return true;
-  }
-  return false;
-}
-
-function handleEscapeKey(store, popover) {
-  if (popover?.isOpen()) {
-    popover.close();
-  } else if (store.ui.editingBlockId) {
-    if (!flushActiveTextarea(store)) {
-      store.ui.editingBlockId = null;
-      store.emitUi();
-    }
-  } else if (store.ui.fullscreenBlockId) {
-    store.ui.fullscreenBlockId = null;
-    store.emitUi();
-  } else if (store.ui.modal || store.ui.drawer || store.ui.sidebarOpen) {
-    store.closeOverlays();
-  }
-}
-
-export function isImeEvent(ev) {
-  return Boolean(ev?.isComposing || ev?.keyCode === 229);
-}
-
-function moveSearchSelection(root, store, matches, step) {
-  const total = matches.length;
-  store.ui.searchIndex = (store.ui.searchIndex + step + total) % total;
-  const listEl = root.querySelector('.cmd-list');
-  if (listEl) {
-    listEl.innerHTML = renderSearchResults(store);
-  }
-}
-
-function handleSearchKeydown(ev, root, store) {
-  const isArrow = ev.key === 'ArrowDown' || ev.key === 'ArrowUp';
-  if (!isArrow && ev.key !== 'Enter') {
-    return;
-  }
-  const matches = searchNotes(store.state.notes, store.ui.searchQuery);
-  if (matches.length === 0) {
-    return;
-  }
-  ev.preventDefault();
-  if (isArrow) {
-    moveSearchSelection(root, store, matches, ev.key === 'ArrowDown' ? 1 : -1);
-    return;
-  }
-  const chosen = matches[store.ui.searchIndex] || matches[0];
-  if (chosen) {
-    store.openNote(chosen.note_id);
-  }
-}
-
-function toggleGlobalSearch(store, popover) {
-  if (store.ui.modal === 'search') {
-    store.closeOverlays();
-    return;
-  }
-  popover.close();
-  flushActiveTextarea(store);
-  store.openModal('search');
-}
-
-function bindGlobalShortcuts(root, store, popover) {
-  window.addEventListener('keydown', (ev) => {
-    if (isImeEvent(ev)) {
-      return;
-    }
-    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
-      ev.preventDefault();
-      toggleGlobalSearch(store, popover);
-      return;
-    }
-    if (ev.key === 'Escape') {
-      handleEscapeKey(store, popover);
-      return;
-    }
-    if (store.ui.modal === 'search') {
-      handleSearchKeydown(ev, root, store);
-    }
-  });
-}
+export { autoResizeTextarea, isImeEvent };
 
 function handleTagInputKey(ev, store) {
   const el = ev.target;
@@ -128,48 +38,6 @@ function handleTagInputKey(ev, store) {
     store.ui.tagEditNoteId = null;
     store.emitUi();
   }
-}
-
-function leadingCut(line) {
-  if (line.startsWith('  ')) {
-    return 2;
-  }
-  return line.startsWith('\t') || line.startsWith(' ') ? 1 : 0;
-}
-
-function mapIndentedLines(lines, outdent) {
-  let firstDelta = 0;
-  const mapped = lines.map((line, idx) => {
-    if (!outdent) {
-      if (idx === 0) {
-        firstDelta = 2;
-      }
-      return `  ${line}`;
-    }
-    const cut = leadingCut(line);
-    if (idx === 0) {
-      firstDelta = -cut;
-    }
-    return line.slice(cut);
-  });
-  return { text: mapped.join('\n'), firstDelta };
-}
-
-function indentTextareaLines(ta, outdent) {
-  const anchor = Math.max(0, ta.selectionStart - 1);
-  const start = ta.value.lastIndexOf('\n', anchor) + 1;
-  const endIdx = ta.value.indexOf('\n', ta.selectionEnd);
-  const end = endIdx < 0 ? ta.value.length : endIdx;
-  const { text, firstDelta } = mapIndentedLines(
-    ta.value.slice(start, end).split('\n'),
-    outdent
-  );
-  ta.value = ta.value.slice(0, start) + text + ta.value.slice(end);
-  const selStart = Math.max(start, ta.selectionStart + firstDelta);
-  const selEnd = ta.selectionStart === ta.selectionEnd
-    ? selStart
-    : start + text.length;
-  ta.setSelectionRange(selStart, selEnd);
 }
 
 function handleTextareaKey(ev, env) {
@@ -241,37 +109,6 @@ function handleEditorKeydown(ev, env) {
     ev.preventDefault();
     ev.target.blur();
   }
-}
-
-function stepBackNavigation(store) {
-  if (store.ui.view === 'editor' && store.state.space === 'doc') {
-    store.showPapersHome();
-    return true;
-  }
-  const f = store.ui.paperFilter || {};
-  if (f.tag || f.collection || f.query) {
-    store.setPaperFilter({ tag: '', collection: '', query: '' });
-    return true;
-  }
-  return false;
-}
-
-function bindNativeBackHandler(store, popover) {
-  globalThis.__pocketNotesHandleBack = () => {
-    const hasOverlay = Boolean(
-      popover?.isOpen() ||
-        store.ui.editingBlockId ||
-        store.ui.fullscreenBlockId ||
-        store.ui.modal ||
-        store.ui.drawer ||
-        store.ui.sidebarOpen
-    );
-    if (hasOverlay) {
-      handleEscapeKey(store, popover);
-      return true;
-    }
-    return stepBackNavigation(store);
-  };
 }
 
 function handleSurfaceClick(ev, store) {

@@ -1,4 +1,5 @@
-import { inlinePlainText, renderInlineHtml } from './inline-tokens.js';
+import { renderInlineHtml } from './inline-html.js';
+import { inlinePlainText } from './inline-tokens.js';
 import { escapeHtml, renderLatexHtml } from './latex.js';
 import { exportNoteMarkdown } from './markdown-export.js';
 
