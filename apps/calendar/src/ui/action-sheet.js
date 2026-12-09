@@ -1,4 +1,5 @@
 import { escapeHtml } from '../domain/date-time.js';
+import { isRecurringTodo } from '../domain/todo-model.js';
 import { shouldAcceptLongPressTarget } from './gesture-actions.js';
 
 const LONG_PRESS_MS = 480;
@@ -16,6 +17,14 @@ export function buildCreateActionSheetHtml() {
   )).join('')}</div>`;
 }
 
+function canPostponeItem(kind, item) {
+  if (kind === 'event') {
+    return true;
+  }
+  return item.assignee !== 'none' && Boolean(item.time_hhmm) &&
+    !isRecurringTodo(item);
+}
+
 export function buildRowActionSheetHtml(kind, item) {
   const id = kind === 'event' ? item.event_id : item.todo_id;
   const title = escapeHtml(item.title || item.text || '');
@@ -25,16 +34,18 @@ export function buildRowActionSheetHtml(kind, item) {
       `data-sheet-to-todo="${safeId}"><span class="row-title">转为待办</span>` +
       `<span class="row-meta">保留标题，移入待办列表</span></button>`
     : '';
+  const postpone = canPostponeItem(kind, item)
+    ? `<button class="action-sheet-item" type="button"
+      data-sheet-postpone="${kind}:${safeId}">
+      <span class="row-title">推迟 1 小时</span>
+      <span class="row-meta">保持原时长向后顺延</span></button>`
+    : '';
   return `<div class="action-sheet-grid">
     <button class="action-sheet-item" type="button" data-sheet-copy="${title}">
       <span class="row-title">复制干净标题</span>
       <span class="row-meta">不含 @me 与时间内部串</span>
     </button>
-    <button class="action-sheet-item" type="button"
-      data-sheet-postpone="${kind}:${safeId}">
-      <span class="row-title">推迟 1 小时</span>
-      <span class="row-meta">保持原时长向后顺延</span>
-    </button>
+    ${postpone}
     ${convert}
   </div>`;
 }

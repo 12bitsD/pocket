@@ -241,6 +241,7 @@ const CLICK_HANDLERS = [
   }],
   ['[data-quick-schedule]', (ui, btn) => {
     ui.composer.schedule = btn.dataset.quickSchedule;
+    ui.composer.timeTouched = true;
     ui.render();
   }],
   ['[data-quick-dow]', (ui, btn) => {
@@ -295,6 +296,7 @@ export function handleContentClick(ui, event) {
     onChange: (tid, val) => {
       if (tid === 'quick-time') {
         ui.composer.time = val;
+        ui.composer.timeTouched = true;
         syncComposerWhenSummaryText(content, ui.composer);
       } else if (tid === 'quick-date') {
         ui.composer.date = val;

@@ -1,12 +1,11 @@
 import { toMasterEvent } from '../domain/calendar-model.js';
 import {
-  isAlarmEvent,
-  isSchedulableMeTodo
-} from '../domain/local-mutations.js';
+  BENIGN_RECEIPT_CODES,
+  applyLocalAlarmStatus,
+  isReceiptEligibleInState,
+  sendRawReceiptFrame
+} from './alarm-receipts.js';
 import {
-  canUseOfflineQueue,
-  dropEntityReceipts,
-  findQueuedMutation,
   hasPendingOfflineItems,
   isOfflineFallbackError,
   normalizeOfflineQueue,
@@ -14,138 +13,12 @@ import {
 } from './offline-queue.js';
 import {
   captureCloudSession,
-  isCloudSessionCurrent,
-  isCurrentSessionFlushActive
+  isCloudSessionCurrent
 } from './session-guard.js';
 import {
   deleteByRevision,
   upsertByRevision
 } from './sync-reducer.js';
-
-const BENIGN_RECEIPT_CODES = Object.freeze([
-  'NOT_ALARM_ENTITY',
-  'NOT_FOUND',
-  'TODO_NOT_FOUND',
-  'EVENT_NOT_FOUND'
-]);
-
-export function isReceiptEligibleInState(state, entityType, entityId) {
-  if (entityType === 'todo') {
-    const td = state.todos.find((item) => item.todo_id === entityId);
-    return isSchedulableMeTodo(td);
-  }
-  if (entityType === 'event') {
-    const ev = state.masterEvents.find((item) => item.event_id === entityId);
-    return isAlarmEvent(ev);
-  }
-  return false;
-}
-
-function applyLocalAlarmStatus(state, entityType, entityId, status) {
-  const isTodo = entityType === 'todo';
-  const listKey = isTodo ? 'todos' : 'masterEvents';
-  const idKey = isTodo ? 'todo_id' : 'event_id';
-  const list = state[listKey];
-  const idx = list.findIndex((item) => item[idKey] === entityId);
-  if (idx === -1 || list[idx].alarm_status === status) {
-    return state;
-  }
-  const nextList = [...list];
-  nextList[idx] = { ...nextList[idx], alarm_status: status };
-  return { ...state, [listKey]: nextList };
-}
-
-function enqueueAlarmReceipt(ctx, rec) {
-  const q = normalizeOfflineQueue(ctx.state.offlineQueue);
-  const filtered = dropEntityReceipts(q.receipts, rec.entityType, rec.entityId);
-  filtered.push(rec);
-  ctx.state = {
-    ...applyLocalAlarmStatus(
-      ctx.state, rec.entityType, rec.entityId, rec.status
-    ),
-    offlineQueue: { mutations: q.mutations, receipts: filtered }
-  };
-  ctx.notify();
-  if (ctx.state.connectionStatus === 'online' &&
-      !isCurrentSessionFlushActive(ctx)) {
-    flushOfflineQueue(ctx);
-  }
-  return {
-    type: 'QUEUED_OFFLINE',
-    entity_type: rec.entityType,
-    entity_id: rec.entityId,
-    status: rec.status
-  };
-}
-
-function shouldHoldReceiptInQueue(ctx, rec) {
-  const hasMut = Boolean(
-    findQueuedMutation(ctx.state.offlineQueue, rec.entityType, rec.entityId)
-  );
-  if (hasMut || isCurrentSessionFlushActive(ctx)) {
-    return true;
-  }
-  return !ctx.client.isConnected() || ctx.state.connectionStatus !== 'online';
-}
-
-function normalizeReceiptInput(rawRec) {
-  return {
-    entityType: rawRec.entityType || rawRec.entity_type,
-    entityId: String(rawRec.entityId || rawRec.entity_id || ''),
-    status: rawRec.status
-  };
-}
-
-function sendRawReceiptFrame(ctx, rec) {
-  return ctx.client.sendWsFrame({
-    type: 'ALARM_RECEIPT',
-    entity_type: rec.entityType,
-    entity_id: rec.entityId,
-    status: rec.status
-  });
-}
-
-async function sendLiveReceiptOrFallback(ctx, rec) {
-  const session = captureCloudSession(ctx);
-  try {
-    return await sendRawReceiptFrame(ctx, rec);
-  } catch (err) {
-    if (!isCloudSessionCurrent(ctx, session)) {
-      return { type: 'STALE_SESSION', status: rec.status };
-    }
-    if (isOfflineFallbackError(ctx, err)) {
-      return enqueueAlarmReceipt(ctx, rec);
-    }
-    if (BENIGN_RECEIPT_CODES.includes(err.code)) {
-      return { type: 'SKIPPED_STALE', code: err.code };
-    }
-    throw err;
-  }
-}
-
-export async function dispatchOrQueueAlarmReceipt(ctx, rawRec) {
-  const rec = normalizeReceiptInput(rawRec);
-  const eligible = isReceiptEligibleInState(
-    ctx.state, rec.entityType, rec.entityId
-  );
-  if (!eligible) {
-    return { type: 'SKIPPED_INACTIVE', status: rec.status };
-  }
-  const prevState = ctx.state;
-  ctx.state = applyLocalAlarmStatus(
-    ctx.state, rec.entityType, rec.entityId, rec.status
-  );
-  if (ctx.state !== prevState) {
-    ctx.notify();
-  }
-  if (ctx.state.mode !== 'cloud') {
-    return { type: 'LOCAL_RECEIPT', status: rec.status };
-  }
-  if (shouldHoldReceiptInQueue(ctx, rec) && canUseOfflineQueue(ctx)) {
-    return enqueueAlarmReceipt(ctx, rec);
-  }
-  return sendLiveReceiptOrFallback(ctx, rec);
-}
 
 export function reapplyOfflineOverlay(state) {
   const q = normalizeOfflineQueue(state.offlineQueue);
@@ -210,6 +83,40 @@ function applyRpcFlushResult(ctx, item, res) {
   }
 }
 
+function restoreDeletedSnapshot(ctx, item) {
+  if (!item.snapshot) {
+    return;
+  }
+  const isTodo = item.entityType === 'todo';
+  const listKey = isTodo ? 'todos' : 'masterEvents';
+  const idKey = isTodo ? 'todo_id' : 'event_id';
+  const restored = {
+    ...item.snapshot,
+    revision: (item.snapshot.revision || 1) + 1
+  };
+  ctx.state = {
+    ...ctx.state,
+    [listKey]: upsertByRevision(ctx.state[listKey], idKey, restored)
+  };
+}
+
+function handleMutationFlushError(ctx, item, err, stats) {
+  stats.hadConflictOrMissing = true;
+  ctx.state = { ...ctx.state, lastSyncConflict: Date.now() };
+  const status = Number(err?.status || 0);
+  const isDelete = item.method.endsWith('.delete');
+  if (isDelete && item.snapshot) {
+    restoreDeletedSnapshot(ctx, item);
+  }
+  const missingDelete = isDelete && (status === 404 ||
+    BENIGN_RECEIPT_CODES.includes(err?.code));
+  if (status === 409 || missingDelete) {
+    dropQueueEntry(ctx, 'mutation', item);
+    return 'continue';
+  }
+  return 'pause';
+}
+
 async function flushNextMutation(ctx, item, stats, session) {
   let res = null;
   try {
@@ -224,10 +131,7 @@ async function flushNextMutation(ctx, item, stats, session) {
     if (isOfflineFallbackError(ctx, err)) {
       return 'pause';
     }
-    stats.hadConflictOrMissing = true;
-    ctx.state = { ...ctx.state, lastSyncConflict: Date.now() };
-    dropQueueEntry(ctx, 'mutation', item);
-    return 'continue';
+    return handleMutationFlushError(ctx, item, err, stats);
   }
   if (!isCloudSessionCurrent(ctx, session)) {
     stats.stale = true;

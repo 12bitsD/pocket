@@ -1,3 +1,4 @@
+import { syncAgendaMinuteDom } from './agenda-clock.js';
 import { bindDialogBackdropAndSwipe } from './dialog-gestures.js';
 import { formatUiError } from './error-messages.js';
 import { syncDocumentMotionFlag } from './flip-motion.js';
@@ -30,26 +31,50 @@ export function toggleSecretInput(container, btn) {
   btn.textContent = reveal ? '隐藏' : '显示';
 }
 
+const PRIOR_DISABLED = Symbol('priorDisabled');
+
 function setElementBusy(el, busy) {
-  if (!el) {
+  if (!el || typeof el.setAttribute !== 'function') {
     return;
   }
   if (busy) {
-    el.setAttribute?.(ARIA_BUSY, 'true');
+    if (el.getAttribute?.(ARIA_BUSY) === 'true') {
+      return;
+    }
+    el[PRIOR_DISABLED] = Boolean(el.disabled);
+    el.setAttribute(ARIA_BUSY, 'true');
     el.disabled = true;
     return;
   }
   el.removeAttribute?.(ARIA_BUSY);
-  el.disabled = false;
+  if (!el[PRIOR_DISABLED] && el.isConnected !== false) {
+    el.disabled = false;
+  }
+  delete el[PRIOR_DISABLED];
+}
+
+function eachTrigger(trigger, fn) {
+  if (Array.isArray(trigger)) {
+    trigger.forEach(fn);
+  } else if (trigger) {
+    fn(trigger);
+  }
+}
+
+function isTriggerBusy(trigger) {
+  if (Array.isArray(trigger)) {
+    return trigger.some((el) => el?.getAttribute?.(ARIA_BUSY) === 'true');
+  }
+  return trigger?.getAttribute?.(ARIA_BUSY) === 'true';
 }
 
 export function runSafely(ui, promise, okMessage, opts) {
   const onOk = typeof opts === 'function' ? opts : opts?.onOk;
   const triggerEl = typeof opts === 'object' ? opts?.trigger : null;
-  if (triggerEl?.getAttribute?.(ARIA_BUSY) === 'true') {
+  if (isTriggerBusy(triggerEl)) {
     return Promise.resolve(null);
   }
-  setElementBusy(triggerEl, true);
+  eachTrigger(triggerEl, (el) => setElementBusy(el, true));
   return Promise.resolve(promise)
     .then((res) => {
       onOk?.(res);
@@ -65,7 +90,7 @@ export function runSafely(ui, promise, okMessage, opts) {
       return null;
     })
     .finally(() => {
-      setElementBusy(triggerEl, false);
+      eachTrigger(triggerEl, (el) => setElementBusy(el, false));
     });
 }
 
@@ -187,7 +212,10 @@ function bindMonthSwipeGesture(ui, content, onMonthDelta) {
     const touch = ev.touches?.[0];
     const width = ui.doc?.defaultView?.innerWidth || content.clientWidth;
     const x = touch?.clientX ?? 0;
-    const ok = touch && ev.target.closest?.('.cal-surface') &&
+    const onGrid = ev.target.closest?.('.week-strip, .cal-surface') &&
+      !ev.target.closest?.('.cal-toolbar, button, .inline-detail');
+    const ok = touch && onGrid && !ui.quickCard &&
+      ui.store.getState().page === 'month' &&
       shouldAcceptMonthSwipe(x, x, ev.target, width);
     if (!ok) {
       start = null;
@@ -226,7 +254,9 @@ function scheduleNextMinuteTick(ctrl) {
   ctrl.timer = setTimeout(() => {
     ctrl.timer = null;
     if (!ctrl.disposed && ctrl.ui.store.getState().page === 'agenda') {
-      ctrl.ui.render();
+      if (!syncAgendaMinuteDom(ctrl.ui)) {
+        ctrl.ui.render();
+      }
       scheduleNextMinuteTick(ctrl);
     }
   }, delay);

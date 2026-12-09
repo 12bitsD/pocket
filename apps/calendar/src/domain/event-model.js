@@ -126,17 +126,25 @@ function resolveEventOffset(draft, existing, policy) {
   return fallback;
 }
 
+const MAX_EVENT_END_MINS = 23 * 60 + 45;
+
 function resolveEventWindow(draft, existing, allDay) {
-  const start = allDay
+  const rawStart = allDay
     ? '00:00'
     : pickField(draft.start_hhmm, draft.start, existing?.start_hhmm || '09:00');
-  let end = allDay
+  const rawEnd = allDay
     ? '23:59'
     : pickField(draft.end_hhmm, draft.end, existing?.end_hhmm || '10:00');
-  if (!allDay && toMinutes(end) <= toMinutes(start)) {
-    end = minutesToHhmm(toMinutes(start) + 30);
+  if (allDay || toMinutes(rawEnd) > toMinutes(rawStart)) {
+    return { start_hhmm: rawStart, end_hhmm: rawEnd };
   }
-  return { start_hhmm: start, end_hhmm: end };
+  const safeStart = Math.max(
+    0, Math.min(MAX_EVENT_END_MINS - 30, toMinutes(rawStart) || 0)
+  );
+  return {
+    start_hhmm: minutesToHhmm(safeStart),
+    end_hhmm: minutesToHhmm(safeStart + 30)
+  };
 }
 
 export function buildEventSetParams(draft, existing) {

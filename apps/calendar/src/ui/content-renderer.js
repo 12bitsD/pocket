@@ -40,6 +40,13 @@ function renderActivePageHtml(state, ui) {
   return renderAgendaView(state, undefined, ui.expandedItemKey, ui);
 }
 
+function shouldCaptureListFlip(samePage, anim, changedKeys) {
+  if (!samePage || anim || !changedKeys) {
+    return false;
+  }
+  return changedKeys.has('todos') || changedKeys.has('masterEvents');
+}
+
 export function renderContentPane(ui, animateClass, changedKeys) {
   const anim = animateClass || ui.pendingAnim || '';
   ui.pendingAnim = '';
@@ -53,10 +60,13 @@ export function renderContentPane(ui, animateClass, changedKeys) {
     const sent = ui.webNotifiedSet || (ui.webNotifiedSet = new Set());
     const notifCtor = ui.doc.defaultView?.Notification;
     maybeNotifyWebReminder(state, Date.now(), sent, notifCtor);
+    ui.lastAgendaSig = '';
   }
   const samePage = ui.renderedPage === state.page;
   ui.renderedPage = state.page;
-  const prevRects = samePage && !anim ? captureFlipRects(content) : null;
+  const prevRects = shouldCaptureListFlip(samePage, anim, changedKeys)
+    ? captureFlipRects(content)
+    : null;
   reconcileHtml(content, renderActivePageHtml(state, ui));
   if (prevRects) {
     playFlipRects(content, prevRects, ui.doc, state);

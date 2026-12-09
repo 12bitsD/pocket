@@ -1,13 +1,25 @@
 import {
+  dayNumberFromIso,
+  isoFromDayNumber,
   localDateTimeMs,
   minutesToHhmm,
   toMinutes
 } from './date-time.js';
 
-const LUNAR_FMT = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
-  month: 'long',
-  day: 'numeric'
-});
+function createLunarFormatter() {
+  try {
+    return new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
+      month: 'long',
+      day: 'numeric'
+    });
+  } catch {
+    return null;
+  }
+}
+
+const LUNAR_FMT = createLunarFormatter();
+const LUNAR_CACHE = new Map();
+const LUNAR_CACHE_LIMIT = 600;
 const DAY_NAMES = Object.freeze([
   '', '初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九',
   '初十', '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八',
@@ -41,13 +53,10 @@ function lunarMonthLabel(rawMonth) {
   return MONTH_NAMES[rawMonth] || rawMonth;
 }
 
-export function formatLunarShort(iso) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))) {
-    return '';
-  }
+function computeLunarLabel(iso) {
   const solar = SOLAR_FESTIVALS[iso.slice(5)];
-  if (solar) {
-    return solar;
+  if (solar || !LUNAR_FMT) {
+    return solar || '';
   }
   const [y, m, d] = iso.split('-').map(Number);
   const parts = LUNAR_FMT.formatToParts(new Date(y, m - 1, d, 12));
@@ -57,10 +66,23 @@ export function formatLunarShort(iso) {
   if (festival) {
     return festival;
   }
-  if (day === 1) {
-    return lunarMonthLabel(rawMonth);
+  return day === 1 ? lunarMonthLabel(rawMonth) : (DAY_NAMES[day] || '');
+}
+
+export function formatLunarShort(iso) {
+  const key = String(iso || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) {
+    return '';
   }
-  return DAY_NAMES[day] || '';
+  if (LUNAR_CACHE.has(key)) {
+    return LUNAR_CACHE.get(key);
+  }
+  if (LUNAR_CACHE.size >= LUNAR_CACHE_LIMIT) {
+    LUNAR_CACHE.clear();
+  }
+  const label = computeLunarLabel(key);
+  LUNAR_CACHE.set(key, label);
+  return label;
 }
 
 function ceilToStep(mins, step) {
@@ -69,7 +91,8 @@ function ceilToStep(mins, step) {
 
 function dayBusyIntervals(events, dateIso) {
   return events
-    .filter((ev) => (ev.instance_date || ev.event_date) === dateIso)
+    .filter((ev) => !ev.all_day &&
+      (ev.instance_date || ev.event_date) === dateIso)
     .map((ev) => [toMinutes(ev.start_hhmm), toMinutes(ev.end_hhmm)])
     .sort((a, b) => a[0] - b[0]);
 }
@@ -96,10 +119,7 @@ export function findNextFreeSlot(events, dateIso, durMins, nowMs) {
   const nowMin = new Date(nowMs).getHours() * 60 +
     new Date(nowMs).getMinutes();
   const earliest = sameDay ? Math.max(480, ceilToStep(nowMin, 5)) : 480;
-  let found = scanFreeGap(busy, earliest, dur, 1425);
-  if (found < 0) {
-    found = scanFreeGap(busy, 0, dur, 1425);
-  }
+  const found = scanFreeGap(busy, earliest, dur, 1425);
   return found < 0
     ? null
     : { start: minutesToHhmm(found), end: minutesToHhmm(found + dur) };
@@ -175,32 +195,99 @@ function icsLocalStamp(dateIso, hhmm) {
   return `${dateIso.replace(/-/g, '')}T${hhmm.replace(':', '')}00`;
 }
 
+const ICS_TZID = 'Asia/Shanghai';
+const ICS_LINE_OCTETS = 75;
+const VTIMEZONE_LINES = Object.freeze([
+  'BEGIN:VTIMEZONE',
+  `TZID:${ICS_TZID}`,
+  'BEGIN:STANDARD',
+  'DTSTART:19700101T000000',
+  'TZOFFSETFROM:+0800',
+  'TZOFFSETTO:+0800',
+  'TZNAME:CST',
+  'END:STANDARD',
+  'END:VTIMEZONE'
+]);
+
+function foldIcsLine(line) {
+  const parts = [];
+  let current = '';
+  let bytes = 0;
+  for (const ch of line) {
+    const size = new TextEncoder().encode(ch).length;
+    const limit = parts.length === 0 ? ICS_LINE_OCTETS : ICS_LINE_OCTETS - 1;
+    if (bytes + size > limit && current) {
+      parts.push(current);
+      current = ch;
+      bytes = size;
+    } else {
+      current += ch;
+      bytes += size;
+    }
+  }
+  parts.push(current);
+  return parts.join('\r\n ');
+}
+
+function buildEventTimeLines(ev) {
+  if (ev.all_day) {
+    const start = ev.event_date.replace(/-/g, '');
+    const next = isoFromDayNumber(dayNumberFromIso(ev.event_date) + 1)
+      .replace(/-/g, '');
+    return [`DTSTART;VALUE=DATE:${start}`, `DTEND;VALUE=DATE:${next}`];
+  }
+  return [
+    `DTSTART;TZID=${ICS_TZID}:${icsLocalStamp(ev.event_date, ev.start_hhmm)}`,
+    `DTEND;TZID=${ICS_TZID}:${icsLocalStamp(ev.event_date, ev.end_hhmm)}`
+  ];
+}
+
+function buildRruleLine(ev) {
+  let rule = '';
+  const freq = { daily: 'DAILY', weekly: 'WEEKLY' }[ev.repeat_rule];
+  if (freq) {
+    rule = `FREQ=${freq}`;
+  } else if (ev.repeat_rule === 'weekdays') {
+    rule = 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR';
+  }
+  if (rule && ev.repeat_until) {
+    rule += `;UNTIL=${ev.repeat_until.replace(/-/g, '')}T155959Z`;
+  }
+  return rule ? `RRULE:${rule}` : '';
+}
+
 function buildVeventLines(ev) {
   const lines = [
     'BEGIN:VEVENT',
     `UID:${escapeIcsText(ev.event_id)}@pocket.calendar`,
-    `DTSTART:${icsLocalStamp(ev.event_date, ev.start_hhmm)}`,
-    `DTEND:${icsLocalStamp(ev.event_date, ev.end_hhmm)}`,
+    ...buildEventTimeLines(ev),
     `SUMMARY:${escapeIcsText(ev.title)}`
   ];
   if (ev.location) {
     lines.push(`LOCATION:${escapeIcsText(ev.location)}`);
   }
-  const freq = { daily: 'DAILY', weekly: 'WEEKLY' }[ev.repeat_rule];
-  if (freq) {
-    lines.push(`RRULE:FREQ=${freq}`);
-  } else if (ev.repeat_rule === 'weekdays') {
-    lines.push('RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR');
+  if (ev.notes) {
+    lines.push(`DESCRIPTION:${escapeIcsText(ev.notes)}`);
+  }
+  const rrule = buildRruleLine(ev);
+  if (rrule) {
+    lines.push(rrule);
+  }
+  if (Array.isArray(ev.excluded_dates) && ev.excluded_dates.length > 0) {
+    const dates = ev.excluded_dates.map((d) => d.replace(/-/g, '')).join(',');
+    lines.push(`EXDATE;VALUE=DATE:${dates}`);
   }
   lines.push('END:VEVENT');
-  return lines;
+  return lines.map(foldIcsLine);
 }
 
 export function buildIcsExport(events) {
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//Pocket Calendar//ZH-CN'
+    'PRODID:-//Pocket Calendar//ZH-CN',
+    'CALSCALE:GREGORIAN',
+    ...VTIMEZONE_LINES
   ];
   for (const ev of events) {
     lines.push(...buildVeventLines(ev));

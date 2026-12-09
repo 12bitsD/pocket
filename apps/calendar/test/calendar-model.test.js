@@ -29,7 +29,7 @@ import { renderTodoView } from '../src/ui/todo-view.js';
 import { buildTopbarMeta } from '../src/ui/underlay.js';
 
 function countHeroCards(html) {
-  return (html.match(/class="hero"/g) || []).length;
+  return (html.match(/class="hero(?:\s[^"]*)?"/g) || []).length;
 }
 
 const SAMPLE_MASTERS = Object.freeze([

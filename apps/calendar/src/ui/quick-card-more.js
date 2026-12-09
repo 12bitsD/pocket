@@ -29,7 +29,7 @@ export function formatReminderSummary(draft) {
 }
 
 function buildNotifyOffsetsHtml(draft) {
-  if (draft.reminder !== 'notify') {
+  if (draft.reminder === 'none') {
     return '';
   }
   const cur = draft.reminderOffset ?? 10;

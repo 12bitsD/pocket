@@ -29,6 +29,16 @@ export function captureFlipRects(container) {
   return rects;
 }
 
+function safeAnimate(el, keyframes, options) {
+  try {
+    return typeof el?.animate === 'function'
+      ? el.animate(keyframes, options)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function playRowFlip(el, prev) {
   const box = el.getBoundingClientRect();
   const dx = prev.left - box.left;
@@ -36,19 +46,18 @@ function playRowFlip(el, prev) {
   if (Math.abs(dx) < 1 && Math.abs(dy) < 1) {
     return false;
   }
-  el.animate?.([
+  return Boolean(safeAnimate(el, [
     { transform: `translate(${dx}px, ${dy}px)` },
     { transform: 'translate(0px, 0px)' }
-  ], { duration: FLIP_MS, easing: EASE_OUT });
-  return true;
+  ], { duration: FLIP_MS, easing: EASE_OUT }));
 }
 
 function playRowEnter(el) {
-  el.animate?.(
+  return Boolean(safeAnimate(
+    el,
     [{ opacity: 0 }, { opacity: 1 }],
     { duration: 140, easing: 'ease-out' }
-  );
-  return true;
+  ));
 }
 
 export function playFlipRects(container, prevRects, doc, state) {
@@ -73,14 +82,14 @@ export function playFlipRects(container, prevRects, doc, state) {
 }
 
 export function animateRowExit(el, doc, state) {
-  if (!el?.animate || !shouldRunMotion(doc, state)) {
+  if (!shouldRunMotion(doc, state)) {
     return Promise.resolve();
   }
-  const anim = el.animate([
+  const anim = safeAnimate(el, [
     { opacity: 1, transform: 'translateX(0)' },
     { opacity: 0, transform: 'translateX(-12px)' }
   ], { duration: EXIT_MS, easing: 'ease-out' });
-  return anim.finished?.catch(() => null) || Promise.resolve();
+  return anim?.finished?.catch(() => null) || Promise.resolve();
 }
 
 export function resolvePageEnterAnim(fromPage, toPage) {

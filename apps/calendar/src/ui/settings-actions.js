@@ -14,7 +14,7 @@ import { buildDiagnosticsText } from './settings-device.js';
 
 function handleCopyDiagnostics(ui, btn) {
   const st = ui.store.getState();
-  const ver = st.installedApp?.versionName || '0.3.2';
+  const ver = st.installedApp?.versionName || '0.3.3';
   const text = buildDiagnosticsText(st, ver);
   const nav = ui.doc?.defaultView?.navigator;
   const clip = nav?.clipboard;

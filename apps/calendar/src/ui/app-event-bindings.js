@@ -1,5 +1,10 @@
 import { handleCalendarGridKeyDown } from './agenda-month-view.js';
 import {
+  bindHeaderStatusClick,
+  bindQuickCardEvents,
+  bindToastUndo
+} from './chrome-event-bindings.js';
+import {
   handleComposerFocus,
   submitComposerPaste
 } from './composer-handlers.js';
@@ -13,7 +18,6 @@ import {
   handleComposerInput,
   handleContentClick,
   handleContentSubmit,
-  runSafely,
   selectCalendarDate,
   stepMonthView
 } from './dom-handlers.js';
@@ -23,30 +27,14 @@ import {
   syncMoreMenuDom,
   toggleMoreMenu
 } from './extra-handlers.js';
-import {
-  isCreateAnchorHit,
-  requestActionConfirm
-} from './mobile-ux.js';
+import { requestActionConfirm } from './mobile-ux.js';
 import { handleTimeWheelKeyDown } from './pickers.js';
 import { handleGlobalSearchInput } from './power-actions.js';
-import { applyQuickCardWheelValue } from './quick-card-time.js';
 import {
   closeQuickCardWithGuard,
-  handleQuickCardClick,
-  handleQuickCardInput,
-  handleQuickCardKeyDown,
-  handleQuickCardSubmit,
   openQuickCard
 } from './quick-card.js';
-import {
-  bindPressRepeater,
-  shouldAcceptNavTap
-} from './gesture-actions.js';
-import { openFormDialog } from './dialogs.js';
-import {
-  buildPendingQueueDialogHtml,
-  describeQueuedMutations
-} from './sync-honesty.js';
+import { shouldAcceptNavTap } from './gesture-actions.js';
 import {
   bindActionSheetGestures,
   handleActionSheetClick
@@ -141,89 +129,6 @@ function bindTopChromeListeners(ui, actions) {
   bindFormDialogCloseGuard(ui);
 }
 
-function openPendingQueueDialog(ui) {
-  const st = ui.store.getState();
-  const info = describeQueuedMutations(st);
-  if (info.count === 0) {
-    return;
-  }
-  openFormDialog(ui, {
-    kind: 'pending-queue',
-    title: `待同步变更（${info.count}）`,
-    html: buildPendingQueueDialogHtml(st)
-  });
-}
-
-function bindHeaderStatusClick(ui) {
-  const el = ui.doc.querySelector('#header-status');
-  el?.addEventListener('click', () => openPendingQueueDialog(ui));
-  el?.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Enter' || ev.key === ' ') {
-      ev.preventDefault();
-      openPendingQueueDialog(ui);
-    }
-  });
-}
-
-function bindToastUndo(ui) {
-  ui.doc.querySelector('#toast')?.addEventListener('click', (ev) => {
-    const undoBtn = ev.target.closest?.('[data-toast-undo]');
-    if (undoBtn && ui.undoAction) {
-      const fn = ui.undoAction;
-      ui.undoAction = null;
-      ui.undoStack = [];
-      const toastEl = ui.doc.querySelector('#toast');
-      toastEl?.classList.remove('show', 'interactive');
-      runSafely(ui, fn(), '已恢复', { trigger: undoBtn });
-    }
-  });
-}
-
-function bindQuickCardEvents(ui) {
-  const doc = ui.doc;
-  const layer = doc.querySelector('#quick-card-layer');
-  layer?.addEventListener('keydown', (ev) => {
-    if (handleQuickCardKeyDown(ui, ev)) {
-      return;
-    }
-    const read = () => {
-      const card = ui.quickCard;
-      return card?.timeTarget === 'end' ? card.draft.end : card?.draft.start;
-    };
-    handleTimeWheelKeyDown(layer, ev, read, (_tid, val) => {
-      applyQuickCardWheelValue(ui, val);
-    });
-  });
-  layer?.addEventListener('click', (ev) => {
-    const onBackdrop = ev.target === layer ||
-      ev.target?.classList?.contains?.('quick-card-scrim');
-    if (onBackdrop && isCreateAnchorHit(doc, ev.clientX, ev.clientY)) {
-      closeQuickCardWithGuard(ui);
-      return;
-    }
-    handleQuickCardClick(ui, ev);
-  });
-  layer?.addEventListener('input', (ev) => handleQuickCardInput(ui, ev));
-  layer?.addEventListener('change', (ev) => handleQuickCardInput(ui, ev));
-  doc.querySelector('#quick-card')?.addEventListener('submit', (ev) => {
-    handleQuickCardSubmit(ui, ev);
-  });
-  const stepSel = '[data-pick-min-step], [data-qc-step], [data-qc-end-step]';
-  bindPressRepeater(layer, stepSel, {
-    onStep: (btn) => handleQuickCardClick(ui, { target: btn }),
-    canContinue: () => {
-      const d = ui.quickCard?.draft;
-      return Boolean(d) && d.start !== '23:45' && d.end !== '23:45' &&
-        !(d.start === '00:00' && (!d.end || d.end === '00:15'));
-    }
-  });
-  const contentSteps =
-    '[data-pick-min-step], [data-inline-step], [data-inline-end-step]';
-  bindPressRepeater(doc.querySelector('#content'), contentSteps, {
-    onStep: (btn) => handleContentClick(ui, { target: btn })
-  });
-}
-
 function bindContentKeys(ui, content, ev) {
   const read = (tid) => (
     content.querySelector(`#${tid}`)?.value || ui.composer?.time || '09:00'
@@ -236,6 +141,10 @@ function bindContentKeys(ui, content, ev) {
   }
 }
 
+function hasOpenContentPicker(ui) {
+  return Boolean(ui.composer?.whenOpen || ui.inlineEdit?.mode === 'alarm');
+}
+
 function bindContentScroll(ui, content) {
   let lastTop = content.scrollTop || 0;
   content.addEventListener('scroll', () => {
@@ -243,7 +152,7 @@ function bindContentScroll(ui, content) {
       closeMoreMenu(ui);
     }
     const top = content.scrollTop || 0;
-    const pickerOpen = Boolean(
+    const pickerOpen = hasOpenContentPicker(ui) && Boolean(
       content.querySelector?.('[data-picker-slot]:not([hidden])')
     );
     if (shouldCollapseComposerOnScroll(top, lastTop, pickerOpen)) {
@@ -300,6 +209,9 @@ function bindPaneAndFormEvents(ui) {
     handleComposerInput(ui, ev);
   });
   content.addEventListener('change', (ev) => handleComposerInput(ui, ev));
+  content.addEventListener('compositionend', (ev) => {
+    handleComposerInput(ui, { target: ev.target, isComposing: false });
+  });
   content.addEventListener('focusin', (ev) => {
     if (ev.target.id === 'quick-todo-input') {
       handleComposerFocus(ui);

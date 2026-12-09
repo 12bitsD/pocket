@@ -130,7 +130,7 @@ test('search ranks nearest upcoming items before far future', () => {
 
 test('local settings collapse cloud fold with unboxed space summary', () => {
   const html = renderSettingsView(makeState(), {});
-  const heroes = html.match(/<article class="hero"/g) || [];
+  const heroes = html.match(/<article class="hero(?:\s[^"]*)?"/g) || [];
   assert.equal(heroes.length, 1);
   assert.match(html, /<details class="fold hero-fold" data-fold-id="cloud">/);
   assert.match(readCss(), /\.space-summary\s*\{[^}]*background:\s*transparent/);

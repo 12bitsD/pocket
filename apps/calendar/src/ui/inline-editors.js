@@ -15,12 +15,14 @@ const DURATION_CHOICES = Object.freeze([
 ]);
 const REMINDER_CHOICES = Object.freeze([
   Object.freeze({ policy: 'none', offset: 0, label: '不提醒' }),
-  Object.freeze({ policy: 'notify', offset: 0, label: '准点' }),
-  Object.freeze({ policy: 'notify', offset: 5, label: '提前5分' }),
-  Object.freeze({ policy: 'notify', offset: 10, label: '提前10分' }),
-  Object.freeze({ policy: 'notify', offset: 30, label: '提前30分' }),
-  Object.freeze({ policy: 'notify', offset: 60, label: '提前1小时' }),
-  Object.freeze({ policy: 'alarm', offset: 0, label: '准点响铃' })
+  Object.freeze({ policy: 'notify', offset: 0, label: '准点通知' }),
+  Object.freeze({ policy: 'notify', offset: 5, label: '通知 -5m' }),
+  Object.freeze({ policy: 'notify', offset: 10, label: '通知 -10m' }),
+  Object.freeze({ policy: 'notify', offset: 30, label: '通知 -30m' }),
+  Object.freeze({ policy: 'alarm', offset: 0, label: '准点响铃' }),
+  Object.freeze({ policy: 'alarm', offset: 10, label: '响铃 -10m' }),
+  Object.freeze({ policy: 'alarm', offset: 15, label: '响铃 -15m' }),
+  Object.freeze({ policy: 'alarm', offset: 30, label: '响铃 -30m' })
 ]);
 
 function buildAlarmDatePickerHtml(draft) {
@@ -139,7 +141,7 @@ export function buildReminderEditorHtml(current, offset) {
   const curOffset = offset ?? 10;
   const btns = REMINDER_CHOICES.map((opt) => {
     const on = current === opt.policy &&
-      (opt.policy !== 'notify' || curOffset === opt.offset);
+      (opt.policy === 'none' || curOffset === opt.offset);
     return `<button class="tray-btn" type="button" ` +
       `data-inline-reminder="${opt.policy}" ` +
       `data-reminder-offset="${opt.offset}" ` +

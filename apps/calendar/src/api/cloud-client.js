@@ -67,15 +67,40 @@ export function normalizeBaseUrl(rawUrl) {
   return trimmed;
 }
 
+const RPC_TIMEOUT_MS = 15000;
+
 export function buildWsUrl(baseUrl, namespace) {
   const clean = normalizeBaseUrl(baseUrl);
   if (!clean) {
     throw new CloudRpcError(400, 'INVALID_URL', 'Cloud URL must be http(s)');
   }
-  const url = new URL('/v1/link', clean);
+  const url = new URL(`${clean}/v1/link`);
   url.protocol = url.protocol.replace('http', 'ws');
   url.searchParams.set('namespace', namespace || '');
   return url.toString();
+}
+
+function createTimeoutSignal(parentSignal, timeoutMs) {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(parentSignal?.reason);
+  if (parentSignal?.aborted) {
+    controller.abort(parentSignal.reason);
+  } else {
+    parentSignal?.addEventListener?.('abort', onAbort, { once: true });
+  }
+  const timer = setTimeout(() => {
+    const err = new Error('Request timed out');
+    err.name = 'TimeoutError';
+    controller.abort(err);
+  }, timeoutMs);
+  timer?.unref?.();
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      clearTimeout(timer);
+      parentSignal?.removeEventListener?.('abort', onAbort);
+    }
+  };
 }
 
 function makeRequestId() {
@@ -111,22 +136,40 @@ function buildRpcInit(method, params, session, callOpts) {
   return { method: 'POST', headers, body: JSON.stringify(body) };
 }
 
+function toRequestError(err) {
+  if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+    const reason = err?.message === 'Request timed out'
+      ? '请求超时，请检查网络后重试'
+      : err.message;
+    return new CloudRpcError(408, 'REQUEST_TIMEOUT', reason);
+  }
+  return err;
+}
+
 async function executeRpc(ctx, method, params, callOpts) {
   const session = ctx.getSession();
   const baseUrl = normalizeBaseUrl(callOpts?.baseUrl ?? session.baseUrl);
   const init = buildRpcInit(method, params, session, callOpts);
-  const signal = callOpts?.signal ?? session.signal;
-  if (signal) {
-    init.signal = signal;
+  const parent = callOpts?.signal ?? session.signal;
+  const timed = createTimeoutSignal(parent, RPC_TIMEOUT_MS);
+  init.signal = timed.signal;
+  try {
+    const res = await ctx.fetchImpl(`${baseUrl}/v1/rpc/${method}`, init);
+    const payload = await parseJsonSafe(res);
+    if (!res.ok) {
+      const code = payload?.error?.code || 'HTTP_ERROR';
+      const message = payload?.error?.message || `HTTP ${res.status}`;
+      throw new CloudRpcError(res.status, code, message);
+    }
+    return payload?.data;
+  } catch (err) {
+    if (parent?.aborted) {
+      throw err;
+    }
+    throw toRequestError(err);
+  } finally {
+    timed.dispose();
   }
-  const res = await ctx.fetchImpl(`${baseUrl}/v1/rpc/${method}`, init);
-  const payload = await parseJsonSafe(res);
-  if (!res.ok) {
-    const code = payload?.error?.code || 'HTTP_ERROR';
-    const message = payload?.error?.message || `HTTP ${res.status}`;
-    throw new CloudRpcError(res.status, code, message);
-  }
-  return payload?.data;
 }
 
 async function executeGetLatestApp(ctx) {

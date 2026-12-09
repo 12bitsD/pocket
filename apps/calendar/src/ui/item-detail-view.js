@@ -17,7 +17,7 @@ import {
 } from '../domain/todo-model.js';
 import { describeTodoStatus } from '../domain/todo-presenters.js';
 import { buildInlineEditorHtml } from './inline-editors.js';
-import { findAdjacentEvents } from './power-actions.js';
+import { findAdjacentEvents, selectEventsOnDate } from './power-actions.js';
 
 function formatEventReminder(ev) {
   const offset = ev.reminder_offset_minutes ?? 10;
@@ -48,10 +48,9 @@ function buildAdjacentLine(state, ev) {
 }
 
 function findConflictingEvent(state, ev) {
-  const pool = [...(state.todayEvents || []), ...(state.monthEvents || [])];
-  return pool.find((other) => (
+  return selectEventsOnDate(state, ev.instance_date).find((other) => (
     other.event_id !== ev.event_id &&
-    other.instance_date === ev.instance_date &&
+    !other.all_day &&
     ev.start_hhmm < other.end_hhmm &&
     other.start_hhmm < ev.end_hhmm
   ));

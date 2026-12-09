@@ -6,9 +6,12 @@ import {
   formatDurationLabel,
   localDateTimeMs
 } from '../domain/date-time.js';
+import { resolveHeroHeadLabel } from './agenda-clock.js';
 import { isTodoActive, todoAppliesOnDate } from '../domain/todo-model.js';
 import { PLUS_ICON } from './icons.js';
 import { buildItemDetailHtml } from './item-detail.js';
+
+export { resolveHeroHeadLabel };
 
 export function occurrenceKey(ev) {
   return `event:${ev.event_id}@${ev.instance_date}`;
@@ -39,11 +42,6 @@ function resolveHeroState(next, nowMs) {
     };
   }
   return { dotCls: 'off', head: '今日日程已全部结束', pct: null };
-}
-
-export function resolveHeroHeadLabel(pct, remainText) {
-  const prefix = pct >= 90 ? '即将结束' : '进行中';
-  return `${prefix} · 还剩 ${remainText}`;
 }
 
 function buildHeroProgressHtml(pct) {
@@ -140,11 +138,11 @@ function buildDayDoneBannerHtml(state, count) {
 }
 
 export function resolveHeroSlot(todayList, now) {
+  const timed = todayList.filter((ev) => !ev.all_day);
+  const allDay = todayList.filter((ev) => ev.all_day);
   const allEnded = todayList.length > 0 &&
-    todayList.every((ev) => isEventEnded(ev, now));
-  const next = allEnded
-    ? null
-    : todayList.find((ev) => !isEventEnded(ev, now)) || null;
+    timed.every((ev) => isEventEnded(ev, now)) && allDay.length === 0;
+  const next = timed.find((ev) => !isEventEnded(ev, now)) || allDay[0] || null;
   const others = next ? todayList.filter((ev) => ev !== next) : todayList;
   return { next, allEnded, others };
 }

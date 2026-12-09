@@ -1,3 +1,4 @@
+import { addDaysIso } from '../domain/date-time.js';
 import {
   cleanInlineTokens,
   parseInlineSchedule,
@@ -5,6 +6,7 @@ import {
   parseInlineTokens,
   validateComposerDraft
 } from '../domain/todo-model.js';
+import { submitInlineTitleForm } from './item-detail.js';
 import { runSafely, showToast } from './mobile-ux.js';
 import { syncPickerDisplay } from './pickers.js';
 import { formatComposerWhenSummary } from './todo-view.js';
@@ -35,7 +37,13 @@ function applyInlineSchedulePatch(ui, rawText) {
   return changed;
 }
 
+const INLINE_HINT_RE = /[@#:\d今明每周工作]/;
+
 function syncInlineComposerTokens(ui, target) {
+  const text = ui.composer.text;
+  if (!INLINE_HINT_RE.test(text)) {
+    return;
+  }
   const agentIds = ui.store.getState().agents.map((a) => a.agent_id);
   const parsed = parseInlineTokens(ui.composer.text, agentIds);
   let rerender = applyInlineSchedulePatch(ui, ui.composer.text);
@@ -45,6 +53,7 @@ function syncInlineComposerTokens(ui, target) {
   }
   if (parsed.time && parsed.time !== ui.composer.time) {
     ui.composer.time = parsed.time;
+    ui.composer.timeTouched = true;
     const content = ui.doc.querySelector('#content');
     if (content?.querySelector('#quick-time')) {
       syncPickerDisplay(content, 'quick-time', parsed.time, 'time');
@@ -63,8 +72,40 @@ function syncInlineComposerTokens(ui, target) {
   nextEl?.setSelectionRange(pos, pos);
 }
 
+function nextFutureAlarmSlot(now) {
+  const mins = now.getHours() * 60 + now.getMinutes();
+  const slot = Math.ceil((mins + 15) / 10) * 10;
+  const pad = (n) => String(n).padStart(2, '0');
+  if (slot >= 1440) {
+    return { schedule: '明天', dayOffset: 1, time: '07:30' };
+  }
+  return {
+    schedule: '今天',
+    dayOffset: 0,
+    time: `${pad(Math.floor(slot / 60))}:${pad(slot % 60)}`
+  };
+}
+
+export function ensureComposerFutureSlot(ui, now = new Date()) {
+  const c = ui.composer;
+  if (!c || c.timeTouched || c.target === 'none') {
+    return false;
+  }
+  const pad = (n) => String(n).padStart(2, '0');
+  const hhmm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  if (c.schedule !== '今天' || c.time > hhmm) {
+    return false;
+  }
+  const slot = nextFutureAlarmSlot(now);
+  c.schedule = slot.schedule;
+  c.time = slot.time;
+  c.date = addDaysIso(ui.store.getState().todayIso, slot.dayOffset);
+  return true;
+}
+
 export function handleComposerFocus(ui) {
-  if (ui.composer.expanded) {
+  const rolled = ensureComposerFutureSlot(ui);
+  if (ui.composer.expanded && !rolled) {
     return;
   }
   ui.composer.expanded = true;
@@ -76,7 +117,10 @@ export function handleComposerInput(ui, event) {
   if (target.id === 'quick-todo-input') {
     ui.composer.text = target.value;
     ui.composer.expanded = true;
-    syncInlineComposerTokens(ui, target);
+    if (!event.isComposing) {
+      ensureComposerFutureSlot(ui);
+      syncInlineComposerTokens(ui, target);
+    }
     return;
   }
   if (target.id === 'quick-time') {
@@ -161,6 +205,11 @@ export async function submitComposerPaste(ui, rawText) {
 export function handleContentSubmit(ui, event) {
   const formEl = event.target;
   const trigger = formEl.querySelector?.('button[type="submit"]');
+  if (formEl.hasAttribute?.('data-inline-title-form')) {
+    event.preventDefault();
+    submitInlineTitleForm(ui, trigger);
+    return;
+  }
   if (formEl.id === 'quick-todo-form') {
     event.preventDefault();
     submitQuickTodoForm(ui, trigger);

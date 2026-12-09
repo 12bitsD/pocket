@@ -48,31 +48,41 @@ export function applyInlineTimePick(ui, nextVal) {
   draft.end_hhmm = minutesToHhmm(Math.min(MAX_END_MINS, clamped + dur));
 }
 
-function rollOverOnceDate(draft) {
-  if (!draft.once_date) {
-    return;
-  }
-  draft.once_date = addDaysIso(draft.once_date, 1);
-  draft.schedule = '指定日期';
+function computeRangeStepPatch(draft, delta) {
+  const dur = Math.max(
+    15, toMinutes(draft.end_hhmm) - toMinutes(draft.time_hhmm)
+  );
+  const maxStart = Math.max(0, MAX_END_MINS - dur);
+  const start = toMinutes(draft.time_hhmm) + delta;
+  const clamped = Math.max(0, Math.min(maxStart, start));
+  return {
+    time_hhmm: minutesToHhmm(clamped),
+    end_hhmm: minutesToHhmm(clamped + dur)
+  };
 }
 
-function stepInlineDraft(draft, delta) {
-  if (draft.end_hhmm) {
-    const dur = Math.max(
-      15, toMinutes(draft.end_hhmm) - toMinutes(draft.time_hhmm)
-    );
-    const maxStart = Math.max(0, MAX_END_MINS - dur);
-    const start = toMinutes(draft.time_hhmm) + delta;
-    const clamped = Math.max(0, Math.min(maxStart, start));
-    draft.time_hhmm = minutesToHhmm(clamped);
-    draft.end_hhmm = minutesToHhmm(clamped + dur);
-    return;
-  }
+function computeOnceStepPatch(draft, delta) {
   const total = toMinutes(draft.time_hhmm) + delta;
-  if (total >= 1440) {
-    rollOverOnceDate(draft);
+  const hhmm = minutesToHhmm(((total % 1440) + 1440) % 1440);
+  const dayShift = Math.floor(total / 1440);
+  if (!draft.once_date || dayShift === 0) {
+    return { time_hhmm: hhmm };
   }
-  draft.time_hhmm = minutesToHhmm(((total % 1440) + 1440) % 1440);
+  const nextDate = addDaysIso(draft.once_date, dayShift);
+  if (draft.todayIso && nextDate < draft.todayIso) {
+    return { once_date: draft.todayIso, time_hhmm: '00:00' };
+  }
+  return {
+    once_date: nextDate,
+    schedule: '指定日期',
+    time_hhmm: hhmm
+  };
+}
+
+export function computeInlineTimeStep(draft, delta) {
+  return draft.end_hhmm
+    ? computeRangeStepPatch(draft, delta)
+    : computeOnceStepPatch(draft, delta);
 }
 
 function activeInlineTime(edit) {
@@ -131,7 +141,9 @@ function handleStepClick(ui, btn) {
   if (!draft) {
     return;
   }
-  stepInlineDraft(draft, Number(btn.dataset.inlineStep));
+  Object.assign(draft, computeInlineTimeStep(
+    draft, Number(btn.dataset.inlineStep)
+  ));
   refreshInlineStepDom(ui);
 }
 

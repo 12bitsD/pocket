@@ -212,7 +212,11 @@ function isUnchangedEdit(ui, existing) {
 
 export function submitQuickCard(ui, onSaved) {
   const card = ui.quickCard;
-  if (!card || card.submitting || !card.draft.title.trim()) {
+  if (!card || card.submitting) {
+    return null;
+  }
+  if (!card.draft.title.trim()) {
+    showToast(ui, '请输入标题后再保存', { kind: 'error' });
     return null;
   }
   if (card.kind === 'todo' && !validateTodoSubmit(ui)) {
@@ -226,7 +230,8 @@ export function submitQuickCard(ui, onSaved) {
   }
   card.submitting = true;
   const label = buildSaveSuccessMessage(ui, card.kind, card.draft);
-  const submitBtn = ui.doc.querySelector('#quick-card .qc-save');
+  const form = ui.doc.querySelector('#quick-card');
+  const saveBtns = [...(form?.querySelectorAll?.('.qc-save') || [])];
   const done = (saved) => {
     card.submitting = false;
     const savedId = saved?.event_id || saved?.todo_id || card.editId;
@@ -236,7 +241,7 @@ export function submitQuickCard(ui, onSaved) {
     onSaved?.();
   };
   return runSafely(ui, buildQuickCardSaveCall(ui), label, {
-    trigger: submitBtn,
+    trigger: saveBtns,
     onOk: done
   }).finally(() => {
     card.submitting = false;

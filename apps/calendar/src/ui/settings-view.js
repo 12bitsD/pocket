@@ -161,7 +161,7 @@ export function renderSettingsView(state, uiPrefs) {
   const cloudOpen = openFolds?.has('cloud') ? ' open' : '';
   return `<div class="foreground-stack">
     ${buildSpaceSummaryHtml(state)}
-    <article class="hero">
+    <article class="hero has-fold">
       <details class="fold hero-fold" data-fold-id="cloud"${cloudOpen}>
         <summary>
           <span class="t-minus">云端同步</span>
@@ -242,7 +242,7 @@ export function renderSettingsView(state, uiPrefs) {
       快捷键：[d] 今日 · [m] 月历 · [t] 待办 · [c] 设置 · [n] 新建 · [b] 主题
     </p>
     <footer class="settings-footer">
-      Pocket Calendar v0.3.2 · 数据仅保存在本机与你的自有服务器<br>
+      Pocket Calendar v0.3.3 · 数据仅保存在本机与你的自有服务器<br>
       界面字体 IBM Plex（SIL Open Font License 1.1）
     </footer>
   </div>`;

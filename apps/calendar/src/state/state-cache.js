@@ -88,13 +88,11 @@ export function selectPublicState(ctx) {
   return snapshot;
 }
 
-const DURABLE_KEYS = Object.freeze([
+const HOT_DURABLE_KEYS = Object.freeze([
   'mode',
   'baseUrl',
   'namespace',
   'identity',
-  'lastSeq',
-  'lastSyncedAt',
   'theme',
   'motionOff',
   'masterEvents',
@@ -102,12 +100,15 @@ const DURABLE_KEYS = Object.freeze([
   'agents',
   'offlineQueue'
 ]);
+const CURSOR_KEYS = Object.freeze(['lastSeq', 'lastSyncedAt']);
+const DURABLE_KEYS = Object.freeze([...HOT_DURABLE_KEYS, ...CURSOR_KEYS]);
+const CURSOR_DEBOUNCE_MS = 600;
 
-function matchesDurableRefs(prevRefs, state) {
+function matchesRefs(prevRefs, state, keys) {
   if (!prevRefs) {
     return false;
   }
-  for (const key of DURABLE_KEYS) {
+  for (const key of keys) {
     if (prevRefs[key] !== state[key]) {
       return false;
     }
@@ -123,41 +124,59 @@ function captureDurableRefs(state) {
   return refs;
 }
 
+function persistPendingState(sched) {
+  if (!sched.storage || !sched.pendingState) {
+    return false;
+  }
+  const target = sched.pendingState;
+  sched.pendingState = null;
+  if (matchesRefs(sched.lastRefs, target, DURABLE_KEYS)) {
+    return false;
+  }
+  const ok = savePersistedState(sched.storage, target);
+  if (ok) {
+    sched.lastRefs = captureDurableRefs(target);
+  }
+  return ok;
+}
+
+function scheduleCursorFlush(sched, flushNow) {
+  if (sched.cursorTimer || sched.scheduled) {
+    return;
+  }
+  sched.cursorTimer = setTimeout(flushNow, CURSOR_DEBOUNCE_MS);
+  sched.cursorTimer?.unref?.();
+}
+
 export function createPersistenceScheduler(storage, initialState) {
   const sched = {
     storage,
     lastRefs: initialState ? captureDurableRefs(initialState) : null,
     pendingState: null,
     scheduled: false,
+    cursorTimer: null,
     disposed: false
   };
   const flushNow = () => {
-    if (!sched.storage || !sched.pendingState) {
-      sched.scheduled = false;
-      return false;
-    }
-    const target = sched.pendingState;
-    sched.pendingState = null;
+    clearTimeout(sched.cursorTimer);
+    sched.cursorTimer = null;
     sched.scheduled = false;
-    if (matchesDurableRefs(sched.lastRefs, target)) {
-      return false;
-    }
-    const ok = savePersistedState(sched.storage, target);
-    if (ok) {
-      sched.lastRefs = captureDurableRefs(target);
-    }
-    return ok;
+    return persistPendingState(sched);
   };
   const schedule = (state) => {
     if (!sched.storage || sched.disposed ||
-        matchesDurableRefs(sched.lastRefs, state)) {
+        matchesRefs(sched.lastRefs, state, DURABLE_KEYS)) {
       return;
     }
     sched.pendingState = state;
-    if (!sched.scheduled) {
-      sched.scheduled = true;
-      queueMicrotask(flushNow);
+    if (!matchesRefs(sched.lastRefs, state, HOT_DURABLE_KEYS)) {
+      if (!sched.scheduled) {
+        sched.scheduled = true;
+        queueMicrotask(flushNow);
+      }
+      return;
     }
+    scheduleCursorFlush(sched, flushNow);
   };
   return {
     schedule,

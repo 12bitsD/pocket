@@ -62,7 +62,7 @@ test('done todos offer restore without repeated dot legend', () => {
   assert.match(html, /aria-pressed="true"/);
   assert.equal(html.includes('detail-legend'), false);
   assert.match(
-    css, /\.inline-detail \.inline-actions\s*\{[^}]*display:\s*grid/
+    css, /\.inline-detail \.inline-actions\s*\{[^}]*flex-wrap:\s*wrap/
   );
 });
 

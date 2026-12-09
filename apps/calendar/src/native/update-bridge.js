@@ -37,7 +37,7 @@ export function buildAppUpdateRowHtml(state) {
   if (!state.isNativeAndroid) {
     return '';
   }
-  const cur = escapeHtml(state.installedApp?.versionName || '0.3.2');
+  const cur = escapeHtml(state.installedApp?.versionName || '0.3.3');
   const upd = state.appUpdate;
   const sub = upd
     ? `有新版 v${escapeHtml(upd.version_name)}`
@@ -87,7 +87,7 @@ export async function ensureInstalledAppInfo(ctx) {
       canInstallUpdates: Boolean(raw?.canInstallUpdates)
     };
     ctx.state = { ...ctx.state, installedApp: info };
-    ctx.notify();
+    ctx.notify(new Set(['installedApp']));
     return info;
   } catch (err) {
     ctx.lastBridgeError = err;

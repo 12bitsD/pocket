@@ -3,12 +3,60 @@ import { buildFeishuDialogHtml } from './settings-sections.js';
 
 export { buildFeishuDialogHtml };
 
+const SHELL_SELECTORS = Object.freeze(['.topbar', '#content', '#bottom-nav']);
+
+function supportsNativeInert(doc) {
+  const ctor = doc?.defaultView?.HTMLElement || globalThis.HTMLElement;
+  return Boolean(ctor?.prototype && 'inert' in ctor.prototype);
+}
+
+function applyInertState(el, inert, nativeSupported) {
+  el.inert = inert;
+  if (nativeSupported) {
+    return;
+  }
+  if (inert) {
+    el.setAttribute?.('data-inert', 'true');
+    el.setAttribute?.('aria-hidden', 'true');
+  } else {
+    el.removeAttribute?.('data-inert');
+    el.removeAttribute?.('aria-hidden');
+  }
+}
+
+export function setShellInert(
+  doc, inert, selectors = ['.topbar', '#content']
+) {
+  const nativeSupported = supportsNativeInert(doc);
+  for (const sel of selectors) {
+    const el = doc?.querySelector?.(sel);
+    if (el) {
+      applyInertState(el, inert, nativeSupported);
+    }
+  }
+}
+
 export function shouldAutoFocusDialog(doc) {
   const win = doc?.defaultView;
   if (typeof win?.matchMedia === 'function') {
     return !win.matchMedia('(pointer: coarse)').matches;
   }
   return (win?.innerWidth ?? 1024) >= 600;
+}
+
+export function closeFormDialog(doc) {
+  const dialog = doc?.querySelector?.('#form-dialog');
+  if (!dialog) {
+    return;
+  }
+  if (typeof dialog.close === 'function') {
+    dialog.close();
+  }
+  dialog.removeAttribute?.('open');
+  if (doc.body?.dataset) {
+    delete doc.body.dataset.dialogFallback;
+  }
+  setShellInert(doc, false, SHELL_SELECTORS);
 }
 
 export function openFormDialog(ui, { kind, title, html, focusSel }) {
@@ -27,20 +75,10 @@ export function openFormDialog(ui, { kind, title, html, focusSel }) {
     dialog.showModal();
   } else {
     dialog.setAttribute('open', '');
-    for (const sel of ['.topbar', '#content', '#bottom-nav']) {
-      const el = ui.doc.querySelector(sel);
-      if (el) {
-        el.inert = true;
-      }
+    if (ui.doc.body?.dataset) {
+      ui.doc.body.dataset.dialogFallback = 'true';
     }
-    dialog.addEventListener('close', () => {
-      for (const sel of ['.topbar', '#content', '#bottom-nav']) {
-        const el = ui.doc.querySelector(sel);
-        if (el) {
-          el.inert = false;
-        }
-      }
-    }, { once: true });
+    setShellInert(ui.doc, true, SHELL_SELECTORS);
   }
   const target = focusSel ? form.querySelector(focusSel) : null;
   if (target && !target.disabled && !target.readOnly &&

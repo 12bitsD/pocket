@@ -80,18 +80,14 @@ export function handleInlineDelete(ui, { kind, item }, btn, opts) {
   const ops = DELETE_OPS[kind];
   const call = animateRowExit(row, ui.doc, ui.store.getState())
     .then(() => ui.store[ops.remove](id, opts));
-  return runSafely(ui, call, '', {
-    trigger: btn,
-    onOk: () => {
-      if (scoped) {
-        showToast(ui, `已删除 ${opts.instance_date.slice(5)} 这一场`);
-        return;
-      }
-      showUndoToast(ui, `已删除${label}：${title}`, () => (
-        ui.store[ops.save](snap)
-      ));
-    }
-  });
+  if (scoped) {
+    showToast(ui, `已删除 ${opts.instance_date.slice(5)} 这一场`);
+  } else {
+    showUndoToast(ui, `已删除${label}：${title}`, () => (
+      ui.store[ops.save](snap)
+    ));
+  }
+  return runSafely(ui, call, '', { trigger: btn });
 }
 
 function buildInlineDraft(ui, kind, item, mode) {
@@ -102,9 +98,14 @@ function buildInlineDraft(ui, kind, item, mode) {
     return { title: item.title || item.text || '' };
   }
   if (mode === 'time') {
+    const todayIso = ui.store.getState().todayIso;
     return kind === 'event'
       ? { time_hhmm: item.start_hhmm, end_hhmm: item.end_hhmm }
-      : { time_hhmm: item.time_hhmm, once_date: item.once_date };
+      : {
+        time_hhmm: item.time_hhmm,
+        once_date: item.once_date || todayIso,
+        todayIso
+      };
   }
   return null;
 }
@@ -168,6 +169,13 @@ function saveInlineTitle(ui, kind, item, btn) {
     ? ui.store.saveEvent({ event_id: item.event_id, title: next })
     : ui.store.saveTodo({ todo_id: item.todo_id, text: next });
   runSafely(ui, call, '标题已更新', { trigger: btn });
+}
+
+export function submitInlineTitleForm(ui, btn) {
+  const { kind, item } = findExpandedItem(ui);
+  if (item) {
+    saveInlineTitle(ui, kind, item, btn);
+  }
 }
 
 function isRecurringItem(kind, item) {

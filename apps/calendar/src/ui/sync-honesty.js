@@ -13,7 +13,7 @@ function formatStampHhmm(raw) {
 }
 
 export function describeSnapshotFreshness(state) {
-  if (state.mode !== 'cloud' || state.connectionStatus === 'online') {
+  if (state.mode !== 'cloud' || state.connectionStatus !== 'offline') {
     return '';
   }
   if ((state.masterEvents?.length || 0) === 0) {

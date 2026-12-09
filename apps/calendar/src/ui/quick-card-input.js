@@ -13,6 +13,33 @@ function syncSaveButtons(doc, hasTitle) {
   }
 }
 
+const DRAFT_SAVE_DELAY_MS = 300;
+const draftSaveTimers = new WeakMap();
+
+function scheduleDraftSave(ui, card) {
+  if (card.editId) {
+    return;
+  }
+  const prev = draftSaveTimers.get(ui) || {};
+  clearTimeout(prev.timer);
+  const draft = { ...card.draft };
+  const kind = card.kind;
+  const timer = setTimeout(() => {
+    saveQuickCardDraft(getSessionStorage(ui.doc), kind, draft);
+  }, DRAFT_SAVE_DELAY_MS);
+  timer?.unref?.();
+  draftSaveTimers.set(ui, { timer });
+}
+
+export function flushQuickCardDraftSave(ui) {
+  const pending = draftSaveTimers.get(ui);
+  if (!pending) {
+    return;
+  }
+  clearTimeout(pending.timer);
+  draftSaveTimers.delete(ui);
+}
+
 function applyTitleHints(ui, el) {
   const card = ui.quickCard;
   if (card.editId || !/\s$/.test(el.value)) {
@@ -39,7 +66,7 @@ export function handleQuickCardInputImpl(ui, event, refresh) {
   if (el.name === 'title') {
     card.draft.title = el.value;
     syncSaveButtons(ui.doc, Boolean(el.value.trim()));
-    if (applyTitleHints(ui, el)) {
+    if (!event.isComposing && applyTitleHints(ui, el)) {
       refresh?.();
     }
   } else if (el.name === 'location') {
@@ -51,7 +78,5 @@ export function handleQuickCardInputImpl(ui, event, refresh) {
   } else if (el.name === 'locked') {
     card.draft.locked = Boolean(el.checked);
   }
-  if (!card.editId) {
-    saveQuickCardDraft(getSessionStorage(ui.doc), card.kind, card.draft);
-  }
+  scheduleDraftSave(ui, card);
 }

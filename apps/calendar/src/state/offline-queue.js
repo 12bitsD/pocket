@@ -235,6 +235,7 @@ function recordOfflineDelete(ctx, spec, entityId) {
       entityType: spec.entityType,
       entityId,
       serverBaseRevision: baseRev,
+      snapshot: existing || null,
       params: { [spec.idKey]: entityId, base_revision: baseRev }
     };
   ctx.state = {

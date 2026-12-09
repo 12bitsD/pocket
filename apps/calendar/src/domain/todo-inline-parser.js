@@ -1,5 +1,5 @@
 const INLINE_TAG_RE = /(?:^|\s)#([^\s#,，、;；]{1,24})/g;
-const INLINE_TIME_RE = /\b([01]?\d|2[0-3]):([0-5]\d)\b/;
+const INLINE_TIME_RE = /\b([01]?\d|2[0-3]):([0-5]\d)(?![\d:])/;
 const INLINE_DOW_MAP = Object.freeze({
   '日': 0, '天': 0, '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6
 });
@@ -48,8 +48,8 @@ function sortedCandidateHandles(agentIds) {
 
 function makeHandlePattern(handle) {
   return new RegExp(
-    `(?<![A-Za-z0-9_@-])${escapeRegex(handle)}(?![A-Za-z0-9_-])`,
-    'g'
+    `(^|[^A-Za-z0-9_@-])${escapeRegex(handle)}(?![A-Za-z0-9_-])`,
+    'gi'
   );
 }
 
@@ -77,7 +77,7 @@ export function parseInlineSchedule(rawText) {
 export function cleanInlineTokens(rawText, agentIds) {
   let cleaned = String(rawText || '');
   for (const handle of sortedCandidateHandles(agentIds)) {
-    cleaned = cleaned.replace(makeHandlePattern(handle), ' ');
+    cleaned = cleaned.replace(makeHandlePattern(handle), '$1 ');
   }
   return cleaned
     .replace(INLINE_TAG_RE, ' ')
@@ -87,13 +87,14 @@ export function cleanInlineTokens(rawText, agentIds) {
     .trim();
 }
 
-const CLOCK_TOKEN_RE = /(?<!\d)(\d{1,2}):(\d{2})(?!\d)/g;
-const HANDLE_TOKEN_RE = /(?<![A-Za-z0-9_.-])@([A-Za-z0-9][\w-]*)(?![\w.-])/g;
+const CLOCK_TOKEN_RE = /(^|[^\d:])(\d{1,2}):(\d{2})(?![\d:])/g;
+const HANDLE_TOKEN_RE =
+  /(^|[^A-Za-z0-9_.@-])@([A-Za-z0-9][\w-]*)(?![\w.-])/g;
 const VALID_CLOCK_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function findInvalidClock(text) {
   for (const m of text.matchAll(CLOCK_TOKEN_RE)) {
-    const hhmm = `${m[1].padStart(2, '0')}:${m[2]}`;
+    const hhmm = `${m[2].padStart(2, '0')}:${m[3]}`;
     if (!VALID_CLOCK_RE.test(hhmm)) {
       return true;
     }
@@ -106,7 +107,7 @@ function findUnknownAgent(text, agents) {
     agents.filter((a) => a.active !== false).map((a) => a.agent_id)
   );
   for (const m of text.matchAll(HANDLE_TOKEN_RE)) {
-    const handle = `@${m[1].toLowerCase()}`;
+    const handle = `@${m[2].toLowerCase()}`;
     if (handle !== '@me' && !known.has(handle)) {
       return handle;
     }
