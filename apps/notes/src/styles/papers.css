@@ -1192,6 +1192,28 @@ body:has(.quick-record-bar) .note-stage {
   }
 }
 
+@media (max-width: 760px) {
+  .wb-secondary {
+    display: none;
+  }
+  .wb-svg {
+    height: 300px;
+  }
+  .blk-board-card .canvas-bar {
+    gap: 6px 8px;
+    padding: 8px 10px;
+  }
+  .blk-board-card .canvas-actions {
+    margin-left: 0;
+    width: 100%;
+    gap: 5px;
+  }
+  .blk-board-card .mini-btn {
+    min-height: 36px;
+    min-width: 36px;
+  }
+}
+
 @media (max-width: 560px) {
   .notes-topbar [data-open-modal="pdf"],
   .notes-topbar [data-open-drawer="history"] {

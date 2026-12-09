@@ -65,7 +65,7 @@ export function deleteWhiteboardNode(rawContent, nodeId) {
   return scene.elements.length === before ? rawContent : JSON.stringify(scene);
 }
 
-function nodeBox(el) {
+export function nodeBox(el = {}) {
   return {
     x: safeNum(el.x, 24),
     y: safeNum(el.y, 24),
@@ -74,25 +74,44 @@ function nodeBox(el) {
   };
 }
 
-function routedEdge(edge, srcEl, dstEl) {
-  const s = nodeBox(srcEl);
-  const d = nodeBox(dstEl);
-  const dx = d.x + d.w / 2 - (s.x + s.w / 2);
-  const dy = d.y + d.h / 2 - (s.y + s.h / 2);
-  if (Math.abs(dy) > Math.abs(dx)) {
-    const down = dy >= 0;
-    const x = s.x + s.w / 2;
-    const y = down ? s.y + s.h : s.y;
-    const tx = d.x + d.w / 2;
-    const ty = down ? d.y : d.y + d.h;
-    return { ...edge, x, y, points: [[0, 0], [tx - x, ty - y]] };
+export function computeEdgeAnchors(s, d) {
+  const scx = s.x + s.w / 2;
+  const scy = s.y + s.h / 2;
+  const dcx = d.x + d.w / 2;
+  const dcy = d.y + d.h / 2;
+  if (Math.abs(dcy - scy) > Math.abs(dcx - scx)) {
+    const down = dcy >= scy;
+    return {
+      x1: scx,
+      y1: down ? s.y + s.h : s.y,
+      x2: dcx,
+      y2: down ? d.y : d.y + d.h
+    };
   }
-  const right = dx >= 0;
-  const x = right ? s.x + s.w : s.x;
-  const y = s.y + s.h / 2;
-  const tx = right ? d.x : d.x + d.w;
-  const ty = d.y + d.h / 2;
-  return { ...edge, x, y, points: [[0, 0], [tx - x, ty - y]] };
+  const right = dcx >= scx;
+  return {
+    x1: right ? s.x + s.w : s.x,
+    y1: scy,
+    x2: right ? d.x : d.x + d.w,
+    y2: dcy
+  };
+}
+
+export function computeEdgeGeometry(srcBox, dstBox) {
+  const { x1, y1, x2, y2 } = computeEdgeAnchors(srcBox, dstBox);
+  return {
+    x: x1,
+    y: y1,
+    points: [[0, 0], [x2 - x1, y2 - y1]],
+    poly: `${x1},${y1} ${x2},${y2}`,
+    mx: (x1 + x2) / 2,
+    my: (y1 + y2) / 2 - 6
+  };
+}
+
+function routedEdge(edge, srcEl, dstEl) {
+  const geom = computeEdgeGeometry(nodeBox(srcEl), nodeBox(dstEl));
+  return { ...edge, x: geom.x, y: geom.y, points: geom.points };
 }
 
 export function connectWhiteboardNodes(rawContent, fromId, toId, label = '') {
@@ -102,7 +121,10 @@ export function connectWhiteboardNodes(rawContent, fromId, toId, label = '') {
   const scene = parseBoardScene(rawContent);
   const src = scene.elements.find((e) => e.id === fromId && e.type !== 'arrow');
   const dst = scene.elements.find((e) => e.id === toId && e.type !== 'arrow');
-  if (!src || !dst) {
+  const dup = scene.elements.some(
+    (e) => e.type === 'arrow' && e.fromId === fromId && e.toId === toId
+  );
+  if (!src || !dst || dup) {
     return rawContent;
   }
   const edge = routedEdge(
@@ -121,14 +143,18 @@ export function connectWhiteboardNodes(rawContent, fromId, toId, label = '') {
   return JSON.stringify(scene);
 }
 
+export function clampBoardCoord(val) {
+  return Math.max(12, Math.round(val));
+}
+
 export function moveWhiteboardNode(rawContent, nodeId, dx, dy) {
   const scene = parseBoardScene(rawContent);
   const target = scene.elements.find((e) => e.id === nodeId);
   if (!target) {
     return rawContent;
   }
-  target.x = Math.max(12, Math.round(safeNum(target.x) + dx));
-  target.y = Math.max(12, Math.round(safeNum(target.y) + dy));
+  target.x = clampBoardCoord(safeNum(target.x) + dx);
+  target.y = clampBoardCoord(safeNum(target.y) + dy);
   scene.elements = scene.elements.map((el) => {
     if (el.type !== 'arrow') {
       return el;
@@ -138,4 +164,37 @@ export function moveWhiteboardNode(rawContent, nodeId, dx, dy) {
     return src && dst ? routedEdge(el, src, dst) : el;
   });
   return JSON.stringify(scene);
+}
+
+const MIN_VIEW_W = 280;
+const MAX_VIEW_W = 2800;
+
+export function zoomBoardView(vb, factor, focus = { x: 0.5, y: 0.5 }) {
+  const width = Math.min(MAX_VIEW_W, Math.max(MIN_VIEW_W, vb.width * factor));
+  const scale = width / vb.width;
+  const height = vb.height * scale;
+  return {
+    x: Math.round(vb.x + (vb.width - width) * focus.x),
+    y: Math.round(vb.y + (vb.height - height) * focus.y),
+    width: Math.round(width),
+    height: Math.round(height)
+  };
+}
+
+export function fitBoardView(shapes, base) {
+  if (!shapes.length) {
+    return { x: 0, y: 0, width: base.width, height: base.height };
+  }
+  const boxes = shapes.map(nodeBox);
+  const minX = Math.max(0, Math.min(...boxes.map((b) => b.x)) - 48);
+  const minY = Math.max(0, Math.min(...boxes.map((b) => b.y)) - 40);
+  const maxX = Math.max(...boxes.map((b) => b.x + b.w)) + 48;
+  const maxY = Math.max(...boxes.map((b) => b.y + b.h)) + 40;
+  const width = Math.max(360, maxX - minX);
+  return {
+    x: minX,
+    y: minY,
+    width,
+    height: Math.max(240, Math.round(maxY - minY))
+  };
 }

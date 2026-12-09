@@ -27,6 +27,12 @@ function blockSig(blk, editingId) {
   return `${blk.id}:${blk.kind}:${edit}:${props}:${blk.text || ''}:${blk.content || ''}`;
 }
 
+export function syncBlockRowSig(row, blk, editingId = null) {
+  if (row && blk) {
+    row._sig = blockSig(blk, editingId);
+  }
+}
+
 function syncOneRow(row, blk, renderRow, editingId) {
   const sig = blockSig(blk, editingId);
   if (blk.id === editingId && row.contains(document.activeElement)) {

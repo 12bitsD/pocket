@@ -15,7 +15,12 @@ import {
 import { VoiceRecorderController, handleImagePaste } from './media-capture.js';
 import { renderSearchResults } from './panels.js';
 import { CommandPopover } from './popover-menu.js';
-import { bindWhiteboardDrag } from './whiteboard.js';
+import {
+  bindWhiteboardInteractions,
+  closeWbRenameInPlace,
+  handleWbKeydown,
+  setWbConnectMode
+} from './whiteboard-interact.js';
 
 const PAPERS_FILTER_INPUT = 'papers-filter-input';
 const TYPORA_INPUT = 'typora-input';
@@ -40,9 +45,6 @@ function flushActiveTextarea(store) {
 function handleEscapeKey(store, popover) {
   if (popover?.isOpen()) {
     popover.close();
-  } else if (store.ui.wbRenameTarget) {
-    store.ui.wbRenameTarget = null;
-    store.emitUi();
   } else if (store.ui.editingBlockId) {
     if (!flushActiveTextarea(store)) {
       store.ui.editingBlockId = null;
@@ -91,7 +93,12 @@ function bindGlobalShortcuts(root, store, popover) {
       return;
     }
     if (ev.key === 'Escape') {
-      handleEscapeKey(store, popover);
+      if (!handleWbKeydown(ev, root, store)) {
+        handleEscapeKey(store, popover);
+      }
+      return;
+    }
+    if (!popover?.isOpen() && handleWbKeydown(ev, root, store)) {
       return;
     }
     if (store.ui.modal === 'search') {
@@ -187,11 +194,18 @@ function stepBackNavigation(store) {
   return false;
 }
 
-function bindNativeBackHandler(store, popover) {
+function bindNativeBackHandler(root, store, popover) {
   globalThis.__pocketNotesHandleBack = () => {
+    if (store.ui.wbRenameTarget) {
+      closeWbRenameInPlace(root, store);
+      return true;
+    }
+    if (store.ui.wbConnect) {
+      setWbConnectMode(root, store, null);
+      return true;
+    }
     const hasOverlay = Boolean(
       popover?.isOpen() ||
-        store.ui.wbRenameTarget ||
         store.ui.editingBlockId ||
         store.ui.fullscreenBlockId ||
         store.ui.modal ||
@@ -316,7 +330,7 @@ export function bindShellEvents(root, store, reconnectWs) {
     }
   });
   bindTypingEvents(root, env);
-  bindWhiteboardDrag(root, store);
+  bindWhiteboardInteractions(root, store);
   bindGlobalShortcuts(root, store, popover);
-  bindNativeBackHandler(store, popover);
+  bindNativeBackHandler(root, store, popover);
 }
