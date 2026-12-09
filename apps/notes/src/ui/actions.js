@@ -23,7 +23,6 @@ import {
   safeFileSlug,
   toggleTaskLine
 } from './block-presets.js';
-import { closeWbRenameInPlace } from './whiteboard-interact.js';
 
 const ALLOWED_PREF_KEYS = new Set([
   'theme', 'preset', 'font', 'size', 'measure', 'pdfTemplate'
@@ -191,9 +190,6 @@ const CLICK_HANDLERS = Object.freeze({
       commentBlockId: d.commentBlock || null,
       commentQuote: captureSelectionQuote()
     }),
-  wbCancelRename: (_, s) => {
-    closeWbRenameInPlace(document.getElementById('app'), s);
-  },
   setPref: (d, s) => {
     const key = String(d.setPref || '');
     const val = String(d.prefValue || '');

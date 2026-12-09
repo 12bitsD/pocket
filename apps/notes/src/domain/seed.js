@@ -1,4 +1,3 @@
-import { compileBoardDsl } from './math-diagram.js';
 import { buildSamplePapers, buildSeedEvents } from './seed-samples.js';
 
 const REC_TODAY = 'rec_today';
@@ -36,23 +35,38 @@ function buildBriefHtml(today) {
 </body></html>`;
 }
 
-const DEMO_BOARD_JSON = JSON.stringify(
-  compileBoardDsl({
-    title: 'Pocket 双端与 Agent 协作拓扑',
-    direction: 'LR',
-    nodes: [
-      { id: 'cal', label: 'Pocket Calendar', tone: 'default' },
-      { id: 'cloud', label: 'Pocket Cloud (Git)', tone: 'accent' },
-      { id: 'notes', label: 'Pocket Papers', tone: 'ok' },
-      { id: 'agent', label: 'CLI / HTTP Agent', tone: 'muted' }
-    ],
-    edges: [
-      { from: 'cal', to: 'cloud', label: 'events/todos' },
-      { from: 'cloud', to: 'notes', label: 'WS + links' },
-      { from: 'agent', to: 'cloud', label: 'append/propose' }
-    ]
-  })
-);
+function buildTopologyHtml() {
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  body { margin: 0; padding: 18px; background: var(--paper); color: var(--ink); font-family: var(--sans); }
+  .board { position: relative; border: 1px solid var(--rule); border-radius: 10px; background: var(--card); padding: 18px 20px; }
+  .head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 14px; gap: 12px; flex-wrap: wrap; }
+  .title { font: 600 14px var(--sans); }
+  .hint { font: 400 11px var(--mono); color: var(--ink-3); }
+  .flow { display: grid; grid-template-columns: 1fr 28px 1.15fr 28px 1fr; align-items: center; gap: 6px; }
+  .node { border: 1.5px solid var(--ink); border-radius: 8px; padding: 12px 14px; background: var(--paper); transition: transform .16s ease, box-shadow .16s ease; }
+  .node:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgb(0 0 0 / .08); }
+  .node.accent { border-color: var(--vermilion); background: var(--vermilion-wash); }
+  .node.ok { border-color: var(--pine); background: var(--pine-wash); }
+  .name { font: 600 13px var(--sans); }
+  .sub { font: 400 11px var(--mono); color: var(--ink-2); margin-top: 4px; }
+  .arrow { text-align: center; color: var(--ink-3); font: 400 16px var(--mono); }
+  .agent-row { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font: 400 11.5px var(--mono); color: var(--ink-2); }
+  .pill { padding: 2px 8px; border-radius: 999px; background: var(--subtle); color: var(--ink); }
+  @media (max-width: 640px) { .flow { grid-template-columns: 1fr; } .arrow { transform: rotate(90deg); } }
+</style></head><body>
+  <div class="board">
+    <div class="head"><span class="title">Pocket 双端与 Agent 协作拓扑</span><span class="hint">HTML CANVAS · 点「放大」可拖拽缩放</span></div>
+    <div class="flow">
+      <div class="node"><div class="name">Pocket Calendar</div><div class="sub">日程 / 待办 / 闹钟</div></div>
+      <div class="arrow">→</div>
+      <div class="node accent"><div class="name">Pocket Cloud (Git)</div><div class="sub">版本化同步 · Proposal 审阅</div></div>
+      <div class="arrow">→</div>
+      <div class="node ok"><div class="name">Pocket Papers</div><div class="sub">研究笔记 / HTML 画板</div></div>
+    </div>
+    <div class="agent-row"><span><span class="pill">@work-agent</span> 经 CLI / HTTP 读取上下文并提交增量提案</span><span>events · notes · commits</span></div>
+  </div>
+</body></html>`;
+}
 
 function buildRecordBlocks(today) {
   return [
@@ -143,12 +157,12 @@ function buildPaperCanvasBlocks() {
     },
     {
       id: 'blk_p6',
-      kind: 'whiteboard',
+      kind: 'html_canvas',
       width: 'wide',
-      caption: 'Fig. 3 · 交互式纸墨自由白板（拖拽节点实时连线 · 双指缩放 · 点「连线」串联节点）',
+      caption: 'Fig. 3 · HTML 画板（点「放大」进入看图模式，支持拖拽平移、滚轮/双指缩放与双击放大）',
       summary: 'Pocket Calendar、Pocket Cloud、Pocket Papers 与 Agent 拓扑',
-      content: DEMO_BOARD_JSON,
-      props: { title: '系统协作白板' }
+      content: buildTopologyHtml(),
+      props: { title: '系统协作画板', isolated_theme: false }
     },
     {
       id: 'blk_p7',
@@ -235,7 +249,7 @@ function buildPaperNote(today) {
         parent_commit_id: 'cmt_p1',
         author: 'me',
         source: 'web',
-        message: '补充数学公式、Mermaid 纸墨图与自由白板',
+        message: '补充数学公式、Mermaid 纸墨图与 HTML 画板',
         created_at: `${today}T16:20:00Z`,
         blocks: structuredClone(blocks)
       }

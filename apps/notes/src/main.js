@@ -136,12 +136,6 @@ function restoreFocusAfterRender(root, store) {
   if (restoreCaret(root, store)) {
     return;
   }
-  if (store.ui.wbRenameTarget) {
-    const inp = root.querySelector('.wb-rename-overlay input');
-    inp?.focus();
-    inp?.select();
-    return;
-  }
   if (store.ui.editingBlockId) {
     const ta = root.querySelector('[data-edit-block]');
     if (ta && document.activeElement !== ta) {

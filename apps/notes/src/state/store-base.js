@@ -150,9 +150,6 @@ export class NotesStoreBase {
     this.ui.pendingRevertId = null;
     this.ui.commentBlockId = null;
     this.ui.commentQuote = '';
-    this.ui.selectedWbNode = null;
-    this.ui.wbRenameTarget = null;
-    this.ui.wbConnect = null;
   }
 
   openModal(name) {

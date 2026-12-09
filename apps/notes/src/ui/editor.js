@@ -4,7 +4,6 @@ import { READ_RENDERERS, highlightInline } from './block-renderers.js';
 import { renderHtmlCanvasBlock } from './canvas-html.js';
 import { renderEventsCard } from './events-block.js';
 import { ICONS } from './icons.js';
-import { renderWhiteboardBlock } from './whiteboard.js';
 
 const PLACEHOLDERS = Object.freeze({
   paragraph: '输入正文，键入 / 插入内容块，@ 关联日程或 Agent…',
@@ -31,18 +30,10 @@ function renderEditingTextarea(blk, store) {
 
 function renderEmbedBlock(blk, store) {
   const isFull = store.ui.fullscreenBlockId === blk.id;
-  if (blk.kind === 'html_canvas') {
+  if (blk.kind === 'html_canvas' || blk.kind === 'whiteboard') {
     return renderHtmlCanvasBlock(blk, {
       isRaw: store.ui.rawBlockIds.has(blk.id),
-      isFull
-    });
-  }
-  if (blk.kind === 'whiteboard') {
-    return renderWhiteboardBlock(blk, {
-      isFull,
-      selectedNode: store.ui.selectedWbNode,
-      renameTarget: store.ui.wbRenameTarget,
-      connect: store.ui.wbConnect
+      isFull: false
     });
   }
   if (blk.kind === 'events') {
