@@ -49,9 +49,7 @@ export function localDateIso(offsetDays, baseDate) {
 }
 
 export function addDaysIso(dateIso, deltaDays) {
-  const [year, monthIdx, day] = parseIsoParts(dateIso);
-  const dateObj = new Date(year, monthIdx, day + deltaDays);
-  return formatDateParts(dateObj);
+  return isoFromDayNumber(dayNumberFromIso(dateIso) + deltaDays);
 }
 
 export function dayNumberFromIso(dateIso) {
@@ -88,8 +86,8 @@ export function isoFromDayNumber(dayNum) {
 }
 
 export function isoWeekday(dateIso) {
-  const [year, monthIdx, day] = parseIsoParts(dateIso);
-  return new Date(year, monthIdx, day).getDay();
+  const dayNum = dayNumberFromIso(dateIso);
+  return (((dayNum + 4) % 7) + 7) % 7;
 }
 
 export function mondayIndexFromIso(dateIso) {

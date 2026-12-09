@@ -76,9 +76,12 @@ function replayToastTimer(timer) {
     return;
   }
   timer.hidden = false;
-  for (const anim of timer.getAnimations?.() || []) {
-    anim.cancel();
-    anim.play();
+  if (typeof timer.getAnimations !== 'function') {
+    return;
+  }
+  for (const anim of timer.getAnimations() || []) {
+    anim.cancel?.();
+    anim.play?.();
   }
 }
 

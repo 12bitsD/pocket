@@ -4,6 +4,7 @@ const HOLD_DELAY_MS = 420;
 const REPEAT_MS = 90;
 const NAV_GUARD_MS = 350;
 const PULL_THRESHOLD_PX = 68;
+const PULL_Y_PROP = '--pull-y';
 
 const KEY_DELTAS = Object.freeze({
   ArrowLeft: -1,
@@ -105,19 +106,27 @@ export function bindPressRepeater(root, selector, handlers) {
     canContinue: () => Boolean(handlers.activeBtn?.isConnected) &&
       handlers.canContinue?.(handlers.activeBtn) !== false
   });
+  const release = () => {
+    handlers.activeBtn = null;
+    rep.stop();
+  };
   root.addEventListener('pointerdown', (ev) => {
     const btn = ev.target?.closest?.(selector);
     if (!btn || btn.disabled || ev.button > 0) {
       return;
     }
     handlers.activeBtn = btn;
+    btn.addEventListener?.('pointerleave', release, { once: true });
     rep.start();
   });
   for (const type of ['pointerup', 'pointerleave']) {
-    root.addEventListener(type, () => rep.stop(), true);
+    root.addEventListener(type, release, true);
   }
-  for (const type of ['pointercancel', 'lostpointercapture']) {
-    root.addEventListener(type, () => rep.cancel(), true);
+  for (const type of ['pointercancel', 'lostpointercapture', 'touchmove']) {
+    root.addEventListener(type, () => {
+      handlers.activeBtn = null;
+      rep.cancel();
+    }, { capture: true, passive: true });
   }
   root.addEventListener('click', (ev) => rep.handleClick(ev), true);
   return () => rep.cancel();
@@ -125,6 +134,13 @@ export function bindPressRepeater(root, selector, handlers) {
 
 export function bindPullToRefresh(content, ui, onRefresh) {
   let startY = null;
+  const reset = () => {
+    startY = null;
+    if (content.dataset) {
+      content.dataset.pulling = 'false';
+    }
+    content.style?.setProperty?.(PULL_Y_PROP, '0px');
+  };
   content.addEventListener('touchstart', (ev) => {
     const page = ui.store.getState().page;
     const ok = (page === 'agenda' || page === 'todo') &&
@@ -132,11 +148,21 @@ export function bindPullToRefresh(content, ui, onRefresh) {
     startY = ok ? (ev.touches?.[0]?.clientY ?? null) : null;
   }, { passive: true });
   content.addEventListener('touchmove', (ev) => {
-    const dist = startY === null
-      ? 0
-      : Math.max(0, (ev.touches?.[0]?.clientY ?? startY) - startY);
-    content.style?.setProperty?.('--pull-y', `${Math.min(dist * 0.45, 56)}px`);
-    content.dataset.pulling = String(dist > 12);
+    if (startY === null) {
+      return;
+    }
+    const dist = Math.max(0, (ev.touches?.[0]?.clientY ?? startY) - startY);
+    if (dist <= 4 && content.dataset?.pulling !== 'true') {
+      return;
+    }
+    const pullPx = `${Math.min(dist * 0.45, 56)}px`;
+    if (content.style?.getPropertyValue?.(PULL_Y_PROP) !== pullPx) {
+      content.style?.setProperty?.(PULL_Y_PROP, pullPx);
+    }
+    const pulling = String(dist > 12);
+    if (content.dataset && content.dataset.pulling !== pulling) {
+      content.dataset.pulling = pulling;
+    }
   }, { passive: true });
   content.addEventListener('touchend', (ev) => {
     if (startY === null) {
@@ -144,11 +170,10 @@ export function bindPullToRefresh(content, ui, onRefresh) {
     }
     const endY = ev.changedTouches?.[0]?.clientY ?? startY;
     const hit = shouldTriggerPullRefresh(startY, endY, content.scrollTop || 0);
-    startY = null;
-    content.dataset.pulling = 'false';
-    content.style?.setProperty?.('--pull-y', '0px');
+    reset();
     if (hit) {
       onRefresh();
     }
   }, { passive: true });
+  content.addEventListener('touchcancel', reset, { passive: true });
 }

@@ -17,6 +17,7 @@ import { renderContentPane } from './ui/content-renderer.js';
 import {
   buildAgentDialogHtml,
   buildFeishuDialogHtml,
+  closeFormDialog,
   openFormDialog
 } from './ui/dialogs.js';
 import { updateFormDialogDom } from './ui/dialog-handlers.js';
@@ -27,7 +28,8 @@ import {
 import { resolvePageEnterAnim } from './ui/flip-motion.js';
 import {
   buildInitialUiState,
-  closeMoreMenu
+  closeMoreMenu,
+  getSafeLocalStorage
 } from './ui/extra-handlers.js';
 import { ensureIconSprite } from './ui/icons.js';
 import {
@@ -136,6 +138,22 @@ function openModalByKind(ui, kind, editId) {
   openDialogWith(ui, modalKind, title, buildHtml(ui.store.getState(), editId));
 }
 
+function buildMobileHooks(ui) {
+  return {
+    onNavigate: (page) => navigateToPage(ui, page, { replaceHistory: true }),
+    onMonthDelta: (delta) => stepCalendarRange(
+      ui, delta, ui.prefs.monthExpanded
+    ),
+    onAgendaDayDelta: (delta) => shiftAgendaDay(ui, delta),
+    onPullRefresh: () => runSafely(
+      ui,
+      ui.store.reconnect?.() || ui.store.refreshAdminSnapshot?.() ||
+        Promise.resolve(),
+      '已刷新'
+    )
+  };
+}
+
 export function createCalendarApp(doc, store) {
   ensureIconSprite(doc);
   const ui = buildInitialUiState(doc, store);
@@ -163,21 +181,11 @@ export function createCalendarApp(doc, store) {
     onOpenModal: (kind, id) => openModalByKind(ui, kind, id)
   });
   bindGlobalShortcuts(ui, (page, navOpts) => navigateToPage(ui, page, navOpts));
-  const detachMobile = attachMobileUx(ui, {
-    onNavigate: (page) => navigateToPage(ui, page, { replaceHistory: true }),
-    onMonthDelta: (delta) => stepCalendarRange(
-      ui, delta, ui.prefs.monthExpanded
-    ),
-    onAgendaDayDelta: (delta) => shiftAgendaDay(ui, delta),
-    onPullRefresh: () => runSafely(
-      ui,
-      ui.store.reconnect?.() || ui.store.refreshAdminSnapshot?.() ||
-        Promise.resolve(),
-      '已刷新'
-    )
-  });
+  const detachMobile = attachMobileUx(ui, buildMobileHooks(ui));
   ui.destroy = () => {
     clearTimeout(ui.toastTimer);
+    clearTimeout(ui.searchTimer);
+    ui.detachNative?.();
     unsubStore();
     detachMobile();
   };
@@ -190,10 +198,7 @@ function openNativeLaunchCard(app, action) {
   if (!app || !target) {
     return;
   }
-  const dialog = app.doc.querySelector('#form-dialog');
-  if (dialog?.open) {
-    dialog.close();
-  }
+  closeFormDialog(app.doc);
   const mainPages = ['agenda', 'month', 'todo'];
   if (!mainPages.includes(app.store.getState().page)) {
     navigateToPage(app, target.page, { replaceHistory: true });
@@ -231,26 +236,34 @@ function applyNativeExtras(app, extras) {
   openDeepLinkedItem(app, resolveOpenItemTarget(extras));
 }
 
+function syncUpdateProgressDom(app, pct) {
+  const bar = app.doc.querySelector('#update-progress');
+  if (bar) {
+    bar.hidden = pct <= 0 || pct >= 100;
+    bar.value = pct;
+  }
+  const meta = app.doc.querySelector('#update-status-meta');
+  if (meta && pct > 0 && pct < 100) {
+    meta.textContent = `正在下载… ${pct}%`;
+  }
+}
+
 function bindNativeExtras(app, plugin) {
   if (!plugin) {
-    return;
+    return () => {};
   }
-  attachUpdateProgressListener(plugin, (pct) => {
-    const bar = app.doc.querySelector('#update-progress');
-    if (bar) {
-      bar.hidden = pct <= 0 || pct >= 100;
-      bar.value = pct;
-    }
-    const meta = app.doc.querySelector('#update-status-meta');
-    if (meta && pct > 0 && pct < 100) {
-      meta.textContent = `正在下载… ${pct}%`;
-    }
+  const detachProgress = attachUpdateProgressListener(plugin, (pct) => {
+    syncUpdateProgressDom(app, pct);
   });
   const drain = () => {
     consumeNativeExtras(plugin).then((ex) => applyNativeExtras(app, ex));
   };
   drain();
   globalThis.addEventListener?.('pocket-native-intent', drain);
+  return () => {
+    detachProgress?.();
+    globalThis.removeEventListener?.('pocket-native-intent', drain);
+  };
 }
 
 function bootBrowserApp() {
@@ -268,7 +281,7 @@ function bootBrowserApp() {
   let app = null;
   let pendingAction = '';
   const store = createAppStore({
-    storage: typeof localStorage !== 'undefined' ? localStorage : null,
+    storage: getSafeLocalStorage(hasWin ? document : null),
     initialQuery: rawSearch,
     onLaunchAction: (action) => {
       pendingAction = action;
@@ -277,7 +290,7 @@ function bootBrowserApp() {
   });
   app = createCalendarApp(document, store);
   const plugin = globalThis?.Capacitor?.Plugins?.PocketAlarm;
-  bindNativeExtras(app, plugin);
+  app.detachNative = bindNativeExtras(app, plugin);
   if (hasWin) {
     window.addEventListener('popstate', (ev) => {
       handleBrowserPopState(app, ev.state);

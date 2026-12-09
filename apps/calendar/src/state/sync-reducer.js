@@ -144,6 +144,24 @@ export function applySyncBatch(data, frames) {
   return next;
 }
 
+const LINK_JSON_CACHE = new WeakMap();
+
+function resolveCachedLink(storage, link) {
+  const nextJson = JSON.stringify(link);
+  if (!LINK_JSON_CACHE.has(storage)) {
+    const prev = readJson(storage, LINK_KEY);
+    LINK_JSON_CACHE.set(storage, prev ? JSON.stringify(prev) : '');
+  }
+  if (LINK_JSON_CACHE.get(storage) === nextJson) {
+    return true;
+  }
+  const ok = writeJson(storage, LINK_KEY, link);
+  if (ok) {
+    LINK_JSON_CACHE.set(storage, nextJson);
+  }
+  return ok;
+}
+
 export function savePersistedState(storage, state) {
   if (!storage) {
     return false;
@@ -163,10 +181,7 @@ export function savePersistedState(storage, state) {
     agents: state.agents,
     offlineQueue: state.offlineQueue
   };
-  const prevLink = readJson(storage, LINK_KEY);
-  const okLink = prevLink && JSON.stringify(prevLink) === JSON.stringify(link)
-    ? true
-    : writeJson(storage, LINK_KEY, link);
+  const okLink = resolveCachedLink(storage, link);
   const okData = writeJson(storage, dataKeyFor(link), data);
   return okLink && okData;
 }

@@ -1,4 +1,3 @@
-import { createCloudClient } from '../api/cloud-client.js';
 import { dateViewPatch } from '../domain/date-time.js';
 import {
   attachNativeAlarmBridge,
@@ -6,7 +5,6 @@ import {
 } from '../native/alarm-bridge.js';
 import { attachSurfaceBridge } from '../native/surface-bridge.js';
 import {
-  applyIncomingRelease,
   checkAppUpdateAction,
   dismissAppUpdateAction,
   installAppUpdateAction
@@ -16,12 +14,12 @@ import {
   revokeAgentAction,
   saveAgentAction
 } from './admin-actions.js';
+import { dispatchOrQueueAlarmReceipt } from './alarm-receipts.js';
 import {
   buildInitialState,
   connectCloudSession,
   disconnectCloudSession,
   fetchCloudSnapshot,
-  handleHelloAckSession,
   stripSensitiveUrlParams
 } from './cloud-session.js';
 import {
@@ -32,7 +30,7 @@ import {
   unbindFeishuAction
 } from './integration-actions.js';
 import {
-  dispatchOrQueueAlarmReceipt,
+  flushOfflineQueue,
   reapplyOfflineOverlay
 } from './offline-flush.js';
 import { dropQueuedItemAction } from './offline-queue.js';
@@ -57,10 +55,8 @@ import {
   toggleTodoAction,
   triggerAgentTodoAction
 } from './store-actions.js';
-import {
-  applySyncFrame,
-  hasScope
-} from './sync-reducer.js';
+import { attachStoreClient } from './store-live-link.js';
+import { hasScope } from './sync-reducer.js';
 
 function detectTimezone() {
   let zone = 'Asia/Shanghai';
@@ -78,50 +74,6 @@ function notifySubscribers(ctx, changedKeys) {
   for (const fn of ctx.listeners) {
     fn(snapshot, changedKeys);
   }
-}
-
-function attachStoreClient(ctx, options) {
-  ctx.client = createCloudClient({
-    fetchImpl: options?.fetchImpl,
-    WebSocketImpl: options?.WebSocketImpl,
-    reconnectBaseMs: options?.reconnectBaseMs,
-    getSession: () => ({
-      baseUrl: ctx.state.baseUrl,
-      namespace: ctx.state.namespace,
-      source: ctx.state.identity?.source || (ctx.isNative ? 'local' : 'web'),
-      lastSeq: ctx.helloCursor ?? ctx.state.lastSeq,
-      signal: ctx.sessionAbort.signal
-    }),
-    onSyncFrame: (frame) => {
-      if (ctx.state.mode !== 'cloud') {
-        return;
-      }
-      if (Array.isArray(ctx.syncBuffer)) {
-        ctx.syncBuffer.push(frame);
-        return;
-      }
-      ctx.state = reapplyOfflineOverlay(applySyncFrame(ctx.state, frame));
-      notifySubscribers(ctx);
-    },
-    onAppUpdate: (release) => {
-      applyIncomingRelease(ctx, release).catch(() => {});
-    },
-    onHelloAck: (ack) => {
-      if (ack?.latest_app) {
-        applyIncomingRelease(ctx, ack.latest_app).catch(() => {});
-      }
-      handleHelloAckSession(ctx, ack).catch((err) => {
-        ctx.lastBootError = err;
-      });
-    },
-    onStatusChange: (ev) => {
-      if (ctx.state.mode === 'cloud' &&
-          ctx.state.connectionStatus !== ev.status) {
-        ctx.state = { ...ctx.state, connectionStatus: ev.status };
-        notifySubscribers(ctx, new Set(['connectionStatus']));
-      }
-    }
-  });
 }
 
 function hasPatchChanges(state, patch) {
@@ -181,6 +133,8 @@ function bindActions(ctx) {
 
 function destroyStoreRuntime(ctx) {
   abortCloudSession(ctx);
+  ctx.syncScheduled = false;
+  ctx.pendingNotifyKeys.clear();
   ctx.unbindPower?.();
   ctx.persistence.dispose();
   ctx.alarmBridge?.destroy();
@@ -315,17 +269,20 @@ export function createAppStore(options) {
     sessionAbort: new AbortController(),
     helloCursor: null,
     syncBuffer: null,
+    pendingNotifyKeys: new Set(),
+    syncScheduled: false,
     pendingHelloTask: null,
     lastBootError: null,
     lastBridgeError: null,
     flushingOffline: false,
     activeFlushSession: null,
     flushChain: Promise.resolve(),
-    notify: () => notifySubscribers(ctx),
+    notify: (keys) => notifySubscribers(ctx, keys),
     getPublicState: () => selectPublicState(ctx),
+    flushOffline: () => flushOfflineQueue(ctx),
     resyncSnapshot: () => resyncCloudSnapshot(ctx)
   };
-  attachStoreClient(ctx, options);
+  attachStoreClient(ctx, options, notifySubscribers);
   ctx.unbindPower = bindRuntimePowerListeners(
     (patch) => ctx.client.setPowerState(patch),
     () => ctx.persistence.flushNow()

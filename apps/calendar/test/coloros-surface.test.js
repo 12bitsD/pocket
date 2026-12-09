@@ -334,8 +334,7 @@ test('launch routes close dialogs and leave settings first', () => {
 
   const mainJs = readProjectFile('../src/main.js');
   const fn = /function openNativeLaunchCard[\s\S]*?\n}/.exec(mainJs)?.[0] || '';
-  assert.ok(fn.includes("querySelector('#form-dialog')"));
-  assert.ok(fn.includes('dialog.close()'));
+  assert.ok(fn.includes('closeFormDialog(app.doc)'));
   assert.ok(fn.includes('mainPages.includes(app.store.getState().page)'));
   assert.ok(fn.includes('navigateToPage(app, target.page'));
 });

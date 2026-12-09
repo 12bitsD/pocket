@@ -15,16 +15,11 @@ export {
   detectNativeAndroid
 } from './native-alarm-mapper.js';
 
-function hasPendingQueuedStatus(state) {
-  const todoQueued = (state.todos || []).some(
-    (t) => isSchedulableMeTodo(t) && t.alarm_status === ALARM_QUEUED
-  );
-  if (todoQueued) {
-    return true;
-  }
-  return (state.masterEvents || []).some(
-    (e) => isAlarmEvent(e) && e.alarm_status === ALARM_QUEUED
-  );
+function sameAlarmInputs(prev, snap) {
+  return Boolean(prev) &&
+    prev.todos === snap.todos &&
+    prev.masterEvents === snap.masterEvents &&
+    prev.todayIso === snap.todayIso;
 }
 
 function lookupAlarmStatus(state, entityType, entityId) {
@@ -170,14 +165,14 @@ async function executeRingingDrain(rt) {
   return events;
 }
 
-async function executeAlarmSync(rt) {
+async function executeAlarmSync(rt, force = false) {
   if (rt.disposed || typeof rt.plugin.syncAlarms !== 'function') {
     return;
   }
   const snap = rt.storeApi.getState();
   const alarms = buildDesiredNativeAlarms(snap, rt.ctx.timezone);
   const nextHash = JSON.stringify(alarms);
-  if (nextHash === rt.lastSpecHash && !hasPendingQueuedStatus(snap)) {
+  if (nextHash === rt.lastSpecHash && !force) {
     return;
   }
   const res = await rt.plugin.syncAlarms({ alarms });
@@ -217,7 +212,8 @@ function createResumeScheduler(rt, enqueue, scheduleSync, onErr) {
       scheduled = false;
       const drain = enqueue(() => executeLaunchActionDrain(rt));
       const perms = enqueue(() => executePermissionRefresh(rt));
-      const events = enqueue(() => executeRingingDrain(rt)).then(scheduleSync);
+      const events = enqueue(() => executeRingingDrain(rt))
+        .then(() => scheduleSync(true));
       const surface = rt.ctx.surfaceBridge?.syncState?.() || null;
       Promise.all([drain, perms, events, surface]).catch(onErr);
     });
@@ -240,14 +236,17 @@ function createBridgeRuntime(ctx, storeApi, plugin, options) {
     rt.chain = rt.chain.then(fn, fn);
     return rt.chain;
   };
-  const scheduleSync = () => {
+  const scheduleSync = (force = false) => {
+    rt.forceSync = rt.forceSync || Boolean(force);
     if (rt.disposed || rt.syncScheduled) {
       return;
     }
     rt.syncScheduled = true;
     queueMicrotask(() => {
       rt.syncScheduled = false;
-      enqueue(() => executeAlarmSync(rt)).catch(onErr);
+      const shouldForce = Boolean(rt.forceSync);
+      rt.forceSync = false;
+      enqueue(() => executeAlarmSync(rt, shouldForce)).catch(onErr);
     });
   };
   return {
@@ -258,6 +257,21 @@ function createBridgeRuntime(ctx, storeApi, plugin, options) {
     drainRingingEvents: () => enqueue(() => executeRingingDrain(rt)),
     drainLaunchAction: () => enqueue(() => executeLaunchActionDrain(rt))
   };
+}
+
+function bindAlarmInputSubscription(storeApi, ctrl) {
+  let prev = null;
+  return storeApi.subscribe((snap) => {
+    if (sameAlarmInputs(prev, snap)) {
+      return;
+    }
+    prev = {
+      todos: snap.todos,
+      masterEvents: snap.masterEvents,
+      todayIso: snap.todayIso
+    };
+    ctrl.scheduleSync();
+  });
 }
 
 export function attachNativeAlarmBridge(ctx, storeApi, options) {
@@ -273,7 +287,7 @@ export function attachNativeAlarmBridge(ctx, storeApi, options) {
     });
   }
   const ctrl = createBridgeRuntime(ctx, storeApi, plugin, options);
-  const unsubStore = storeApi.subscribe(ctrl.scheduleSync);
+  const unsubStore = bindAlarmInputSubscription(storeApi, ctrl);
   const unbindResume = bindResumeListeners(ctrl.scheduleResumePass);
   ctrl.scheduleResumePass();
 
@@ -288,11 +302,11 @@ export function attachNativeAlarmBridge(ctx, storeApi, options) {
       return plugin.openPermissionSettings({ target });
     },
     drainRingingEvents: ctrl.drainRingingEvents,
-    testRing: async (delaySeconds = 0) => {
+    testRing: async () => {
       if (ctrl.rt.disposed || typeof plugin.testRing !== 'function') {
         return null;
       }
-      return plugin.testRing({ delaySeconds });
+      return plugin.testRing();
     },
     destroy: () => {
       ctrl.rt.disposed = true;

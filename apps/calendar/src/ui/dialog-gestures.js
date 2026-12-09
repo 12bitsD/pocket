@@ -1,4 +1,19 @@
+import { closeFormDialog } from './dialogs.js';
 import { SWIPE_MIN_PX, SWIPE_RATIO } from './gesture-constants.js';
+
+function requestGuardedClose(dialog, fallbackDoc) {
+  const doc = dialog.ownerDocument || fallbackDoc;
+  const win = doc?.defaultView || globalThis;
+  if (typeof dialog.dispatchEvent === 'function' &&
+      typeof win.Event === 'function') {
+    const ev = new win.Event('cancel', { cancelable: true });
+    dialog.dispatchEvent(ev);
+    if (ev.defaultPrevented) {
+      return;
+    }
+  }
+  closeFormDialog(doc);
+}
 
 function resetDialogDrag(dialog, springBack) {
   if (!dialog.style) {
@@ -37,17 +52,54 @@ function applyDialogOffset(dialog, dy) {
   }
 }
 
-function createDialogDragController(dialog) {
-  let drag = null;
-  const onStart = (ev) => {
-    const t = ev.touches?.[0];
-    const zone = resolveTouchZone(ev.target);
-    const body = dialog.querySelector?.('.dialog-body');
-    const ok = t && shouldStartDialogDrag(zone, body?.scrollTop || 0);
-    drag = ok ? { x: t.clientX, y: t.clientY, moved: false } : null;
-    if (drag && dialog.style) {
-      dialog.style.transition = 'none';
+function createDragFrameScheduler(dialog, doc) {
+  const win = doc?.defaultView || globalThis;
+  let rafId = null;
+  let pendingDy = 0;
+  return {
+    schedule(dy, isDragging) {
+      pendingDy = dy;
+      if (typeof win.requestAnimationFrame !== 'function') {
+        applyDialogOffset(dialog, pendingDy);
+        return;
+      }
+      if (rafId !== null) {
+        return;
+      }
+      rafId = win.requestAnimationFrame(() => {
+        rafId = null;
+        if (isDragging()) {
+          applyDialogOffset(dialog, pendingDy);
+        }
+      });
+    },
+    cancel() {
+      if (rafId !== null) {
+        win.cancelAnimationFrame?.(rafId);
+      }
+      rafId = null;
     }
+  };
+}
+
+function beginDialogDrag(dialog, ev) {
+  const t = ev.touches?.[0];
+  const scrollTop = dialog.querySelector?.('.dialog-body')?.scrollTop || 0;
+  const ok = t && shouldStartDialogDrag(resolveTouchZone(ev.target), scrollTop);
+  if (!ok) {
+    return null;
+  }
+  if (dialog.style) {
+    dialog.style.transition = 'none';
+  }
+  return { x: t.clientX, y: t.clientY, moved: false };
+}
+
+function createDialogDragController(dialog, doc) {
+  let drag = null;
+  const frames = createDragFrameScheduler(dialog, doc);
+  const onStart = (ev) => {
+    drag = beginDialogDrag(dialog, ev);
   };
   const onMove = (ev) => {
     const t = ev.touches?.[0];
@@ -57,14 +109,11 @@ function createDialogDragController(dialog) {
     const dy = t.clientY - drag.y;
     if (dy > 6 && dy > Math.abs(t.clientX - drag.x)) {
       drag.moved = true;
-      if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => applyDialogOffset(dialog, dy));
-      } else {
-        applyDialogOffset(dialog, dy);
-      }
+      frames.schedule(dy, () => Boolean(drag));
     }
   };
   const onEnd = (ev) => {
+    frames.cancel();
     const t = ev.changedTouches?.[0];
     const cur = drag;
     drag = null;
@@ -76,7 +125,7 @@ function createDialogDragController(dialog) {
     if (dy >= SWIPE_MIN_PX &&
         dy > Math.abs(t.clientX - cur.x) * SWIPE_RATIO) {
       resetDialogDrag(dialog, false);
-      dialog.close?.();
+      requestGuardedClose(dialog, doc);
       return;
     }
     resetDialogDrag(dialog, cur.moved);
@@ -104,11 +153,11 @@ export function bindDialogBackdropAndSwipe(doc) {
   });
   dialog.addEventListener('pointerup', (ev) => {
     if (pressedOutside && isOutsideDialog(ev, dialog)) {
-      dialog.close?.();
+      requestGuardedClose(dialog, doc);
     }
     pressedOutside = false;
   });
-  const ctl = createDialogDragController(dialog);
+  const ctl = createDialogDragController(dialog, doc);
   dialog.addEventListener('touchstart', ctl.onStart, { passive: true });
   dialog.addEventListener('touchmove', ctl.onMove, { passive: true });
   dialog.addEventListener('touchend', ctl.onEnd, { passive: true });

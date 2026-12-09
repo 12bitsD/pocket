@@ -7,6 +7,7 @@ import {
   getSessionStorage,
   restoreQuickCardDraft
 } from './quick-card-draft.js';
+import { flushQuickCardDraftSave } from './quick-card-input.js';
 import { bindQuickCardTimeWheel } from './quick-card-time.js';
 import { buildQuickCardHtml } from './quick-card-view.js';
 
@@ -52,6 +53,7 @@ export function openQuickCard(ui, kind, editId, presetRoute) {
 }
 
 export function closeQuickCard(ui) {
+  flushQuickCardDraftSave(ui);
   const target = ui.quickCardReturnFocus;
   ui.quickCardReturnFocus = null;
   ui.quickCard = null;

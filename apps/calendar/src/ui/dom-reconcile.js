@@ -157,7 +157,14 @@ function reconcileElement(el, nextEl, activeEl) {
   reconcileChildren(el, nextEl, activeEl);
 }
 
-const CHROME_ONLY_KEYS = new Set(['connectionStatus', 'theme']);
+const CHROME_ONLY_KEYS = new Set([
+  'connectionStatus',
+  'reconnectAttempt',
+  'theme',
+  'motionOff',
+  'lastSeq',
+  'installedApp'
+]);
 
 export function isChromeOnlyUpdate(changedKeys, page) {
   if (!changedKeys || changedKeys.size === 0 || page === 'settings') {
@@ -175,13 +182,14 @@ export function replayEnterAnimation(content, anim) {
   if (!anim) {
     return;
   }
-  if (content.classList.contains(anim) && content.getAnimations) {
+  if (content.classList.contains(anim) &&
+      typeof content.getAnimations === 'function') {
     for (const animInst of content.getAnimations()) {
       if (animInst.target && animInst.target !== content) {
         continue;
       }
-      animInst.cancel();
-      animInst.play();
+      animInst.cancel?.();
+      animInst.play?.();
     }
     return;
   }

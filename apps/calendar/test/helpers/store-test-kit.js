@@ -1,5 +1,5 @@
 export function countHero(html) {
-  return (html.match(/class="hero"/g) || []).length;
+  return (html.match(/class="hero(?:\s[^"]*)?"/g) || []).length;
 }
 
 export function makeMemoryStorage() {

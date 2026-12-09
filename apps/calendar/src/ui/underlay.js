@@ -5,7 +5,6 @@ import {
 } from '../domain/date-time.js';
 import {
   isTodoActive,
-  isTodoRetreated,
   normalizeTodoTags,
   summarizeTodos
 } from '../domain/todo-model.js';
@@ -132,7 +131,7 @@ function menuItem(label, attr, kbd = '') {
 function countRetreatedTodos(state, prefs) {
   const tag = prefs?.todoTagFilter;
   return (state.todos || []).filter((t) => (
-    isTodoRetreated(t) &&
+    !isTodoActive(t) &&
     (!tag || normalizeTodoTags(t.tags).includes(tag))
   )).length;
 }

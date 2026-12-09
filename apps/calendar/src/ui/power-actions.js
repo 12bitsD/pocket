@@ -7,8 +7,11 @@ import {
   buildIcsExport,
   findNextFreeSlot
 } from '../domain/schedule-tools.js';
+import { reconcileFragment } from './dom-reconcile.js';
 import { applyQuickCardDuration } from './quick-card-time.js';
 import { renderSearchResultsHtml } from './search-view.js';
+
+const SEARCH_DEBOUNCE_MS = 80;
 
 function downloadTextFile(ui, filename, content, mime) {
   const win = ui.doc.defaultView;
@@ -79,8 +82,22 @@ function handleFindSlot(ui) {
   return `已填入最近空档 ${slot.start}–${slot.end}`;
 }
 
+export function parseSearchGotoTarget(raw) {
+  const text = String(raw || '');
+  const colon = text.indexOf(':');
+  if (colon < 0) {
+    return { kind: '', id: '', dateIso: '' };
+  }
+  const kind = text.slice(0, colon);
+  const rest = text.slice(colon + 1);
+  const match = /^(.*):(\d{4}-\d{2}-\d{2})$/.exec(rest);
+  return match
+    ? { kind, id: match[1], dateIso: match[2] }
+    : { kind, id: rest, dateIso: '' };
+}
+
 function handleSearchGoto(ui, raw) {
-  const [kind, id, dateIso] = String(raw || '').split(':');
+  const { kind, id, dateIso } = parseSearchGotoTarget(raw);
   if (kind === 'event' && dateIso) {
     ui.navigate?.('month');
     ui.store.setViewState({ focusDate: dateIso });
@@ -156,25 +173,60 @@ export function maybeNotifyWebReminder(state, nowMs, sent, notifCtor) {
   }
 }
 
+function renderSearchIntoDom(ui, query) {
+  const box = ui.doc.querySelector('[data-search-results]');
+  if (box && ui.store.getState().page === 'search') {
+    reconcileFragment(box, renderSearchResultsHtml(ui.store.getState(), query));
+  }
+}
+
 export function handleGlobalSearchInput(ui, el) {
   ui.searchQuery = el.value;
-  const box = ui.doc.querySelector('[data-search-results]');
-  if (box) {
-    box.innerHTML = renderSearchResultsHtml(ui.store.getState(), el.value);
+  clearTimeout(ui.searchTimer);
+  if (!el.value.trim()) {
+    renderSearchIntoDom(ui, '');
+    return;
   }
+  ui.searchTimer = setTimeout(() => {
+    renderSearchIntoDom(ui, ui.searchQuery || '');
+  }, SEARCH_DEBOUNCE_MS);
+  ui.searchTimer?.unref?.();
+}
+
+export function selectEventsOnDate(state, iso) {
+  const seen = new Set();
+  const out = [];
+  const pools = [state.todayEvents || [], state.monthEvents || []];
+  for (const pool of pools) {
+    for (const ev of pool) {
+      const key = `${ev.event_id}@${ev.instance_date}`;
+      if (ev.instance_date === iso && !seen.has(key)) {
+        seen.add(key);
+        out.push(ev);
+      }
+    }
+  }
+  return out;
 }
 
 export function findAdjacentEvents(state, item) {
   const iso = item.instance_date || item.event_date;
-  const pool = (state.todayEvents || []).filter(
-    (e) => e.instance_date === iso && e.event_id !== item.event_id
+  const pool = selectEventsOnDate(state, iso).filter(
+    (e) => e.event_id !== item.event_id && !e.all_day
   );
   const start = toMinutes(item.start_hhmm);
-  const before = pool.filter((e) => toMinutes(e.end_hhmm) <= start);
-  const after = pool.filter((e) => toMinutes(e.start_hhmm) >=
-    toMinutes(item.end_hhmm));
-  return {
-    prev: before.sort((a, b) => b.end_hhmm.localeCompare(a.end_hhmm))[0],
-    next: after.sort((a, b) => a.start_hhmm.localeCompare(b.start_hhmm))[0]
-  };
+  const end = toMinutes(item.end_hhmm);
+  let prev = null;
+  let next = null;
+  for (const e of pool) {
+    if (toMinutes(e.end_hhmm) <= start &&
+        (!prev || e.end_hhmm > prev.end_hhmm)) {
+      prev = e;
+    }
+    if (toMinutes(e.start_hhmm) >= end &&
+        (!next || e.start_hhmm < next.start_hhmm)) {
+      next = e;
+    }
+  }
+  return { prev, next };
 }

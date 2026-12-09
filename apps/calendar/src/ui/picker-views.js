@@ -160,7 +160,15 @@ function markWheelOptions(root, targetId, spec) {
 }
 
 function ensureMinuteOption(col, mm) {
-  if (!col || col.querySelector(`[data-pick-min="${mm}"]`)) {
+  if (!col) {
+    return;
+  }
+  for (const stale of col.querySelectorAll('[data-custom-min]')) {
+    if (stale.dataset.pickMin !== mm) {
+      stale.remove();
+    }
+  }
+  if (col.querySelector(`[data-pick-min="${mm}"]`)) {
     return;
   }
   const items = [...col.querySelectorAll('[data-pick-min]')];
@@ -169,6 +177,7 @@ function ensureMinuteOption(col, mm) {
     return;
   }
   btn.dataset.pickMin = mm;
+  btn.dataset.customMin = 'true';
   btn.textContent = mm;
   const next = items.find((el) => el.dataset.pickMin > mm);
   col.insertBefore(btn, next || null);

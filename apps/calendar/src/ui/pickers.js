@@ -135,16 +135,27 @@ export function disposeTimeWheels(root) {
   }
 }
 
-function stepWheelValue(cur, isHour, step) {
-  const minUnit = Math.abs(step) > 1 ? 15 : 5;
-  const unit = isHour ? 60 : minUnit;
-  const base = isHour ? cur.hour * 60 : cur.min;
-  const limit = isHour ? 23 * 60 : 59;
-  const next = Math.max(0, Math.min(limit, base + step * unit));
-  if (isHour) {
-    return `${pad2(Math.floor(next / 60))}:${pad2(cur.min)}`;
+function stepMinuteWheelValue(curMin, step) {
+  if (Math.abs(step) > 1) {
+    return Math.max(0, Math.min(59, curMin + Math.sign(step) * 15));
   }
-  return `${pad2(cur.hour)}:${pad2(next)}`;
+  if (curMin % 5 === 0) {
+    return Math.max(0, Math.min(59, curMin + Math.sign(step) * 5));
+  }
+  const snapped = step > 0
+    ? Math.ceil(curMin / 5) * 5
+    : Math.floor(curMin / 5) * 5;
+  return Math.max(0, Math.min(59, snapped));
+}
+
+function stepWheelValue(cur, isHour, step) {
+  if (!isHour) {
+    return `${pad2(cur.hour)}:${pad2(stepMinuteWheelValue(cur.min, step))}`;
+  }
+  const unit = Math.abs(step) > 1 ? 180 : 60;
+  const raw = cur.hour * 60 + Math.sign(step) * unit;
+  const next = Math.max(0, Math.min(23 * 60, raw));
+  return `${pad2(Math.floor(next / 60))}:${pad2(cur.min)}`;
 }
 
 export function handleTimeWheelKeyDown(root, event, getValue, onChange) {

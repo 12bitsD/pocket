@@ -6,14 +6,34 @@ import {
 } from './mobile-ux.js';
 import { buildMoreMenuHtml, buildMoreMenuSignature } from './underlay.js';
 
-function nextDefaultAlarmHhmm() {
-  const now = new Date();
+function defaultComposerSlot(todayIso, store) {
+  const now = store?.now ? new Date(store.now()) : new Date();
   const mins = now.getHours() * 60 + now.getMinutes();
-  const next = (Math.ceil((mins + 5) / 10) * 10) % 1440;
-  return `${pad2(Math.floor(next / 60))}:${pad2(next % 60)}`;
+  const slot = Math.ceil((mins + 15) / 10) * 10;
+  if (slot >= 1440) {
+    return {
+      time: '07:30',
+      schedule: '明天',
+      date: addDaysIso(todayIso, 1)
+    };
+  }
+  return {
+    time: `${pad2(Math.floor(slot / 60))}:${pad2(slot % 60)}`,
+    schedule: '今天',
+    date: todayIso
+  };
 }
 
 const UI_PREFS_KEY = 'pocket.calendar.ui.v1';
+
+export function getSafeLocalStorage(doc) {
+  try {
+    return doc?.defaultView?.localStorage ||
+      (typeof localStorage !== 'undefined' ? localStorage : null);
+  } catch {
+    return null;
+  }
+}
 
 export function loadUiPrefs(storage) {
   let raw = null;
@@ -40,7 +60,7 @@ export function loadUiPrefs(storage) {
     agentMenuOpen: false,
     todoTagFilter: '',
     openFolds: new Set(
-      Array.isArray(raw?.openFolds) ? raw.openFolds : []
+      Array.isArray(raw?.openFolds) ? raw.openFolds : ['cloud']
     ),
     closedFolds: new Set()
   };
@@ -68,8 +88,7 @@ export function saveUiPrefs(storage, prefs) {
 
 export function buildInitialUiState(doc, store) {
   const initState = store.getState();
-  const storage = doc?.defaultView?.localStorage ||
-    (typeof localStorage !== 'undefined' ? localStorage : null);
+  const storage = getSafeLocalStorage(doc);
   const prefs = loadUiPrefs(storage);
   store.setViewState?.({
     defaultDuration: prefs.defaultDuration,
@@ -97,12 +116,11 @@ export function buildInitialUiState(doc, store) {
     prefs,
     composer: {
       target: '@me',
-      time: nextDefaultAlarmHhmm(),
-      schedule: '今天',
-      date: addDaysIso(initState.todayIso, 1),
+      ...defaultComposerSlot(initState.todayIso, store),
       weeklyDow: 5,
       whenOpen: false,
       expanded: false,
+      timeTouched: false,
       text: ''
     },
     render: null,

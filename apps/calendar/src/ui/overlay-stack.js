@@ -1,11 +1,6 @@
-export function setShellInert(doc, inert) {
-  for (const sel of ['.topbar', '#content']) {
-    const el = doc.querySelector(sel);
-    if (el) {
-      el.inert = inert;
-    }
-  }
-}
+import { closeFormDialog, setShellInert } from './dialogs.js';
+
+export { setShellInert };
 
 function restoreFocus(target, fallback) {
   const el = target && target.isConnected !== false && target.focus
@@ -144,8 +139,9 @@ export function handleBrowserPopState(ui, evState) {
   return false;
 }
 
-function requestFormDialogClose(dialog) {
-  const win = dialog.ownerDocument?.defaultView || globalThis;
+function requestFormDialogClose(dialog, fallbackDoc) {
+  const doc = dialog.ownerDocument || fallbackDoc;
+  const win = doc?.defaultView || globalThis;
   const eventClass = win.Event;
   if (typeof dialog.dispatchEvent === 'function' &&
       typeof eventClass === 'function') {
@@ -155,8 +151,7 @@ function requestFormDialogClose(dialog) {
       return;
     }
   }
-  dialog.close?.();
-  dialog.removeAttribute?.('open');
+  closeFormDialog(doc);
 }
 
 export function handleAppBack(ui, onNavigate) {
@@ -166,7 +161,7 @@ export function handleAppBack(ui, onNavigate) {
   const dialog = ui.doc.querySelector('#form-dialog');
   const isOpen = Boolean(dialog?.open || dialog?.hasAttribute?.('open'));
   if (isOpen) {
-    requestFormDialogClose(dialog);
+    requestFormDialogClose(dialog, ui.doc);
     return true;
   }
   if (closeTopOverlays(ui)) {

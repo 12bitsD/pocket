@@ -47,7 +47,7 @@ test('month view ships split-pane structure for landscape >=768px', () => {
 test('short landscape, large font, and wide phone fallbacks exist', () => {
   assert.match(css, /@media \(min-width: 561px\) and \(max-height: 639px\)/);
   assert.match(css, /@media \(min-width: 400px\) and \(max-width: 560px\)/);
-  assert.match(css, /\.topbar\s*\{[^}]*flex-wrap:\s*wrap/);
+  assert.match(css, /\.topbar\s*\{[^}]*flex-wrap:\s*nowrap/);
   assert.match(css, /\.picker-wheel-col\s*\{[^}]*18%, #000 82%/);
   assert.match(css, /\.top-actions::after/);
 });

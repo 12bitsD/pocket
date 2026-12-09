@@ -117,7 +117,10 @@ function buildTodoRowHtml(item, ctx) {
     ? `<div class="todo-detail-cell">` +
       `${buildItemDetailHtml('todo', item, ctx.state, ctx.ui)}</div>`
     : '';
-  return `<article class="todo-row ${retreated ? 'past' : ''}" ` +
+  const rowCls = [
+    'todo-row', retreated ? 'past' : '', expanded ? 'is-expanded' : ''
+  ].filter(Boolean).join(' ');
+  return `<article class="${rowCls}" ` +
     `data-item-key="todo:${id}">
     ${buildTodoLeftControl(item, lockedBlocked)}
     <button class="todo-body-btn" type="button" aria-expanded="${expanded}"
@@ -245,7 +248,7 @@ export function renderTodoView(state, composerState, uiPrefs, ui) {
   const listSection = state.todos.length > 0
     ? buildGroupedTodoRows(state.todos, ctx)
     : emptyHtml;
-  return `<div class="foreground-stack">
+  return `<div class="foreground-stack todo-stack">
     ${buildAppUpdateBannerHtml(state)}
     ${buildOfflineBannerHtml(state)}
     ${buildComposerHtml(state, composer, uiPrefs)}

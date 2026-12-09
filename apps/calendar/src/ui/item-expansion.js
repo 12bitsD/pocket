@@ -15,11 +15,15 @@ export function parseItemKey(rawKey) {
 
 function scrollExpandedIntoView(ui, id) {
   const { id: baseId } = parseItemKey(`event:${id}`);
-  const panels = ui.doc?.querySelectorAll?.('[data-detail-id]') || [];
-  const detail = [...panels].find(
-    (el) => el.getAttribute('data-detail-id') === baseId
-  );
-  detail?.scrollIntoView?.({ block: 'nearest' });
+  const raf = ui.doc?.defaultView?.requestAnimationFrame ||
+    ((fn) => setTimeout(fn, 0));
+  raf(() => {
+    const panels = ui.doc?.querySelectorAll?.('[data-detail-id]') || [];
+    const detail = [...panels].find(
+      (el) => el.getAttribute('data-detail-id') === baseId
+    );
+    detail?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  });
 }
 
 export function switchPageExpansion(ui, nextPage) {
@@ -49,6 +53,8 @@ export function toggleItemExpansion(ui, kind, id) {
 }
 
 export function openQuickCardScoped(ui, kind, id, scopeOpts) {
+  closeMoreMenu(ui);
+  ui.quickCardReturnFocus = ui.doc?.activeElement || null;
   const card = buildQuickCardModel(ui.store.getState(), kind, id);
   if (scopeOpts.instance_date) {
     card.draft.date = scopeOpts.instance_date;
@@ -56,5 +62,6 @@ export function openQuickCardScoped(ui, kind, id, scopeOpts) {
   card.scope = scopeOpts.scope;
   card.instanceDate = scopeOpts.instance_date;
   ui.quickCard = card;
+  ui.render?.();
   ui.syncQuickCard?.();
 }

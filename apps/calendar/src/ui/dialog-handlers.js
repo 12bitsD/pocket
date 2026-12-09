@@ -1,4 +1,5 @@
 import { updateFormDialogDom } from './dialog-preview.js';
+import { closeFormDialog } from './dialogs.js';
 import { runSafely, toggleSecretInput } from './dom-handlers.js';
 import { handleFeishuDialogSubmit } from './extra-handlers.js';
 import { requestActionConfirm } from './mobile-ux.js';
@@ -6,8 +7,9 @@ import { buildPendingQueueDialogHtml } from './sync-honesty.js';
 
 export { updateFormDialogDom };
 
-function closeFormDialog(ui) {
-  ui.doc.querySelector('#form-dialog')?.close();
+function closeDialogAfterSave(ui) {
+  ui.dialogDirty = false;
+  closeFormDialog(ui.doc);
 }
 
 export function normalizeAgentHandle(raw) {
@@ -16,15 +18,24 @@ export function normalizeAgentHandle(raw) {
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/-{2,}/g, '-');
-  return `@${body}`;
+  return body ? `@${body}` : '';
 }
 
 export function handleDialogInput(ui, event) {
   ui.dialogDirty = true;
   const el = event.target;
-  if (el?.id === 'ag-id' && !el.readOnly) {
-    el.value = normalizeAgentHandle(el.value);
+  if (el?.id !== 'ag-id' || el.readOnly || event.isComposing) {
+    return;
   }
+  const next = normalizeAgentHandle(el.value);
+  if (next === el.value) {
+    return;
+  }
+  const cursor = el.selectionStart ?? next.length;
+  const removed = el.value.length - next.length;
+  el.value = next;
+  const pos = Math.max(0, Math.min(next.length, cursor - removed));
+  el.setSelectionRange?.(pos, pos);
 }
 
 function dropQueuedAndRefreshDialog(ui, entityType, entityId) {
@@ -32,7 +43,7 @@ function dropQueuedAndRefreshDialog(ui, entityType, entityId) {
   const q = ui.store.getState().offlineQueue;
   const remaining = (q?.mutations?.length || 0) + (q?.receipts?.length || 0);
   if (remaining === 0) {
-    closeFormDialog(ui);
+    closeDialogAfterSave(ui);
     return;
   }
   ui.doc.querySelector('#active-form').innerHTML =
@@ -80,12 +91,12 @@ export function handleDialogSubmit(ui, event) {
       credential: fd.get('credential')
     });
     runSafely(ui, call, 'Agent 配置已保存', {
-      onOk: () => closeFormDialog(ui),
+      onOk: () => closeDialogAfterSave(ui),
       trigger: submitBtn
     });
     return;
   }
   if (kind === 'feishu') {
-    handleFeishuDialogSubmit(ui, fd, submitBtn, () => closeFormDialog(ui));
+    handleFeishuDialogSubmit(ui, fd, submitBtn, () => closeDialogAfterSave(ui));
   }
 }
