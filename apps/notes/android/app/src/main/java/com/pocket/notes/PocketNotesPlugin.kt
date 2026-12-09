@@ -1,6 +1,9 @@
 package com.pocket.notes
 
+import android.content.Context
 import android.os.Build
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.view.HapticFeedbackConstants
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
@@ -72,6 +75,38 @@ class PocketNotesPlugin : Plugin() {
             (activity as? MainActivity)?.applySystemBars(dark)
         }
         call.resolve()
+    }
+
+    @PluginMethod
+    fun printDocument(call: PluginCall) {
+        val title = call.getString("title")?.trim().takeUnless { it.isNullOrEmpty() } ?: "Pocket Papers"
+        val landscape = call.getBoolean("landscape") ?: false
+        val act = activity
+        val webView = bridge?.webView
+        if (act == null || webView == null) {
+            call.reject("WebView unavailable")
+            return
+        }
+        act.runOnUiThread {
+            try {
+                val pm = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
+                val adapter = webView.createPrintDocumentAdapter(title)
+                val mediaSize = if (landscape) {
+                    PrintAttributes.MediaSize.ISO_A4.asLandscape()
+                } else {
+                    PrintAttributes.MediaSize.ISO_A4.asPortrait()
+                }
+                val attrs = PrintAttributes.Builder()
+                    .setMediaSize(mediaSize)
+                    .setResolution(PrintAttributes.Resolution("pdf", "pdf", 300, 300))
+                    .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
+                    .build()
+                pm.print(title, adapter, attrs)
+                call.resolve(JSObject().put("status", "started"))
+            } catch (err: Exception) {
+                call.reject(err.message ?: "打印服务不可用", err)
+            }
+        }
     }
 
     @PluginMethod

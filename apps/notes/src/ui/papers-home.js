@@ -48,11 +48,13 @@ function renderTagStrip(facets, activeTag) {
 function renderPaperCard(note, todayIso, viewMode) {
   const nid = escapeHtml(note.note_id);
   const tags = (note.tags || [])
-    .map(
-      (t) =>
-        `<button type="button" class="paper-card-tag" ` +
-        `data-paper-tag="${escapeHtml(t.name)}">#${escapeHtml(t)}</button>`
-    )
+    .map((t) => {
+      const name = typeof t === 'string' ? t : t?.name || '';
+      return name
+        ? `<button type="button" class="paper-card-tag" ` +
+          `data-paper-tag="${escapeHtml(name)}">#${escapeHtml(name)}</button>`
+        : '';
+    })
     .join('');
   const col = escapeHtml(note.collection || '未分组');
   const date = escapeHtml(formatPaperDate(note.updated_at, todayIso));

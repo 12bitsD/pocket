@@ -181,7 +181,7 @@ export function buildQueueEntry(method, params, meta = null) {
   return {
     requestId: uid('req'),
     method,
-    params,
+    params: structuredClone(params),
     meta,
     queuedAt: Date.now()
   };

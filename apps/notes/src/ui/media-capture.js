@@ -1,3 +1,5 @@
+import { encodeCompactImage, readNormalizedImage } from './image-layout.js';
+
 const ALLOWED_IMAGE_MIMES = new Set([
   'image/png',
   'image/jpeg',
@@ -156,7 +158,7 @@ function pickPastedImageFile(ev, store) {
   return imgItem ? imgItem.getAsFile() : null;
 }
 
-export async function insertImageFile(file, store) {
+function isValidImageFile(file, store) {
   if (!file || !ALLOWED_IMAGE_MIMES.has(file.type)) {
     store.flash('请选择 PNG / JPG / WebP / GIF 图片');
     return false;
@@ -165,24 +167,48 @@ export async function insertImageFile(file, store) {
     store.flash('图片超过 4MB 限制，请压缩后再上传');
     return false;
   }
+  return true;
+}
+
+function buildImageBlock(file, dataUrl, info, dpr = 1) {
+  const name = String(file.name || '截图').replace(/\.[a-z0-9]+$/i, '');
+  return {
+    kind: 'media',
+    width: 'outset',
+    text: name,
+    caption: name || '图片',
+    props: {
+      kind: 'image',
+      src: dataUrl,
+      width: info?.width || 0,
+      height: info?.height || 0,
+      dpr
+    }
+  };
+}
+
+export async function insertImageFile(file, store, opts = {}) {
+  if (!isValidImageFile(file, store)) {
+    return false;
+  }
   const targetNoteId = store.activeNote()?.note_id;
   if (!targetNoteId) {
     return false;
   }
-  const dataUrl = await blobToDataUrl(file);
+  const keepRaw = file.type === 'image/gif' && file.size <= 220 * 1024;
+  const info = keepRaw
+    ? null
+    : await readNormalizedImage(file, 1600, true).catch(() => null);
+  const dataUrl = info?.canvas
+    ? encodeCompactImage(info.canvas)
+    : await blobToDataUrl(file);
   if (!dataUrl) {
     return false;
   }
-  const name = String(file.name || '截图').replace(/\.[a-z0-9]+$/i, '');
+  const dpr = opts.fromPaste ? globalThis.devicePixelRatio || 1 : 1;
   store.appendBlockToNote(
     targetNoteId,
-    {
-      kind: 'media',
-      width: 'outset',
-      text: name,
-      caption: `Fig. · ${name}`,
-      props: { kind: 'image', src: dataUrl }
-    },
+    buildImageBlock(file, dataUrl, info, dpr),
     '插入图片'
   );
   store.flash('已插入图片');
@@ -211,6 +237,6 @@ export async function handleImagePaste(ev, store) {
     return false;
   }
   ev.preventDefault();
-  await insertImageFile(file, store);
+  await insertImageFile(file, store, { fromPaste: true });
   return true;
 }

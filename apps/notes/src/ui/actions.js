@@ -1,4 +1,5 @@
 import { exportNoteMarkdown } from '../domain/blocks.js';
+import { printCurrentDocument } from './native-print.js';
 import { localIsoDate, resolveEventWindow } from '../domain/events-view.js';
 import {
   checkNotesAppUpdate,
@@ -204,15 +205,26 @@ const CLICK_HANDLERS = Object.freeze({
   triggerPrint: (_, s) => {
     const note = s.activeNote();
     const prevTitle = document.title;
+    const landscape = s.prefs.pdfTemplate === 'artboard';
+    s.ui.modal = null;
+    s.ui.editingBlockId = null;
+    s.emitUi();
     if (note?.title) {
       document.title = note.title;
     }
-    s.ui.modal = null;
-    s.emitUi();
-    setTimeout(() => {
-      window.print();
-      document.title = prevTitle;
-    }, 60);
+    setTimeout(async () => {
+      try {
+        await new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
+        });
+        await printCurrentDocument({
+          title: note?.title || 'Pocket Papers',
+          landscape
+        });
+      } finally {
+        document.title = prevTitle;
+      }
+    }, 30);
   },
   exportMd: (_, s) => {
     const note = s.activeNote();

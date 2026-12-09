@@ -14,6 +14,7 @@ export class NotesCollabStore extends NotesStoreBase {
     if (!note || !target || !Array.isArray(target.blocks)) {
       return false;
     }
+    this.discardPendingEdits();
     note.blocks = structuredClone(target.blocks);
     const msg = `回滚至 ${commitId.slice(0, 10)}`;
     this.commitNote(note.note_id, msg);
@@ -31,6 +32,7 @@ export class NotesCollabStore extends NotesStoreBase {
     if (!merged) {
       return false;
     }
+    this.discardPendingEdits();
     this.commitNote(
       merged.note.note_id,
       `采纳提案: ${merged.prop.message}`,

@@ -4,8 +4,10 @@ import '../../../packages/design-system/notes-themes.css';
 import './styles/notes.css';
 import './styles/papers.css';
 import './styles/tactile.css';
+import './styles/katex-woff2.css';
 
 import { THEME_LIST, escapeHtml } from './domain/blocks.js';
+import { mathEngine } from './domain/math-engine.js';
 import {
   bindMobileRuntime,
   renderUpdateBanner,
@@ -14,13 +16,17 @@ import {
 import { CloudSyncCoordinator } from './state/cloud-sync.js';
 import { NotesStore } from './state/store.js';
 import { bindCanvasHeightListener } from './ui/canvas-html.js';
+import { applyCjkSpacing, supportsNativeAutospace } from './ui/cjk-spacing.js';
 import {
   collectBlockCommentsMeta,
   renderArticle,
   renderBlockRow,
   renderQuickRecordBar
 } from './ui/editor.js';
-import { reconcileBlockRows } from './ui/reconcile-blocks.js';
+import {
+  reconcileBlockRows,
+  stampMountedRows
+} from './ui/reconcile-blocks.js';
 import { autoResizeTextarea } from './ui/editor-controller.js';
 import { ICONS } from './ui/icons.js';
 import {
@@ -30,7 +36,9 @@ import {
 } from './ui/panels.js';
 import { renderPapersHome } from './ui/papers-home.js';
 import { bindShellEvents } from './ui/shell-events.js';
+import { normalizeMathRhythm } from './ui/math-rhythm.js';
 import { bindTactileFeedback } from './ui/tactile.js';
+import { applyQuoteHighlights } from './ui/text-highlight.js';
 
 const ACTIVE_CLS = ' is-active';
 
@@ -46,12 +54,15 @@ function applyBodyPrefs(prefs, note) {
   document.title = note?.title
     ? `${note.title} · Pocket Papers`
     : 'Pocket Papers';
-  const themeEntry = THEME_LIST.find((t) => t.id === prefs.theme);
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta && themeEntry) {
-    meta.setAttribute('content', themeEntry.swatch);
+  if (b.dataset.syncedTheme !== prefs.theme) {
+    b.dataset.syncedTheme = prefs.theme;
+    const themeEntry = THEME_LIST.find((t) => t.id === prefs.theme);
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta && themeEntry) {
+      meta.setAttribute('content', themeEntry.swatch);
+    }
+    syncNativeSystemBars(prefs.theme);
   }
-  syncNativeSystemBars(prefs.theme);
 }
 
 function renderSidebarRows(store, active) {
@@ -136,22 +147,24 @@ function restoreFocusAfterRender(root, store) {
   if (restoreCaret(root, store)) {
     return;
   }
-  if (store.ui.editingBlockId) {
-    const ta = root.querySelector('[data-edit-block]');
-    if (ta && document.activeElement !== ta) {
-      ta.focus();
-      ta.setSelectionRange(ta.value.length, ta.value.length);
-      autoResizeTextarea(ta);
-    }
+  if (store.ui.modal === 'search') {
+    focusInputEnd(root.querySelector('#global-search-input'));
     return;
   }
-  const focusId = store.ui.modal === 'search' ? '#global-search-input' : null;
-  if (focusId) {
-    const inp = root.querySelector(focusId);
-    if (inp && document.activeElement !== inp) {
-      inp.focus();
-      inp.setSelectionRange(inp.value.length, inp.value.length);
-    }
+  if (store.ui.modal || store.ui.drawer || !store.ui.editingBlockId) {
+    return;
+  }
+  focusInputEnd(root.querySelector('[data-edit-block]'));
+}
+
+function focusInputEnd(el) {
+  if (!el || document.activeElement === el) {
+    return;
+  }
+  el.focus();
+  el.setSelectionRange(el.value.length, el.value.length);
+  if (el.dataset?.editBlock) {
+    autoResizeTextarea(el);
   }
 }
 
@@ -231,9 +244,15 @@ function editorChromeSig(store) {
   return JSON.stringify({
     raw: [...(store.ui.rawBlockIds || [])],
     full: store.ui.fullscreenBlockId || '',
-    comments: (store.state.comments || []).length,
-    events: (store.state.calendarEvents || []).length,
-    proposals: (store.state.proposals || []).length
+    comments: (store.state.comments || [])
+      .map((c) => `${c.comment_id}:${c.status}:${c.quote_exact || ''}`)
+      .join(','),
+    events: (store.state.calendarEvents || [])
+      .map((e) => `${e.event_id}:${e.title}:${e.start_hhmm}:${e.status}`)
+      .join(','),
+    proposals: (store.state.proposals || []).length,
+    recording: store.ui.isRecording ? 1 : 0,
+    cloud: store.cloud.status || ''
   });
 }
 
@@ -241,9 +260,12 @@ function editorStateStamp(store, note) {
   const overlay = store.ui.modal || store.ui.drawer ? '1' : '0';
   return JSON.stringify([
     note?.note_id || '',
+    note?.write_policy || '',
+    store.ui.sidebarOpen ? '1' : '0',
     store.ui.tagEditNoteId || '',
     editorChromeSig(store),
-    overlay
+    overlay,
+    mathEngine.katex ? 'katex' : 'fallback'
   ]);
 }
 
@@ -268,10 +290,43 @@ function tryFastEditorRender(root, store, note) {
     blocksEl,
     note.blocks || [],
     (blk) => renderBlockRow(blk, meta, store, locked),
-    store.ui.editingBlockId
+    {
+      editingId: store.ui.editingBlockId,
+      decorateRow: (row, blk) => {
+        if (document.body.dataset.nativeAutospace === 'off') {
+          applyCjkSpacing(row);
+        }
+        applyQuoteHighlights(row, meta.quotes.get(blk.id));
+      }
+    }
   );
+  normalizeMathRhythm(root);
   restoreFocusAfterRender(root, store);
   return true;
+}
+
+function decorateMountedBlocks(root, note, comments, store) {
+  if (!note) {
+    return;
+  }
+  const container = root.querySelector('.note-blocks');
+  if (container) {
+    stampMountedRows(container, note.blocks || [], store.ui.editingBlockId);
+  }
+  const rows = root.querySelectorAll('.note-blocks [data-block-wrap]');
+  if (document.body.dataset.nativeAutospace === 'off') {
+    for (const row of rows) {
+      applyCjkSpacing(row);
+    }
+  }
+  const meta = collectBlockCommentsMeta(note.note_id, comments);
+  for (const row of rows) {
+    const quotes = meta.quotes.get(row.dataset.blockWrap);
+    if (quotes?.length) {
+      applyQuoteHighlights(row, quotes);
+    }
+  }
+  normalizeMathRhythm(root);
 }
 
 function renderShellHtml(store, note, inEditor) {
@@ -306,6 +361,7 @@ function renderApp(root, store) {
   root.dataset.screen = nextScreen;
   root.dataset.editorStamp = editorStateStamp(store, note);
   root.innerHTML = renderShellHtml(store, note, inEditor);
+  decorateMountedBlocks(root, note, store.state.comments, store);
   if (liveCaret) {
     store.ui.caretTarget = liveCaret;
   }
@@ -348,6 +404,9 @@ function mount() {
     return;
   }
   const store = new NotesStore();
+  document.body.dataset.nativeAutospace = supportsNativeAutospace(document)
+    ? 'on'
+    : 'off';
   if (store.state.space === 'doc') {
     store.ui.view = 'home';
   } else {
@@ -361,6 +420,11 @@ function mount() {
   bindShellEvents(root, store, coordinator.reconnect);
   bindTactileFeedback(root, store);
   renderApp(root, store);
+  const unsubscribeMath = mathEngine.subscribe(() => {
+    unsubscribeMath();
+    store.emitUi();
+  });
+  mathEngine.warmup();
   coordinator.start();
 }
 

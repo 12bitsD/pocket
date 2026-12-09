@@ -3,6 +3,7 @@ import {
   escapeHtml,
   renderInlineMarkdown
 } from '../domain/blocks.js';
+import { diffInlineText } from '../domain/text-diff.js';
 import { ICONS } from './icons.js';
 import { renderModal, renderSearchResults } from './modals.js';
 
@@ -137,15 +138,32 @@ function blockSummaryText(blk) {
   return escapeHtml(blk?.summary || blk?.text || blk?.props?.title || '');
 }
 
+const PROSE_DIFF_KINDS = new Set([
+  'paragraph', 'heading', 'quote', 'callout', 'entry_stamp', 'list'
+]);
+
+function renderModifiedBody(d) {
+  const kind = d.after?.kind || d.before?.kind || 'paragraph';
+  const beforeText = d.before?.text ?? '';
+  const afterText = d.after?.text ?? '';
+  if (PROSE_DIFF_KINDS.has(kind) && beforeText !== afterText) {
+    return renderWordSpans(diffInlineText(beforeText, afterText));
+  }
+  if (beforeText === afterText && d.before?.width !== d.after?.width) {
+    return `画幅：${escapeHtml(d.before?.width || 'body')} → ${escapeHtml(d.after?.width || 'body')}`;
+  }
+  return (
+    `<div class="diff-del">${blockSummaryText(d.before)}</div>` +
+    `<div class="diff-add">${blockSummaryText(d.after)}</div>`
+  );
+}
+
 function renderDiffBody(d) {
+  if (d.op === 'modified' && d.before && d.after) {
+    return renderModifiedBody(d);
+  }
   if (Array.isArray(d.spans) && d.spans.length > 0) {
     return renderWordSpans(d.spans);
-  }
-  if (d.op === 'modified' && d.before && d.after) {
-    return (
-      `<div class="diff-del">${blockSummaryText(d.before)}</div>` +
-      `<div class="diff-add">${blockSummaryText(d.after)}</div>`
-    );
   }
   if (d.op === 'moved') {
     return `位置 #${Number(d.from_index) + 1} → #${Number(d.to_index) + 1}`;

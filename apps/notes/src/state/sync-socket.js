@@ -59,8 +59,23 @@ export class NotesSyncSocket {
     this.connect();
   }
 
+  scheduleReconnect() {
+    if (this.retryTimer || this.disposed || this.suspended) {
+      return;
+    }
+    const jitter = Math.round(this.backoffMs * (0.75 + Math.random() * 0.5));
+    this.backoffMs = Math.min(30000, this.backoffMs * 2);
+    this.retryTimer = globalThis.setTimeout(() => {
+      this.retryTimer = null;
+      this.connect();
+    }, jitter);
+  }
+
   connect() {
     const offline = globalThis.navigator?.onLine === false;
+    if (offline) {
+      this.suspended = true;
+    }
     if (this.disposed || this.suspended || offline) {
       return;
     }
@@ -68,7 +83,13 @@ export class NotesSyncSocket {
       return;
     }
     const url = buildWsUrl(this.client.baseUrl, this.client.namespace);
-    const ws = new globalThis.WebSocket(url);
+    let ws = null;
+    try {
+      ws = new globalThis.WebSocket(url);
+    } catch {
+      this.scheduleReconnect();
+      return;
+    }
     this.ws = ws;
     ws.addEventListener('open', () => this.handleOpen(ws));
     ws.addEventListener('message', (ev) => this.handleMessage(ev));
@@ -156,11 +177,10 @@ export class NotesSyncSocket {
       return;
     }
     if (globalThis.navigator?.onLine === false) {
+      this.suspended = true;
       return;
     }
-    const jitter = Math.round(this.backoffMs * (0.75 + Math.random() * 0.5));
-    this.backoffMs = Math.min(30000, this.backoffMs * 2);
-    this.retryTimer = globalThis.setTimeout(() => this.connect(), jitter);
+    this.scheduleReconnect();
   }
 
   dispose() {

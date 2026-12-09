@@ -96,7 +96,7 @@ function buildRecordBlocks(today) {
       id: 'blk_r4',
       kind: 'html_canvas',
       width: 'wide',
-      caption: 'Fig. 1 · @work-agent 18:00 定时交付简报',
+      caption: '@work-agent 18:00 定时交付简报',
       summary: '深度工作 4.5h，日程 3/3 完成，同步 P99 延迟 32ms。',
       content: buildBriefHtml(today),
       props: { title: '今日交付简报', isolated_theme: false }
@@ -129,7 +129,7 @@ function buildPaperProseBlocks() {
       text:
         'T_{read} = \\sum_{i=1}^{n} \\frac{L_i}{v_i} + ' +
         '\\lambda \\cdot \\Delta_{context}',
-      caption: 'Eq. 1 · 渐进式分级读取对 Agent 上下文成本的收敛模型',
+      caption: '渐进式分级读取对 Agent 上下文成本的收敛模型',
       props: {}
     }
   ];
@@ -148,7 +148,7 @@ function buildPaperCanvasBlocks() {
       id: 'blk_p5',
       kind: 'diagram',
       width: 'outset',
-      caption: 'Fig. 2 · 基于 Mermaid 纸墨主题的实时矢量渲染',
+      caption: '基于 Mermaid 纸墨主题的实时矢量渲染',
       summary: 'Record -> Cloud Git Engine -> Docs Library',
       content:
         'graph LR\nRecord[日常] -->|定时提炼| Agent[@work-agent]\n' +
@@ -159,7 +159,7 @@ function buildPaperCanvasBlocks() {
       id: 'blk_p6',
       kind: 'html_canvas',
       width: 'wide',
-      caption: 'Fig. 3 · HTML 画板（点「放大」进入看图模式，支持拖拽平移、滚轮/双指缩放与双击放大）',
+      caption: 'HTML 画板（点「放大」进入看图模式，支持拖拽平移、滚轮/双指缩放与双击放大）',
       summary: 'Pocket Calendar、Pocket Cloud、Pocket Papers 与 Agent 拓扑',
       content: buildTopologyHtml(),
       props: { title: '系统协作画板', isolated_theme: false }

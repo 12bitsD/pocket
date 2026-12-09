@@ -4,16 +4,12 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import androidx.activity.OnBackPressedCallback
 import androidx.core.view.WindowCompat
 import com.getcapacitor.BridgeActivity
 
 class MainActivity : BridgeActivity() {
-    private val uiHandler = Handler(Looper.getMainLooper())
-
     private val backCallback = object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
             val webView = bridge?.webView
@@ -21,21 +17,9 @@ class MainActivity : BridgeActivity() {
                 dispatchSystemBack()
                 return
             }
-            var settled = false
-            val fallback = Runnable {
-                if (!settled) {
-                    settled = true
-                    dispatchSystemBack()
-                }
-            }
-            uiHandler.postDelayed(fallback, BACK_EVAL_TIMEOUT_MS)
             webView.evaluateJavascript(JS_HANDLE_BACK) { rawResult ->
-                if (!settled) {
-                    settled = true
-                    uiHandler.removeCallbacks(fallback)
-                    if (rawResult != "\"1\"") {
-                        dispatchSystemBack()
-                    }
+                if (rawResult != "\"1\"") {
+                    dispatchSystemBack()
                 }
             }
         }
@@ -94,7 +78,6 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onDestroy() {
-        uiHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
@@ -110,7 +93,6 @@ class MainActivity : BridgeActivity() {
     }
 
     companion object {
-        private const val BACK_EVAL_TIMEOUT_MS = 600L
         private const val JS_HANDLE_BACK =
             "(typeof window.__pocketNotesHandleBack==='function'&&" +
                 "window.__pocketNotesHandleBack())?'1':'0'"

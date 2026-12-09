@@ -3,7 +3,8 @@ import { matchMarkdownShortcut } from '../domain/commands.js';
 import {
   autoResizeTextarea,
   focusBlockAt,
-  insertParagraphAfter
+  insertParagraphAfter,
+  isCaretAtVisualEdge
 } from './block-caret.js';
 import { splitListBlock } from './list-editing.js';
 import { pasteProseBlocks } from './paste-blocks.js';
@@ -32,7 +33,9 @@ function blockRaw(blk) {
 function saveBlockQuiet(store, noteId, bid, rawText) {
   const note = store.noteById(noteId);
   const { blk } = findBlock(note, bid);
-  if (blk && blockRaw(blk) !== rawText) {
+  const staged = store.hasStagedBlock?.(bid);
+  const dirty = staged || (blk && blockRaw(blk) !== rawText);
+  if (blk && dirty) {
     const key = blk.kind === 'diagram' ? 'content' : 'text';
     store.saveBlockQuiet(noteId, bid, { [key]: rawText });
   }
@@ -118,15 +121,15 @@ function handleBackspaceAtStart(store, ta, noteId) {
 
 function moveCaretVertically(store, ta, noteId, dir) {
   const note = store.noteById(noteId);
-  const { blocks, idx } = findBlock(note, ta.dataset.editBlock);
+  const { blocks, idx, blk } = findBlock(note, ta.dataset.editBlock);
   const target = blocks[idx + dir];
-  if (!target || !TEXTUAL_KINDS.has(target.kind)) {
+  if (!blk || !target || !TEXTUAL_KINDS.has(target.kind)) {
     return;
   }
   const offset = dir < 0 ? blockRaw(target).length : 0;
-  const bid = ta.dataset.editBlock;
-  const key = blocks[idx]?.kind === 'diagram' ? 'content' : 'text';
-  store.updateBlockByNote(noteId, bid, { [key]: ta.value }, '编辑正文');
+  if (blockRaw(blk) !== ta.value) {
+    saveBlockQuiet(store, noteId, blk.id, ta.value);
+  }
   focusBlockAt(store, target.id, offset);
 }
 
@@ -136,12 +139,22 @@ export class EditorTypingController {
     this.popover = popover;
     this.composing = false;
     this.saveTimer = null;
+    this.pendingBlockId = null;
+    this.lastCompositionEnd = 0;
   }
 
-  flushPending() {
+  justFinishedComposition() {
+    return Date.now() - this.lastCompositionEnd < 80;
+  }
+
+  flushPending(blockId = null) {
+    if (blockId && this.pendingBlockId && this.pendingBlockId !== blockId) {
+      return;
+    }
     if (this.saveTimer) {
       globalThis.clearTimeout(this.saveTimer);
       this.saveTimer = null;
+      this.pendingBlockId = null;
     }
   }
 
@@ -174,12 +187,23 @@ export class EditorTypingController {
     const noteId = ta.dataset.editNote;
     const bid = ta.dataset.editBlock;
     const val = ta.value;
+    this.pendingBlockId = bid;
     this.saveTimer = globalThis.setTimeout(() => {
       this.saveTimer = null;
-      if (this.store.ui.editingBlockId === bid) {
+      this.pendingBlockId = null;
+      if (!this.composing) {
         saveBlockQuiet(this.store, noteId, bid, val);
       }
     }, 700);
+  }
+
+  flushActive(ta) {
+    this.flushPending();
+    if (ta?.dataset?.editBlock && ta.value !== undefined) {
+      saveBlockQuiet(
+        this.store, ta.dataset.editNote, ta.dataset.editBlock, ta.value
+      );
+    }
   }
 
   tryShortcut(ta, blk, noteId, bid) {
@@ -205,14 +229,18 @@ export class EditorTypingController {
       return;
     }
     this.composing = false;
+    if (ev?.type === 'compositionend') {
+      this.lastCompositionEnd = Date.now();
+    }
     const noteId = ta.dataset.editNote;
     const bid = ta.dataset.editBlock;
     const { blk } = findBlock(this.store.noteById(noteId), bid);
     this.store.stageBlockText(noteId, bid, ta.value);
-    if (this.tryShortcut(ta, blk, noteId, bid)) {
+    const canTransform = ev?.type !== 'compositionend';
+    if (canTransform && this.tryShortcut(ta, blk, noteId, bid)) {
       return;
     }
-    this.popover.sync(ta);
+    this.popover?.sync(ta);
     this.scheduleSave(ta);
   }
 
@@ -221,6 +249,10 @@ export class EditorTypingController {
       ev.key === 'Enter' && !ev.shiftKey && !ev.metaKey && !ev.ctrlKey;
     if (!plainEnter) {
       return false;
+    }
+    if (this.justFinishedComposition()) {
+      ev.preventDefault();
+      return true;
     }
     if (!PROSE_KINDS.has(ctx.blk.kind) && ctx.blk.kind !== 'list') {
       return false;
@@ -232,7 +264,7 @@ export class EditorTypingController {
   }
 
   handleSpecialKeys(ev, ta, noteId, blk) {
-    const ctx = { store: this.store, ta, noteId, blk };
+    const ctx = { store: this.store, typing: this, ta, noteId, blk };
     if (this.trySplitOnEnter(ev, ctx)) {
       return;
     }
@@ -250,11 +282,8 @@ export class EditorTypingController {
     if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') {
       return;
     }
-    const before = ta.value.slice(0, ta.selectionStart);
-    const after = ta.value.slice(ta.selectionStart);
     const isUp = ev.key === 'ArrowUp';
-    const atEdge = isUp ? !before.includes('\n') : !after.includes('\n');
-    if (atEdge) {
+    if (isCaretAtVisualEdge(ta, isUp)) {
       ev.preventDefault();
       moveCaretVertically(this.store, ta, noteId, isUp ? -1 : 1);
     }

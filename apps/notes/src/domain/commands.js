@@ -38,7 +38,9 @@ export function matchMarkdownShortcut(raw) {
 }
 
 export function detectTrigger({ text, caret }) {
-  const pos = Number.isInteger(caret) ? caret : String(text || '').length;
+  const len = String(text || '').length;
+  const rawPos = Number.isInteger(caret) ? caret : len;
+  const pos = Math.max(0, Math.min(rawPos, len));
   const before = String(text || '').slice(0, pos);
   const m = /(?:^|[\s\u3000])([/@])([\w\u4e00-\u9fa5-]{0,20})$/.exec(before);
   if (!m) {
@@ -91,7 +93,7 @@ const COMMAND_BLOCK_BUILDERS = Object.freeze({
     kind: 'diagram',
     width: 'outset',
     content: 'graph LR\nA[问题] --> B[方法] --> C[结论]',
-    caption: 'Fig. · Mermaid 图表'
+    caption: 'Mermaid 图表'
   }),
   html_canvas: () => ({
     kind: 'html_canvas',
@@ -144,7 +146,7 @@ function buildAgentMentions() {
 }
 
 function buildMentionItems({ events = [], notes = [], activeNoteId }) {
-  const eventItems = events.slice(0, 5).map((ev) => ({
+  const eventItems = events.map((ev) => ({
     id: `evt:${ev.event_id}`,
     group: '关联日程',
     label: ev.title || '未命名日程',
@@ -153,7 +155,6 @@ function buildMentionItems({ events = [], notes = [], activeNoteId }) {
   }));
   const paperItems = notes
     .filter((n) => n.kind === 'doc' && n.note_id !== activeNoteId)
-    .slice(0, 5)
     .map((n) => ({
       id: `note:${n.note_id}`,
       group: '引用 Paper',
@@ -164,15 +165,25 @@ function buildMentionItems({ events = [], notes = [], activeNoteId }) {
   return [...eventItems, ...buildAgentMentions(), ...paperItems];
 }
 
+function capMentionGroups(items) {
+  const counts = new Map();
+  return items.filter((it) => {
+    const seen = counts.get(it.group) || 0;
+    counts.set(it.group, seen + 1);
+    return seen < 5;
+  });
+}
+
 export function filterMentionItems(query, ctx) {
   const q = String(query || '').trim().toLowerCase();
   const all = buildMentionItems(ctx || {});
   if (!q) {
-    return all;
+    return capMentionGroups(all);
   }
-  return all.filter(
+  const hits = all.filter(
     (it) =>
       it.label.toLowerCase().includes(q) ||
       String(it.hint || '').toLowerCase().includes(q)
   );
+  return capMentionGroups(hits);
 }

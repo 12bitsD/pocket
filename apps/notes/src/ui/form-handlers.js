@@ -25,6 +25,7 @@ export function submitQuickRecord(root, store) {
   }
 }
 
+
 function submitNewComment(form, store) {
   const body = new FormData(form).get('body');
   const note = store.activeNote();
@@ -55,20 +56,30 @@ export async function handleFormSubmit(form, root, store, reconnectWs) {
   }
 }
 
-export function commitEditedBlock(editNoteId, editId, val, store) {
+function persistBlockValue(store, editNoteId, editId, val) {
   const note = store.noteById(editNoteId) || store.activeNote();
   const blk = (note?.blocks || []).find((b) => b.id === editId);
-  store.ui.editingBlockId = null;
-  if (note && blk) {
-    const key = blk.kind === 'diagram' ? 'content' : 'text';
-    if ((blk[key] || '') !== val) {
-      store.updateBlockByNote(
-        note.note_id, editId, { [key]: val }, '编辑正文块'
-      );
-      return;
-    }
+  if (!note || !blk) {
+    return false;
   }
-  store.emitUi();
+  const key = blk.kind === 'diagram' ? 'content' : 'text';
+  if ((blk[key] || '') === val && !store.hasStagedBlock?.(editId)) {
+    return false;
+  }
+  store.updateBlockByNote(
+    note.note_id, editId, { [key]: val }, '编辑正文块'
+  );
+  return true;
+}
+
+export function commitEditedBlock(editNoteId, editId, val, store) {
+  const wasEditing = store.ui.editingBlockId === editId;
+  if (wasEditing) {
+    store.ui.editingBlockId = null;
+  }
+  if (!persistBlockValue(store, editNoteId, editId, val) && wasEditing) {
+    store.emitUi();
+  }
 }
 
 function flushTagInput(target, store) {
@@ -112,17 +123,18 @@ function flushCanvasSource(target, store) {
 }
 
 function flushTextarea(target, store, typing) {
-  if (!target.isConnected) {
+  if (!target.isConnected || target.dataset?.composing === '1') {
     return;
   }
   const val = target.value;
   const editId = target.dataset.editBlock;
   const editNote = target.dataset.editNote || store.activeNote()?.note_id;
   setTimeout(() => {
-    if (store.ui.editingBlockId === editId) {
-      typing?.flushPending();
-      commitEditedBlock(editNote, editId, val, store);
+    if (globalThis.document?.activeElement === target) {
+      return;
     }
+    typing?.flushPending(editId);
+    commitEditedBlock(editNote, editId, val, store);
   }, 0);
 }
 

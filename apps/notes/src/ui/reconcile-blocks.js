@@ -1,3 +1,4 @@
+import { blockWidth } from '../domain/blocks.js';
 import { autoResizeTextarea } from './block-caret.js';
 
 function buildRowElement(html) {
@@ -8,7 +9,7 @@ function buildRowElement(html) {
 
 function syncActiveTextarea(row, blk) {
   const ta = row.querySelector('.typora-input');
-  if (!ta) {
+  if (!ta || ta.dataset.composing === '1') {
     return;
   }
   const raw = blk.kind === 'diagram' ? blk.content || '' : blk.text || '';
@@ -17,14 +18,22 @@ function syncActiveTextarea(row, blk) {
     ta.value = raw;
     ta.setSelectionRange(pos, pos);
   }
-  ta.className = `typora-input is-${blk.kind}`;
+  const level = blk.props?.level || 1;
+  const lvl = blk.kind === 'heading' ? ` is-h${level}` : '';
+  ta.className = `typora-input is-${blk.kind}${lvl}`;
+  row.dataset.kind = blk.kind;
+  row.dataset.width = blockWidth(blk);
+  if (blk.kind === 'heading') {
+    row.dataset.level = String(level);
+  }
   autoResizeTextarea(ta);
 }
 
-function blockSig(blk, editingId) {
+export function blockSig(blk, editingId) {
   const edit = blk.id === editingId;
   const props = JSON.stringify(blk.props || null);
-  return `${blk.id}:${blk.kind}:${edit}:${props}:${blk.text || ''}:${blk.content || ''}`;
+  const meta = `${blk.width || ''}:${blk.caption || ''}:${blk.summary || ''}`;
+  return `${blk.id}:${blk.kind}:${edit}:${props}:${meta}:${blk.text || ''}:${blk.content || ''}`;
 }
 
 function syncOneRow(row, blk, renderRow, editingId) {
@@ -57,24 +66,54 @@ function indexBlockRows(container) {
   return map;
 }
 
-export function reconcileBlockRows(container, blocks, renderRow, editingId) {
-  const existing = indexBlockRows(container);
-  const seen = new Set();
-  let cursor = container.firstElementChild;
-  for (const blk of blocks) {
-    seen.add(blk.id);
-    const prev = existing.get(blk.id) || null;
-    if (prev && prev === cursor) {
-      cursor = cursor.nextElementSibling;
-    }
-    let row = prev || buildRowElement(renderRow(blk));
-    row = syncOneRow(row, blk, renderRow, editingId);
-    if (row !== cursor) {
-      container.insertBefore(row, cursor || null);
+function placeBlockRow(container, blk, state, opts) {
+  state.seen.add(blk.id);
+  const prev = state.existing.get(blk.id) || null;
+  const inPlace = Boolean(prev && prev === state.cursor);
+  if (inPlace) {
+    state.cursor = state.cursor.nextElementSibling;
+  }
+  const row = syncOneRow(
+    prev || buildRowElement(opts.renderRow(blk)),
+    blk,
+    opts.renderRow,
+    opts.editingId
+  );
+  if (!prev || row !== prev) {
+    opts.decorateRow?.(row, blk);
+  }
+  if (!inPlace) {
+    container.insertBefore(row, state.cursor || null);
+  }
+}
+
+export function stampMountedRows(container, blocks, editingId = null) {
+  const rows = indexBlockRows(container);
+  for (const blk of blocks || []) {
+    const row = rows.get(blk.id);
+    if (row) {
+      row._sig = blockSig(blk, editingId);
     }
   }
-  for (const [bid, el] of existing.entries()) {
-    if (!seen.has(bid)) {
+}
+
+export function reconcileBlockRows(container, blocks, renderRow, opts = {}) {
+  const state = {
+    existing: indexBlockRows(container),
+    seen: new Set(),
+    cursor: container.firstElementChild
+  };
+  const cfg = opts || {};
+  const ctx = {
+    renderRow,
+    editingId: cfg.editingId ?? null,
+    decorateRow: cfg.decorateRow
+  };
+  for (const blk of blocks) {
+    placeBlockRow(container, blk, state, ctx);
+  }
+  for (const [bid, el] of state.existing.entries()) {
+    if (!state.seen.has(bid)) {
       el.remove();
     }
   }

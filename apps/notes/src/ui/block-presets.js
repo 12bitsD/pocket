@@ -90,6 +90,7 @@ const CANVAS_HANDLERS = Object.freeze({
     });
     const name = `${safeFileSlug(blk.props?.title, bid)}.html`;
     downloadText(name, html, 'text/html');
+
   }
 });
 

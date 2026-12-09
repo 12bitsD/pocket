@@ -9,10 +9,11 @@ const ARROW_SPLIT_RE = /\s*(?:-->|==>|-\.->|---)\s*/;
 const LABELLED_ARROW_RE =
   /^(.+?)\s*--\s*([^->]+?)\s*(?:-->|==>|-\.->)\s*(.+)$/;
 const NODE_SPEC_RE = new RegExp(
-  '^(?:\\|([^|]+)\\|\\s*)?([A-Za-z0-9_-]+)' +
+  '^(?:\\|([^|]+)\\|\\s*)?([\\p{L}\\p{N}_-]+)' +
     '(?:\\(\\(\\s*([^)]+?)\\s*\\)\\)|\\(\\[\\s*([^\\]]+?)\\s*\\]\\)|' +
     '\\[\\(\\s*([^)]+?)\\s*\\)\\]|\\{\\s*([^}]+?)\\s*\\}|' +
-    '\\(\\s*([^)]+?)\\s*\\)|\\[\\s*([^\\]]+?)\\s*\\])?$'
+    '\\(\\s*([^)]+?)\\s*\\)|\\[\\s*([^\\]]+?)\\s*\\])?$',
+  'u'
 );
 
 function hashMarkerId(text) {
@@ -128,20 +129,33 @@ function drawEdgeLabel(mx, my, label) {
   );
 }
 
+function edgeEndpoints(a, b, isVert) {
+  return {
+    x1: isVert ? a.x + a.nw / 2 : a.x + a.nw,
+    y1: isVert ? a.y + a.nh : a.y + a.nh / 2,
+    x2: isVert ? b.x + b.nw / 2 : b.x,
+    y2: isVert ? b.y : b.y + b.nh / 2
+  };
+}
+
+function edgePath(p, isVert) {
+  const cx = (p.x1 + p.x2) / 2;
+  const back = isVert ? p.y2 <= p.y1 : p.x2 <= p.x1;
+  const cy = back ? Math.min(p.y1, p.y2) - 42 : (p.y1 + p.y2) / 2;
+  if (back) {
+    return { d: `M ${p.x1} ${p.y1} Q ${cx} ${cy} ${p.x2} ${p.y2}`, cx, cy };
+  }
+  const d = isVert
+    ? `M ${p.x1} ${p.y1} C ${p.x1} ${cy} ${p.x2} ${cy} ${p.x2} ${p.y2}`
+    : `M ${p.x1} ${p.y1} C ${cx} ${p.y1} ${cx} ${p.y2} ${p.x2} ${p.y2}`;
+  return { d, cx, cy };
+}
+
 function drawSvgEdge(a, b, label, { isVert, markerId }) {
   if (!a || !b) {
     return '';
   }
-  const x1 = isVert ? a.x + a.nw / 2 : a.x + a.nw;
-  const y1 = isVert ? a.y + a.nh : a.y + a.nh / 2;
-  const x2 = isVert ? b.x + b.nw / 2 : b.x;
-  const y2 = isVert ? b.y : b.y + b.nh / 2;
-  const backEdge = isVert ? y2 <= y1 : x2 <= x1;
-  const cx = (x1 + x2) / 2;
-  const cy = backEdge ? Math.min(y1, y2) - 42 : (y1 + y2) / 2;
-  const d = backEdge
-    ? `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`
-    : `M ${x1} ${y1} C ${cx} ${y1} ${cx} ${y2} ${x2} ${y2}`;
+  const { d, cx, cy } = edgePath(edgeEndpoints(a, b, isVert), isVert);
   return (
     `<path d="${d}" fill="none" stroke="var(--ink-2)" stroke-width="1.35" ` +
     `marker-end="url(#${markerId})"/>${drawEdgeLabel(cx, cy - 4, label)}`
@@ -192,7 +206,8 @@ export function renderMermaidSvg(source, blockId = '') {
     .map((n, i) => drawSvgNode(n, pos.get(n.id), i === graph.nodes.length - 1))
     .join('');
   return (
-    `<svg class="pocket-diagram-svg" viewBox="0 0 ${maxX} ${maxY}" ` +
+    `<svg class="pocket-diagram-svg" data-wide="${maxX > 520 ? 1 : 0}" ` +
+    `style="--vb-w:${maxX}px" viewBox="0 0 ${maxX} ${maxY}" ` +
     `role="img" aria-label="Mermaid Diagram"><defs><marker id="${markerId}" ` +
     `viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" ` +
     `orient="auto-start-reverse"><path d="M 1 2 L 8 5 L 1 8 z" ` +

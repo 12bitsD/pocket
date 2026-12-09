@@ -2,6 +2,16 @@
 /* Strictly honors Pocket Design Standard: low-saturation paper tones, ZERO   */
 /* violet/cobalt hues, vermilion & pine ink accents, tabular monospace meta.  */
 
+@font-face {
+  font-family: "Pocket CJK Serif Punct";
+  src: local("Songti SC"), local("STSong"), local("Noto Serif CJK SC"), local("Source Han Serif SC"), local("SimSun");
+  unicode-range: U+2014, U+2018-201D, U+2026, U+3000-303F, U+FF00-FFEF;
+}
+
+.note-article {
+  --note-measure: min(calc(var(--note-measure-em, 36) * var(--note-size)), 100%);
+}
+
 :root,
 body[data-note-theme="linen"] {
   --paper: #f6f3ec;
@@ -14,12 +24,14 @@ body[data-note-theme="linen"] {
   --border: #cbc3b4;
   --rule: rgba(26, 25, 23, 0.09);
   --vermilion: #b83d22;
-  --vermilion-wash: rgba(184, 61, 34, 0.09);
+  --vermilion-ink: #a8351d;
+  --vermilion-wash: rgba(184, 61, 34, 0.08);
   --pine: #2d6a4f;
+  --pine-ink: #2d6a4f;
   --pine-wash: rgba(45, 106, 79, 0.1);
   --code-bg: #efeadf;
   --backdrop: rgba(20, 18, 15, 0.34);
-  --serif: "Iowan Old Style", "Songti SC", "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", Georgia, serif;
+  --serif: "Pocket CJK Serif Punct", "Iowan Old Style", "Songti SC", "Noto Serif SC", "Source Han Serif SC", "Noto Serif CJK SC", Georgia, serif;
   --note-measure: 64ch;
   --note-leading: 1.74;
   --note-size: 16.5px;
@@ -35,14 +47,16 @@ body[data-note-theme="charcoal"] {
   --card: #211f1c;
   --subtle: #2b2925;
   --ink: #ede8df;
-  --ink-2: #b4ada0;
-  --ink-3: #a69e91;
+  --ink-2: #cac5bc;
+  --ink-3: #bdb7ae;
   --border: #3d3a34;
   --rule: rgba(237, 232, 223, 0.1);
   --vermilion: #e86a4f;
-  --vermilion-wash: rgba(224, 90, 63, 0.16);
+  --vermilion-ink: #ff9a83;
+  --vermilion-wash: rgba(232, 106, 79, 0.1);
   --pine: #58a67e;
-  --pine-wash: rgba(88, 166, 126, 0.16);
+  --pine-ink: #78c69c;
+  --pine-wash: rgba(88, 166, 126, 0.1);
   --code-bg: #24221f;
   --backdrop: rgba(0, 0, 0, 0.56);
   --elev-2: 0 8px 24px rgba(0, 0, 0, 0.44);
@@ -60,8 +74,10 @@ body[data-note-theme="ivory"] {
   --border: #d8d3c8;
   --rule: rgba(20, 20, 19, 0.085);
   --vermilion: #b83b20;
+  --vermilion-ink: #a8341b;
   --vermilion-wash: rgba(184, 59, 32, 0.08);
   --pine: #286147;
+  --pine-ink: #286147;
   --pine-wash: rgba(40, 97, 71, 0.09);
   --code-bg: #f4f2ec;
   color-scheme: light;
@@ -78,8 +94,10 @@ body[data-note-theme="sage"] {
   --border: #c2ccc0;
   --rule: rgba(27, 34, 29, 0.09);
   --vermilion: #b03d24;
-  --vermilion-wash: rgba(186, 68, 42, 0.09);
+  --vermilion-ink: #9e351e;
+  --vermilion-wash: rgba(176, 61, 36, 0.08);
   --pine: #245b43;
+  --pine-ink: #245b43;
   --pine-wash: rgba(36, 91, 67, 0.11);
   --code-bg: #e5ece3;
   color-scheme: light;
@@ -92,14 +110,16 @@ body[data-note-theme="sepia-dark"] {
   --card: #26221e;
   --subtle: #312c27;
   --ink: #e8dfd3;
-  --ink-2: #bcb09f;
-  --ink-3: #aba08f;
+  --ink-2: #cec6b9;
+  --ink-3: #c0b8ab;
   --border: #443d35;
   --rule: rgba(232, 223, 211, 0.1);
   --vermilion: #e67357;
-  --vermilion-wash: rgba(223, 103, 75, 0.16);
+  --vermilion-ink: #ff9b82;
+  --vermilion-wash: rgba(230, 115, 87, 0.1);
   --pine: #64ab86;
-  --pine-wash: rgba(100, 171, 134, 0.15);
+  --pine-ink: #7ec59f;
+  --pine-wash: rgba(100, 171, 134, 0.1);
   --code-bg: #292420;
   --backdrop: rgba(0, 0, 0, 0.56);
   --elev-2: 0 8px 24px rgba(0, 0, 0, 0.44);
@@ -203,9 +223,22 @@ body[data-note-measure="wide"] { --note-measure: clamp(720px, 68vw, 980px); }
   @page clean { size: A4 portrait; margin: 14mm 14mm; }
   @page artboard { size: landscape; margin: 10mm; }
 
-  body[data-pdf-template="paper"] {
-    page: paper;
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  html,
+  body {
+    background: #ffffff !important;
+    color: #141413 !important;
+  }
+
+  body[data-pdf-template] {
     --paper: #fbfaf7;
+    --canvas: #f3f1ea;
     --card: #ffffff;
     --subtle: #f3f1ea;
     --code-bg: #f4f2ec;
@@ -213,6 +246,17 @@ body[data-note-measure="wide"] { --note-measure: clamp(720px, 68vw, 980px); }
     --ink-2: #4b4842;
     --ink-3: #635f58;
     --border: #d4cfc4;
+    --rule: rgba(20, 20, 19, 0.12);
+    --vermilion: #a8341b;
+    --vermilion-ink: #a8341b;
+    --vermilion-wash: rgba(168, 52, 27, 0.07);
+    --pine: #286147;
+    --pine-ink: #286147;
+    --pine-wash: rgba(40, 97, 71, 0.08);
+  }
+
+  body[data-pdf-template="paper"] {
+    page: paper;
     --note-body-font: var(--serif);
     --note-measure: 64ch;
     --note-size: 11pt;
@@ -222,7 +266,7 @@ body[data-note-measure="wide"] { --note-measure: clamp(720px, 68vw, 980px); }
   body[data-pdf-template="editorial"] {
     page: editorial;
     --note-body-font: var(--sans);
-    --note-measure: 68ch;
+    --note-measure: 100%;
     --note-leading: 1.78;
   }
 
@@ -238,8 +282,10 @@ body[data-note-measure="wide"] { --note-measure: clamp(720px, 68vw, 980px); }
     --border: #d0d0d0;
     --rule: rgba(0, 0, 0, 0.12);
     --vermilion: #a6341c;
+    --vermilion-ink: #a6341c;
     --vermilion-wash: #fdf2ef;
     --pine: #1f5c41;
+    --pine-ink: #1f5c41;
     --pine-wash: #eef6f2;
     --note-size: 10.5pt;
     --note-leading: 1.55;
@@ -279,10 +325,16 @@ body[data-note-measure="wide"] { --note-measure: clamp(720px, 68vw, 980px); }
   .cal-pulse-strip,
   .proposal-banner,
   .voice-player,
+  .note-surface-tail,
+  .notes-update-bar,
+  .media-dock,
   #notes-toast-root,
   .notes-toast,
   .no-print {
     display: none !important;
+  }
+  .blk-code-card {
+    overflow: visible !important;
   }
   body {
     background: var(--paper) !important;
@@ -310,15 +362,23 @@ body[data-note-measure="wide"] { --note-measure: clamp(720px, 68vw, 980px); }
   }
   .blk-code {
     white-space: pre-wrap;
-    word-break: break-word;
+    overflow-wrap: anywhere;
+    word-break: normal;
     overflow: visible;
   }
+  .blk-table-wrap,
+  .math-viewport {
+    overflow: visible !important;
+  }
+  .blk-table thead {
+    display: table-header-group;
+  }
+  .blk-table tr,
+  .code-head,
   .blk-canvas-card,
   .blk-board-card,
   .blk-diagram-card,
-  .blk-code,
   .blk-math,
-  .blk-table-wrap,
   .blk-media,
   .blk-media-img {
     break-inside: avoid;
