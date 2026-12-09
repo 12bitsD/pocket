@@ -1,6 +1,7 @@
 import { parseTagList } from '../domain/papers.js';
 import { handleCloudSubmit } from './actions.js';
 import { renameWhiteboardNode } from './whiteboard.js';
+import { closeWbRenameInPlace } from './whiteboard-interact.js';
 
 function scrollBlockIntoView(root, blockId) {
   const sel = `[data-block-wrap="${CSS.escape(blockId)}"]`;
@@ -26,17 +27,15 @@ export function submitQuickRecord(root, store) {
   }
 }
 
-function submitWbRename(form, store) {
+function submitWbRename(form, root, store) {
   const bid = form.dataset.wbRenameForm;
   const nid = form.dataset.wbNodeId;
   const label = String(new FormData(form).get('label') || '').trim();
   const blk = (store.activeNote()?.blocks || []).find((b) => b.id === bid);
-  store.ui.wbRenameTarget = null;
+  closeWbRenameInPlace(root, store);
   if (blk && label) {
     const next = renameWhiteboardNode(blk.content, nid, label);
     store.updateBlock(bid, { content: next }, '编辑白板节点');
-  } else {
-    store.emitUi();
   }
 }
 
@@ -61,7 +60,7 @@ export async function handleFormSubmit(form, root, store, reconnectWs) {
   if (form.id === 'quick-record-form') {
     submitQuickRecord(root, store);
   } else if (form.dataset.wbRenameForm) {
-    submitWbRename(form, store);
+    submitWbRename(form, root, store);
   } else if (form.id === 'new-comment-form') {
     submitNewComment(form, store);
   } else if (form.dataset.replyForm) {

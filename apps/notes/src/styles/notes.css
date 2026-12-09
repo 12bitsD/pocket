@@ -659,6 +659,8 @@ body {
 .canvas-actions {
   margin-left: auto;
   display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 }
 
@@ -682,18 +684,32 @@ body {
   outline: none;
 }
 
-.wb-stage {
-  position: relative;
-  padding: 12px;
-  overflow: auto;
-  background: var(--paper);
+[hidden] {
+  display: none !important;
 }
 
-.wb-svg,
+.wb-stage {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  background: var(--paper);
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
 .pocket-diagram-svg {
   width: 100%;
   height: auto;
   display: block;
+}
+
+.wb-svg {
+  width: 100%;
+  height: clamp(300px, 46vh, 480px);
+  display: block;
+  background-image: radial-gradient(var(--rule) 1px, transparent 1px);
+  background-size: 20px 20px;
 }
 
 .wb-node {
@@ -701,9 +717,65 @@ body {
   touch-action: none;
 }
 
+.wb-node.is-dragging,
+.wb-stage.is-panning {
+  cursor: grabbing;
+}
+
+.wb-stage.is-connecting .wb-node {
+  cursor: crosshair;
+}
+
+.wb-node text {
+  pointer-events: none;
+  user-select: none;
+}
+
 .wb-node.is-selected rect,
-.wb-node.is-selected ellipse {
-  stroke-width: 2.2;
+.wb-node.is-selected ellipse,
+.wb-node.is-selected polygon {
+  stroke-width: 2.4;
+}
+
+.wb-node.is-connect-source rect,
+.wb-node.is-connect-source ellipse,
+.wb-node.is-connect-source polygon {
+  stroke: var(--vermilion);
+  stroke-width: 2.6;
+  stroke-dasharray: 5 3;
+}
+
+.wb-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.wb-zoom-group .mini-btn {
+  min-width: 28px;
+  padding-inline: 6px;
+}
+
+.wb-zoom-label {
+  font: 400 11px var(--mono);
+  min-width: 34px;
+  text-align: center;
+}
+
+.wb-connect-hint {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+  font: 400 12px var(--sans);
+  pointer-events: none;
+  white-space: nowrap;
+  box-shadow: var(--elev-2);
 }
 
 .wb-rename-overlay {
@@ -887,6 +959,7 @@ body {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  white-space: nowrap;
   gap: 5px;
 }
 
@@ -1350,8 +1423,8 @@ body {
   opacity: 0.65;
 }
 
-.wb-svg {
-  touch-action: pan-x pan-y;
+.is-fullscreen .wb-stage {
+  touch-action: none;
 }
 
 .ref-idx {

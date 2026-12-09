@@ -41,7 +41,8 @@ function renderEmbedBlock(blk, store) {
     return renderWhiteboardBlock(blk, {
       isFull,
       selectedNode: store.ui.selectedWbNode,
-      renameTarget: store.ui.wbRenameTarget
+      renameTarget: store.ui.wbRenameTarget,
+      connect: store.ui.wbConnect
     });
   }
   if (blk.kind === 'events') {

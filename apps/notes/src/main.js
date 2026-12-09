@@ -237,8 +237,6 @@ function editorChromeSig(store) {
   return JSON.stringify({
     raw: [...(store.ui.rawBlockIds || [])],
     full: store.ui.fullscreenBlockId || '',
-    wbNode: store.ui.selectedWbNode || '',
-    wbRename: store.ui.wbRenameTarget || '',
     comments: (store.state.comments || []).length,
     events: (store.state.calendarEvents || []).length,
     proposals: (store.state.proposals || []).length

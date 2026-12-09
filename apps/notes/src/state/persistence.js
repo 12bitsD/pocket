@@ -48,6 +48,7 @@ export function createInitialUiState() {
     proposalFilter: 'open',
     selectedWbNode: null,
     wbRenameTarget: null,
+    wbConnect: null,
     cloudDiffCache: new Map(),
     rawBlockIds: new Set(),
     fullscreenBlockId: null,

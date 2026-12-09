@@ -145,7 +145,7 @@ function buildPaperCanvasBlocks() {
       id: 'blk_p6',
       kind: 'whiteboard',
       width: 'wide',
-      caption: 'Fig. 3 · 交互式纸墨自由白板（拖拽节点 / 添加形状 / 导出 JSON）',
+      caption: 'Fig. 3 · 交互式纸墨自由白板（拖拽节点实时连线 · 双指缩放 · 点「连线」串联节点）',
       summary: 'Pocket Calendar、Pocket Cloud、Pocket Papers 与 Agent 拓扑',
       content: DEMO_BOARD_JSON,
       props: { title: '系统协作白板' }
