@@ -9,7 +9,7 @@ const CJK_OR_SPACE_RE = /[\s\u3000\u4e00-\u9fa5，。！？、]/;
 const LINK_OPEN_RE = /^\[([^\]]+)\]\(/;
 const MENTION_RE = /^@[a-z0-9][a-z0-9_-]{1,30}(?![A-Za-z0-9_-])/i;
 const TAG_RE = /^#[\w\u4e00-\u9fa5/-]{1,24}/;
-const MAX_INLINE_SCAN = 4096;
+const MAX_INLINE_SCAN = 2048;
 
 function findRun(src, start, ch) {
   let end = start;
@@ -34,9 +34,6 @@ function skipCodeSpan(src, start) {
 }
 
 function skipProtectedSpan(src, idx) {
-  if (src[idx] !== '`' || isEscaped(src, idx)) {
-    return idx;
-  }
   const end = skipCodeSpan(src, idx);
   return end > idx ? end - 1 : idx;
 }
@@ -44,7 +41,9 @@ function skipProtectedSpan(src, idx) {
 function findClosing(src, from, delim) {
   const limit = Math.min(src.length, from + MAX_INLINE_SCAN);
   for (let i = from; i < limit; i += 1) {
-    i = skipProtectedSpan(src, i);
+    if (src[i] === '`' && !isEscaped(src, i)) {
+      i = skipProtectedSpan(src, i);
+    }
     if (!src.startsWith(delim, i) || isEscaped(src, i)) {
       continue;
     }
@@ -80,27 +79,54 @@ function isMathClose(src, close) {
   return !/\s/.test(prev) && !/[0-9０-９]/.test(next);
 }
 
-function findMathClose(src, from) {
+function skipCodeBefore(src, from, idx, tick) {
+  if (tick < 0 || tick >= idx) {
+    return from;
+  }
+  let pos = tick < from ? src.indexOf('`', from) : tick;
+  while (pos >= 0 && pos < idx) {
+    const end = skipCodeSpan(src, pos);
+    if (end < 0 || end > idx) {
+      return end < 0 ? from : end;
+    }
+    pos = src.indexOf('`', end);
+  }
+  return from;
+}
+
+function findMathClose(src, from, scan) {
+  const start = Math.max(from, scan.floor);
   const limit = Math.min(src.length, from + MAX_INLINE_SCAN);
-  for (let i = from; i < limit; i += 1) {
-    const ch = src[i];
-    if (ch === '\n' && /^[ \t\u3000]*\n/.test(src.slice(i + 1, i + 160))) {
+  let scanFrom = start;
+  let idx = src.indexOf('$', start);
+  while (idx >= 0 && idx < limit) {
+    const blank = /\n[ \t\u3000]*\n/.exec(src.slice(scanFrom, idx));
+    if (blank) {
+      scan.floor = scanFrom + blank.index;
       return -1;
     }
-    i = skipProtectedSpan(src, i);
-    if (src[i] === '$' && !isEscaped(src, i) && isMathClose(src, i)) {
-      return i;
+    const afterCode = skipCodeBefore(src, scanFrom, idx, scan.tick);
+    if (afterCode > idx) {
+      scanFrom = afterCode;
+      idx = src.indexOf('$', afterCode);
+      continue;
     }
+    if (!isEscaped(src, idx) && isMathClose(src, idx)) {
+      return idx;
+    }
+    scanFrom = idx + 1;
+    idx = src.indexOf('$', idx + 1);
   }
+  scan.floor = Math.max(scan.floor, limit);
   return -1;
 }
 
-function readMathSpan(src, start) {
+function readMathSpan(src, start, scan) {
   const next = src[start + 1] || '';
   if (!next || MATH_OPEN_GUARD.test(next)) {
     return null;
   }
-  const close = findMathClose(src, start + 1);
+  const close = findMathClose(src, start + 1, scan);
   if (close < 0) {
     return null;
   }
@@ -216,12 +242,13 @@ const SPECIAL_READERS = Object.freeze({
   '#': readChip
 });
 
-export function readSpecial(src, start) {
-  return SPECIAL_READERS[src[start]]?.(src, start) || null;
+export function readSpecial(src, start, scan = { floor: 0, tick: -1 }) {
+  return SPECIAL_READERS[src[start]]?.(src, start, scan) || null;
 }
 
 export function tokenizeInline(raw) {
   const src = String(raw ?? '').replaceAll('\u0000', '');
+  const scan = { floor: 0, tick: src.indexOf('`') };
   const tokens = [];
   let buf = '';
   let bufStart = 0;
@@ -235,7 +262,7 @@ export function tokenizeInline(raw) {
     }
     const at = idx + hit.index;
     buf += src.slice(idx, at);
-    const tok = readSpecial(src, at);
+    const tok = readSpecial(src, at, scan);
     if (tok) {
       if (buf) {
         tokens.push({ type: 'text', content: buf, start: bufStart, end: at });
@@ -250,8 +277,12 @@ export function tokenizeInline(raw) {
     }
   }
   if (buf) {
-    const end = src.length;
-    tokens.push({ type: 'text', content: buf, start: bufStart, end });
+    tokens.push({
+      type: 'text',
+      content: buf,
+      start: bufStart,
+      end: src.length
+    });
   }
   return tokens;
 }

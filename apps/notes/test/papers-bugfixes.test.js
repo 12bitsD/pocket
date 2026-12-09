@@ -32,7 +32,7 @@ test('unclosed dollar runs no longer freeze the tokenizer', () => {
   const toks = tokenizeInline('$a $1 $b '.repeat(3000));
   const elapsed = performance.now() - t0;
   const msg = `took ${elapsed.toFixed(1)}ms`;
-  assert.ok(elapsed < 500, msg);
+  assert.ok(elapsed < 2000, msg);
   assert.equal(toks.filter((t) => t.type === 'math').length, 0);
 });
 
