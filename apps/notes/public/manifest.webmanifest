@@ -1,0 +1,18 @@
+{
+  "name": "Pocket Papers",
+  "short_name": "Papers",
+  "description": "纸墨风格的研究写作、HTML 画板与 Git 审阅协作",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f6f3ec",
+  "theme_color": "#f6f3ec",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

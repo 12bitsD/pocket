@@ -82,14 +82,19 @@ body {
 }
 
 .brand-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font: 600 13px var(--mono);
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
   color: var(--ink);
   margin-inline-end: 8px;
 }
 
-.brand-mark span {
-  color: var(--vermilion);
+.brand-logo {
+  width: 19px;
+  height: 19px;
+  flex: none;
 }
 
 .space-tabs {
