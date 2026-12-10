@@ -1,7 +1,7 @@
-import { searchNotes } from '../domain/blocks.js';
 import { parseTagList } from '../domain/papers.js';
 import { handleActionClick } from './actions.js';
 import { applyCommandPick } from './command-actions.js';
+import { bindCanvasViewer } from './canvas-viewer.js';
 import {
   EditorTypingController,
   autoResizeTextarea,
@@ -12,90 +12,19 @@ import {
   handleFocusOut,
   handleFormSubmit
 } from './form-handlers.js';
+import {
+  bindGlobalShortcuts,
+  bindNativeBackHandler,
+  isImeEvent
+} from './global-keys.js';
 import { VoiceRecorderController, handleImagePaste } from './media-capture.js';
-import { renderSearchResults } from './panels.js';
 import { CommandPopover } from './popover-menu.js';
-import { bindCanvasViewer } from './canvas-viewer.js';
+import { indentTextareaLines } from './textarea-indent.js';
 
 const PAPERS_FILTER_INPUT = 'papers-filter-input';
 const TYPORA_INPUT = 'typora-input';
 
-export { autoResizeTextarea };
-
-function flushActiveTextarea(store) {
-  const el = document.activeElement;
-  const bid = el?.dataset?.editBlock;
-  if (bid && store.ui.editingBlockId === bid) {
-    commitEditedBlock(
-      el.dataset.editNote || store.activeNote()?.note_id,
-      el.dataset.editBlock,
-      el.value,
-      store
-    );
-    return true;
-  }
-  return false;
-}
-
-function handleEscapeKey(store, popover) {
-  if (popover?.isOpen()) {
-    popover.close();
-  } else if (store.ui.editingBlockId) {
-    if (!flushActiveTextarea(store)) {
-      store.ui.editingBlockId = null;
-      store.emitUi();
-    }
-  } else if (store.ui.fullscreenBlockId) {
-    store.ui.fullscreenBlockId = null;
-    store.emitUi();
-  } else if (store.ui.modal || store.ui.drawer || store.ui.sidebarOpen) {
-    store.closeOverlays();
-  }
-}
-
-function handleSearchKeydown(ev, root, store) {
-  const matches = searchNotes(store.state.notes, store.ui.searchQuery);
-  if (matches.length === 0) {
-    return;
-  }
-  if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-    ev.preventDefault();
-    const step = ev.key === 'ArrowDown' ? 1 : -1;
-    store.ui.searchIndex =
-      (store.ui.searchIndex + step + matches.length) % matches.length;
-    const listEl = root.querySelector('.cmd-list');
-    if (listEl) {
-      listEl.innerHTML = renderSearchResults(store);
-    }
-  } else if (ev.key === 'Enter') {
-    ev.preventDefault();
-    const chosen = matches[store.ui.searchIndex] || matches[0];
-    if (chosen) {
-      store.openNote(chosen.note_id);
-    }
-  }
-}
-
-function bindGlobalShortcuts(root, store, popover) {
-  window.addEventListener('keydown', (ev) => {
-    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === 'k') {
-      ev.preventDefault();
-      if (store.ui.modal === 'search') {
-        store.closeOverlays();
-      } else {
-        store.openModal('search');
-      }
-      return;
-    }
-    if (ev.key === 'Escape') {
-      handleEscapeKey(store, popover);
-      return;
-    }
-    if (store.ui.modal === 'search') {
-      handleSearchKeydown(ev, root, store);
-    }
-  });
-}
+export { autoResizeTextarea, isImeEvent };
 
 function handleTagInputKey(ev, store) {
   const el = ev.target;
@@ -105,6 +34,7 @@ function handleTagInputKey(ev, store) {
     store.ui.tagEditNoteId = null;
     store.updateNoteMeta(noteId, { tags: parseTagList(el.value) }, '更新标签');
   } else if (ev.key === 'Escape') {
+    ev.stopPropagation();
     store.ui.tagEditNoteId = null;
     store.emitUi();
   }
@@ -112,8 +42,12 @@ function handleTagInputKey(ev, store) {
 
 function handleTextareaKey(ev, env) {
   const ta = ev.target;
+  if (isImeEvent(ev)) {
+    return;
+  }
   if (ev.key === 'Escape') {
     ev.preventDefault();
+    ev.stopPropagation();
     env.typing.flushPending();
     env.popover.close();
     commitEditedBlock(
@@ -138,9 +72,8 @@ function handleTextareaKey(ev, env) {
   }
   if (ev.key === 'Tab' && !env.popover.isOpen()) {
     ev.preventDefault();
-    const s = ta.selectionStart;
-    ta.value = `${ta.value.slice(0, s)}  ${ta.value.slice(ta.selectionEnd)}`;
-    ta.setSelectionRange(s + 2, s + 2);
+    indentTextareaLines(ta, ev.shiftKey);
+    env.typing.onInput(ta);
     return;
   }
   env.typing.handleKeydown(ev, ta);
@@ -148,6 +81,10 @@ function handleTextareaKey(ev, env) {
 
 function handleQuickRecordKey(ev, env) {
   if (env.popover.handleKeydown(ev, ev.target)) {
+    return;
+  }
+  if (ev.key === 'Enter' && env.typing.justFinishedComposition()) {
+    ev.preventDefault();
     return;
   }
   const plainEnter =
@@ -159,6 +96,9 @@ function handleQuickRecordKey(ev, env) {
 }
 
 function handleEditorKeydown(ev, env) {
+  if (isImeEvent(ev)) {
+    return;
+  }
   if (ev.target.dataset?.tagInput) {
     handleTagInputKey(ev, env.store);
   } else if (ev.target.closest?.(`.${TYPORA_INPUT}`)) {
@@ -169,37 +109,6 @@ function handleEditorKeydown(ev, env) {
     ev.preventDefault();
     ev.target.blur();
   }
-}
-
-function stepBackNavigation(store) {
-  if (store.ui.view === 'editor' && store.state.space === 'doc') {
-    store.showPapersHome();
-    return true;
-  }
-  const f = store.ui.paperFilter || {};
-  if (f.tag || f.collection || f.query) {
-    store.setPaperFilter({ tag: '', collection: '', query: '' });
-    return true;
-  }
-  return false;
-}
-
-function bindNativeBackHandler(store, popover) {
-  globalThis.__pocketNotesHandleBack = () => {
-    const hasOverlay = Boolean(
-      popover?.isOpen() ||
-        store.ui.editingBlockId ||
-        store.ui.fullscreenBlockId ||
-        store.ui.modal ||
-        store.ui.drawer ||
-        store.ui.sidebarOpen
-    );
-    if (hasOverlay) {
-      handleEscapeKey(store, popover);
-      return true;
-    }
-    return stepBackNavigation(store);
-  };
 }
 
 function handleSurfaceClick(ev, store) {
@@ -225,17 +134,19 @@ function updatePapersGridOnly(store) {
 }
 
 const INPUT_HANDLERS = Object.freeze({
-  'global-search-input': (el, store) => {
+  'global-search-input': (el, store, composing) => {
     store.ui.searchQuery = el.value;
     store.ui.searchIndex = 0;
     const listEl = document.querySelector('.cmd-list');
-    if (listEl) {
+    if (listEl && !composing) {
       listEl.innerHTML = renderSearchResults(store);
     }
   },
-  [PAPERS_FILTER_INPUT]: (el, store) => {
+  [PAPERS_FILTER_INPUT]: (el, store, composing) => {
     store.ui.paperFilter.query = el.value;
-    updatePapersGridOnly(store);
+    if (!composing) {
+      updatePapersGridOnly(store);
+    }
   }
 });
 
@@ -245,23 +156,53 @@ function handleInlineInput(ev, env) {
     env.typing.onInput(el, ev);
   } else if (el.id === 'quick-record-input') {
     autoResizeTextarea(el);
-    env.popover.sync(el);
+    if (!isImeEvent(ev)) {
+      env.popover.sync(el);
+    }
   } else if (INPUT_HANDLERS[el.id]) {
-    INPUT_HANDLERS[el.id](el, env.store);
+    INPUT_HANDLERS[el.id](el, env.store, isImeEvent(ev));
   }
 }
 
+function flushOnHide(env) {
+  const el = globalThis.document?.activeElement;
+  if (el?.classList?.contains(TYPORA_INPUT)) {
+    env.typing.flushActive(el);
+  }
+}
+
+function bindLifecycleFlush(env) {
+  globalThis.document?.addEventListener?.('visibilitychange', () => {
+    if (globalThis.document.visibilityState === 'hidden') {
+      flushOnHide(env);
+    }
+  });
+  globalThis.window?.addEventListener?.('pagehide', () => flushOnHide(env));
+}
+
 function bindTypingEvents(root, env) {
-  root.addEventListener('compositionstart', () => {
+  root.addEventListener('compositionstart', (ev) => {
     env.typing.composing = true;
+    if (ev.target?.dataset) {
+      ev.target.dataset.composing = '1';
+    }
   });
   root.addEventListener('compositionend', (ev) => {
     env.typing.composing = false;
     const el = ev.target;
-    if (el.isConnected && el.classList?.contains(TYPORA_INPUT)) {
-      env.typing.onInput(el);
+    if (el?.dataset) {
+      el.dataset.composing = '0';
+    }
+    if (!el?.isConnected) {
+      return;
+    }
+    if (el.classList?.contains(TYPORA_INPUT)) {
+      env.typing.onInput(el, ev);
+    } else if (INPUT_HANDLERS[el.id]) {
+      INPUT_HANDLERS[el.id](el, env.store, false);
     }
   });
+  bindLifecycleFlush(env);
   root.addEventListener('paste', (ev) => {
     const plain = ev.clipboardData?.getData('text/plain') || '';
     if (ev.target.dataset?.noteTitle) {
@@ -280,19 +221,36 @@ function bindTypingEvents(root, env) {
     handleImagePaste(ev, env.store);
   });
   root.addEventListener('focusout', (ev) => {
-    env.typing.composing = false;
     handleFocusOut(ev, env.store, env.typing);
   });
   root.addEventListener('input', (ev) => handleInlineInput(ev, env));
 }
 
+function toggleTallImage(btn) {
+  const fig = btn.closest('.blk-media-img');
+  if (!fig) {
+    return;
+  }
+  const expanded = fig.classList.toggle('is-expanded');
+  btn.setAttribute('aria-expanded', String(expanded));
+  btn.textContent = expanded ? '收起长图' : '展开完整长图';
+}
+
 export function bindShellEvents(root, store, reconnectWs) {
   const voice = new VoiceRecorderController(store);
-  const popover = new CommandPopover(store, applyCommandPick(store, voice));
-  const typing = new EditorTypingController(store, popover);
+  const typing = new EditorTypingController(store, null);
+  const onPick = applyCommandPick(store, voice, typing);
+  const popover = new CommandPopover(store, onPick);
+  typing.popover = popover;
+  store.setPendingEditFlusher?.(() => typing.flushPending());
   const env = { store, voice, popover, typing };
   popover.bind();
   root.addEventListener('click', (ev) => {
+    const tallBtn = ev.target.closest('[data-toggle-tall-img]');
+    if (tallBtn) {
+      toggleTallImage(tallBtn);
+      return;
+    }
     if (ev.target.closest('#voice-capture-btn')) {
       voice.toggle();
       return;

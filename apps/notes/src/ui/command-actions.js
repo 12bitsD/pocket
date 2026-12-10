@@ -26,6 +26,7 @@ function cleanTriggerInBlock(ctx) {
   if (!bid) {
     return ctx.field.value;
   }
+  ctx.typing?.flushPending(bid);
   const blk = (ctx.store.noteById(noteId)?.blocks || []).find(
     (b) => b.id === bid
   );
@@ -37,6 +38,7 @@ function cleanTriggerInBlock(ctx) {
   const cleaned = (
     raw.slice(0, ctx.trig.start) + raw.slice(caret)
   ).trim();
+  ctx.field.value = cleaned;
   ctx.store.stageBlockText(noteId, bid, cleaned);
   return cleaned;
 }
@@ -166,9 +168,9 @@ function applyMentionPick(ctx) {
   }
 }
 
-export function applyCommandPick(store, voice) {
+export function applyCommandPick(store, voice, typing = null) {
   return ({ item, field, trig }) => {
-    const ctx = { store, voice, item, field, trig };
+    const ctx = { store, voice, typing, item, field, trig };
     if (item.kind === 'mention') {
       applyMentionPick(ctx);
     } else {

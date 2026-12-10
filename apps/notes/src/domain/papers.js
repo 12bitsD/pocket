@@ -1,4 +1,4 @@
-import { blockPreview, searchNotes } from './blocks.js';
+import { blockPreview, inlinePlainText, searchNotes } from './blocks.js';
 
 function countBy(items) {
   const map = new Map();
@@ -22,7 +22,7 @@ export function collectPaperFacets(notes) {
 }
 
 function updatedStamp(note) {
-  const raw = note.updated_at || note.commits?.[0]?.created_at || '';
+  const raw = note.updated_at || note.commits?.at(-1)?.created_at || '';
   const ts = Date.parse(raw);
   return Number.isFinite(ts) ? ts : 0;
 }
@@ -52,7 +52,12 @@ export function filterPapers(notes, filter = {}) {
   if (filter.tag) {
     docs = docs.filter((n) => (n.tags || []).includes(filter.tag));
   }
+  const hasQuery = Boolean(String(filter.query || '').trim());
   docs = searchNotes(docs, filter.query || '');
+  if (hasQuery) {
+    const pinRank = (n) => Number(Boolean(n.pinned));
+    return docs.sort((a, b) => pinRank(b) - pinRank(a));
+  }
   return sortPapers(docs, filter.sort || 'recent');
 }
 
@@ -64,44 +69,78 @@ export function parseTagList(raw) {
   return [...new Set(parts)].slice(0, 12);
 }
 
-const SKIP_PREVIEW_KINDS = new Set(['divider']);
+const PREVIEW_KINDS = new Set(['paragraph', 'quote', 'callout', 'entry_stamp']);
 
-function cleanBlockPreview(blk) {
-  if (blk.kind === 'events' || SKIP_PREVIEW_KINDS.has(blk.kind)) {
+function cleanBlockPreview(blk, noteTitle) {
+  if (blk.kind === 'heading') {
+    const txt = inlinePlainText(blk.text || '').trim();
+    return txt === String(noteTitle || '').trim() ? '' : txt;
+  }
+  if (!PREVIEW_KINDS.has(blk.kind)) {
     return '';
   }
-  return String(blockPreview(blk) || '')
-    .replace(/^[#>\-*+\s\d.[\]x]+/, '')
-    .trim();
+  const raw = blk.kind === 'entry_stamp'
+    ? blk.text
+    : blk.text || blockPreview(blk);
+  return inlinePlainText(raw || '').replace(/\s+/g, ' ').trim();
+}
+
+function clipAtSentence(text, maxLen) {
+  if (text.length <= maxLen) {
+    return text;
+  }
+  const cut = text.slice(0, maxLen);
+  const stops = ['。', '！', '. '].map((ch) => cut.lastIndexOf(ch));
+  const stop = Math.max(...stops);
+  if (stop >= Math.floor(maxLen * 0.5)) {
+    return cut.slice(0, stop + 1);
+  }
+  return `${cut.trimEnd()}…`;
+}
+
+function collectExcerptParts(note, maxLen) {
+  const parts = [];
+  let total = 0;
+  for (const blk of note.blocks || []) {
+    const clean = cleanBlockPreview(blk, note.title);
+    if (clean) {
+      parts.push(clean);
+      total += clean.length + 1;
+    }
+    if (total >= maxLen) {
+      break;
+    }
+  }
+  return parts;
 }
 
 export function paperExcerpt(note, maxLen = 120) {
   const summary = String(note.summary || '').trim();
   const stubExcerpt = String(note.excerpt || '').trim();
   if (summary || (note._stub && stubExcerpt)) {
-    return (summary || stubExcerpt).slice(0, maxLen);
+    return clipAtSentence(summary || stubExcerpt, maxLen);
   }
-  for (const blk of note.blocks || []) {
-    const clean = cleanBlockPreview(blk);
-    if (clean) {
-      return clean.slice(0, maxLen);
-    }
-  }
-  return '空白 Paper，点击直接开始写作。';
+  const parts = collectExcerptParts(note, maxLen);
+  const empty = '空白 Paper，点击直接开始写作。';
+  return parts.length ? clipAtSentence(parts.join(' '), maxLen) : empty;
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
 }
 
 export function formatPaperDate(raw, todayIso = '') {
   if (!raw) {
     return '';
   }
-  const day = String(raw).slice(0, 10);
-  const time = String(raw).slice(11, 16);
-  if (todayIso && day === todayIso) {
-    return time ? `今天 ${time}` : '今天';
-  }
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) {
-    return day;
+    return String(raw).slice(0, 10);
+  }
+  const day = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  if (todayIso && day === todayIso) {
+    return `今天 ${time}`;
   }
   return `${d.getMonth() + 1}月${d.getDate()}日`;
 }

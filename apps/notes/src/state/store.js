@@ -13,6 +13,20 @@ export { DEFAULT_PREFS };
 const RPC_NOTE_APPEND = 'note.append';
 
 export class NotesStore extends NotesCollabStore {
+  constructor(initialState = null) {
+    super(initialState);
+    this.stagedBlockIds = new Set();
+  }
+
+  hasStagedBlock(blockId) {
+    return this.stagedBlockIds.has(blockId);
+  }
+
+  discardPendingEdits() {
+    super.discardPendingEdits();
+    this.stagedBlockIds.clear();
+  }
+
   appendQuickRecord(rawText) {
     const note = this.activeNote();
     const blk = parseQuickInput(rawText, note?.kind || 'record');
@@ -48,6 +62,7 @@ export class NotesStore extends NotesCollabStore {
     if (idx < 0) {
       return;
     }
+    this.stagedBlockIds.delete(blockId);
     note.blocks[idx] = { ...note.blocks[idx], ...patch };
     if (!commitMsg) {
       this.emit();
@@ -153,8 +168,9 @@ export class NotesStore extends NotesCollabStore {
   stageBlockText(noteId, blockId, text) {
     const note = this.noteById(noteId);
     const blk = note?.blocks.find((b) => b.id === blockId);
-    if (blk) {
+    if (blk && blk.text !== text) {
       blk.text = text;
+      this.stagedBlockIds.add(blockId);
     }
   }
 
@@ -164,6 +180,7 @@ export class NotesStore extends NotesCollabStore {
     if (idx < 0) {
       return;
     }
+    this.stagedBlockIds.add(blockId);
     note.blocks[idx] = { ...note.blocks[idx], ...patch };
     persistWorkspaceState(this.state);
     this.queueIfCloud(RPC_NOTE_PATCH, {

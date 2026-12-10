@@ -91,12 +91,14 @@ export class PocketNotesCloudClient {
     const timer = ctrl
       ? globalThis.setTimeout(() => ctrl.abort(), RPC_TIMEOUT_MS)
       : null;
+    const payload = JSON.stringify(body);
+    const allowKeepalive = write && payload.length <= 60000;
     try {
       const resp = await fetch(`${this.baseUrl}/v1/rpc/${method}`, {
         method: 'POST',
         headers: this.headers(),
-        body: JSON.stringify(body),
-        keepalive: write,
+        body: payload,
+        keepalive: allowKeepalive,
         signal: ctrl?.signal
       });
       const json = await parseJsonSafe(resp);

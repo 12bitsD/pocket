@@ -37,13 +37,13 @@ function exitList(ctx, lineStart, lineEnd) {
   const rest = val.slice(lineEnd).trim();
   const head = val.slice(0, lineStart).trim();
   const bid = ctx.blk.id;
-  if (head) {
-    const cleanHead = renumberOrderedList(head);
-    ctx.store.updateBlockByNote(ctx.noteId, bid, { text: cleanHead }, '结束列表');
-  } else {
-    ctx.store.removeEmptyBlock(ctx.noteId, bid, '结束列表');
-  }
-  const para = insertParagraphAfter(ctx.store, ctx.noteId, bid);
+  const patch = head
+    ? { text: renumberOrderedList(head) }
+    : { kind: 'paragraph', text: '' };
+  ctx.store.updateBlockByNote(ctx.noteId, bid, patch, '结束列表');
+  const para = head
+    ? insertParagraphAfter(ctx.store, ctx.noteId, bid)
+    : { id: bid };
   if (rest && para) {
     ctx.store.insertBlockAfter(
       ctx.noteId, para.id,
@@ -74,4 +74,5 @@ export function splitListBlock(ctx) {
   const pos = caret + 1 + prefix.length;
   ctx.ta.setSelectionRange(pos, pos);
   autoResizeTextarea(ctx.ta);
+  ctx.typing?.scheduleSave(ctx.ta);
 }

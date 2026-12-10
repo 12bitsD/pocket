@@ -16,21 +16,29 @@ function remapIdsByKey(items, map, key) {
   }
 }
 
+function remapSpaceMemory(store, noteMap) {
+  const memory = store.state.lastNoteIdBySpace || {};
+  for (const key of Object.keys(memory)) {
+    if (noteMap.has(memory[key])) {
+      memory[key] = noteMap.get(memory[key]);
+    }
+  }
+}
+
 function remapNoteIds(store, noteMap) {
   if (noteMap.size === 0) {
     return;
   }
+  const created = store.state.notes.filter((n) => noteMap.has(n.note_id));
   remapIdsByKey(store.state.notes, noteMap, 'note_id');
   remapIdsByKey(store.state.comments, noteMap, 'note_id');
-  for (const note of store.state.notes) {
-    if (noteMap.has(note.note_id)) {
-      note.note_id = noteMap.get(note.note_id);
-      delete note._localOnly;
-    }
+  for (const note of created) {
+    delete note._localOnly;
   }
   if (noteMap.has(store.state.activeNoteId)) {
     store.state.activeNoteId = noteMap.get(store.state.activeNoteId);
   }
+  remapSpaceMemory(store, noteMap);
 }
 
 function applyAckedNotes(store, acked, maps) {

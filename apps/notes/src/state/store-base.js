@@ -62,12 +62,21 @@ export class NotesStoreBase {
     this.ui = createInitialUiState();
     this._toastTimer = null;
     this._onQueue = null;
+    this._flushPendingEdits = null;
     this._listeners = new Set();
     this._toastListeners = new Set();
   }
 
   setQueueHandler(fn) {
     this._onQueue = typeof fn === 'function' ? fn : null;
+  }
+
+  setPendingEditFlusher(fn) {
+    this._flushPendingEdits = typeof fn === 'function' ? fn : null;
+  }
+
+  discardPendingEdits() {
+    this._flushPendingEdits?.();
   }
 
   setStubLoader(fn) {
@@ -154,6 +163,8 @@ export class NotesStoreBase {
 
   openModal(name) {
     this.ui.fullscreenBlockId = null;
+    this.ui.editingBlockId = null;
+    this.ui.caretTarget = null;
     this.ui.drawer = null;
     this.ui.sidebarOpen = false;
     this.ui.searchIndex = 0;
@@ -163,6 +174,8 @@ export class NotesStoreBase {
 
   openDrawer(name, { commentBlockId = undefined, commentQuote = '' } = {}) {
     this.ui.fullscreenBlockId = null;
+    this.ui.editingBlockId = null;
+    this.ui.caretTarget = null;
     this.ui.modal = null;
     this.ui.sidebarOpen = false;
     this.ui.pendingRevertId = null;

@@ -1,5 +1,6 @@
-import { escapeHtml } from '../domain/blocks.js';
+import { blockWidth, escapeHtml } from '../domain/blocks.js';
 import { localIsoDate } from '../domain/events-view.js';
+import { computeMeasureEm, figureCategory } from '../domain/typography.js';
 import { READ_RENDERERS, highlightInline } from './block-renderers.js';
 import { renderHtmlCanvasBlock } from './canvas-html.js';
 import { renderEventsCard } from './events-block.js';
@@ -20,12 +21,20 @@ function renderEditingTextarea(blk, store) {
   const rows = Math.max(1, raw.split('\n').length);
   const nid = escapeHtml(store.activeNote()?.note_id || '');
   const ph = PLACEHOLDERS[blk.kind] || '输入内容…';
-  return (
-    `<textarea class="typora-input is-${escapeHtml(blk.kind)}" ` +
+  const lvl = blk.kind === 'heading' ? ` is-h${blk.props?.level || 1}` : '';
+  const ta =
+    `<textarea class="typora-input is-${escapeHtml(blk.kind)}${lvl}" ` +
     `data-edit-block="${escapeHtml(blk.id)}" data-edit-note="${nid}" ` +
     `rows="${rows}" placeholder="${escapeHtml(ph)}" ` +
-    `aria-label="编辑内容块">${escapeHtml(raw)}</textarea>`
-  );
+    `aria-label="编辑内容块">${escapeHtml(raw)}</textarea>`;
+  if (blk.kind === 'code') {
+    const lang = escapeHtml(blk.props?.lang || 'text');
+    const head =
+      `<div class="code-head no-print"><span class="code-lang">${lang}</span>` +
+      `<span class="code-lang">编辑中</span></div>`;
+    return `<div class="blk-code-card width-${blockWidth(blk)}">${head}${ta}</div>`;
+  }
+  return ta;
 }
 
 function renderEmbedBlock(blk, store) {
@@ -91,18 +100,29 @@ function renderProposalBanner(note, store) {
   );
 }
 
+function pushCommentQuote(quotes, c) {
+  if (!c.quote_exact) {
+    return;
+  }
+  const arr = quotes.get(c.block_id) || [];
+  arr.push({
+    exact: c.quote_exact,
+    prefix: c.quote_prefix || '',
+    suffix: c.quote_suffix || ''
+  });
+  quotes.set(c.block_id, arr);
+}
+
 export function collectBlockCommentsMeta(noteId, comments) {
   const counts = new Map();
   const quotes = new Map();
   for (const c of comments || []) {
-    if (c.note_id === noteId && c.status === 'open' && c.block_id) {
-      counts.set(c.block_id, (counts.get(c.block_id) || 0) + 1);
-      if (c.quote_exact) {
-        const arr = quotes.get(c.block_id) || [];
-        arr.push(c.quote_exact);
-        quotes.set(c.block_id, arr);
-      }
+    const match = c.note_id === noteId && c.status === 'open' && c.block_id;
+    if (!match) {
+      continue;
     }
+    counts.set(c.block_id, (counts.get(c.block_id) || 0) + 1);
+    pushCommentQuote(quotes, c);
   }
   return { counts, quotes };
 }
@@ -126,6 +146,21 @@ function renderReferencesFooter(note) {
   return `<footer class="note-references"><div class="rail-kicker">引用与关联</div><ol>${items}</ol></footer>`;
 }
 
+const ROW_ATTRS = Object.freeze({
+  heading: (blk) =>
+    ` data-level="${Number(blk.props?.level) || 1}" data-tone=""`,
+  callout: (blk) =>
+    ` data-level="" data-tone="${escapeHtml(blk.props?.tone || 'note')}"`
+});
+
+function blockRowAttrs(blk) {
+  const kind = escapeHtml(blk.kind || 'paragraph');
+  const extra = ROW_ATTRS[blk.kind]?.(blk) || ' data-level="" data-tone=""';
+  const cat = figureCategory(blk);
+  const meta = ` data-width="${blockWidth(blk)}" data-count="${cat}"`;
+  return ` data-kind="${kind}"${meta}${extra}`;
+}
+
 export function renderBlockRow(blk, meta, store, locked) {
   const bid = escapeHtml(blk.id);
   const cCount = meta.counts.get(blk.id) || 0;
@@ -141,9 +176,10 @@ export function renderBlockRow(blk, meta, store, locked) {
     : `<button type="button" class="blk-del" data-delete-block="${bid}" title="删除" aria-label="删除内容块">${ICONS.trash}</button>`;
   const cls = cCount ? 'blk-wrap has-comments' : 'blk-wrap';
   const editing = store.ui.editingBlockId === blk.id ? ' is-editing' : '';
+  const quotes = meta.quotes.get(blk.id);
   return (
-    `<div class="${cls}${editing}" data-block-wrap="${bid}">` +
-    `${renderBlockContent(blk, store, { locked, quotes: meta.quotes.get(blk.id) })}` +
+    `<div class="${cls}${editing}" data-block-wrap="${bid}"${blockRowAttrs(blk)}>` +
+    `${renderBlockContent(blk, store, { locked, quotes })}` +
     `<div class="blk-toolbar no-print">${cBtn}${extBtn}${delBtn}</div></div>`
   );
 }
@@ -204,9 +240,11 @@ export function renderArticle(store) {
     : '';
   const tail = locked
     ? ''
-    : '<div class="note-surface-tail" data-surface-tail aria-hidden="true"></div>';
+    : '<div class="note-surface-tail no-print" data-surface-tail aria-hidden="true"></div>';
+  const measureEm = computeMeasureEm(note.blocks || [], store.prefs);
+  const numbered = store.prefs.numbered ? 'on' : 'off';
   return `
-<article class="note-article" data-numbered="${store.prefs.numbered ? 'on' : 'off'}">
+<article class="note-article" data-numbered="${numbered}" style="--note-measure-em: ${measureEm}">
   ${renderProposalBanner(note, store)}
   ${renderNoteHeader(note, locked, store)}
   ${abstractHtml}

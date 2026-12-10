@@ -145,7 +145,7 @@ test('Hardened XSS, chained Mermaid, LaTeX boundaries, and cloud queue', () => {
     'See `$a^2$`, $x < y$, and [link](https://example.com/a*b==c)'
   );
   assert.match(md, /<code class="inline-code">\$a\^2\$<\/code>/);
-  assert.match(md, /<span class="inline-math">x &lt; y<\/span>/);
+  assert.match(md, /<span class="inline-math"[^>]*>x &lt; y<\/span>/);
   assert.doesNotMatch(md, /&amp;lt;/);
   assert.match(md, /href="https:\/\/example\.com\/a\*b==c"/);
 

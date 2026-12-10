@@ -109,13 +109,13 @@ export function isValidSavedState(candidate) {
 const SNAPSHOT_COMMITS_KEPT = 3;
 const COMMIT_META_KEPT = 12;
 
-function slimNoteForStorage(note) {
+function slimNoteForStorage(note, keepSnapshots = SNAPSHOT_COMMITS_KEPT) {
   const commits = note.commits || [];
-  if (commits.length <= SNAPSHOT_COMMITS_KEPT) {
+  if (commits.length <= keepSnapshots) {
     return note;
   }
   const tail = commits.slice(-COMMIT_META_KEPT);
-  const keepFrom = tail.length - SNAPSHOT_COMMITS_KEPT;
+  const keepFrom = tail.length - keepSnapshots;
   const slimmed = tail.map((cmt, idx) => {
     if ((idx >= keepFrom && !cmt._remote) || !Array.isArray(cmt.blocks)) {
       return cmt;
@@ -128,9 +128,14 @@ function slimNoteForStorage(note) {
 
 export function persistWorkspaceState(state) {
   const queue = Array.isArray(state.offlineQueue) ? state.offlineQueue : [];
-  const notes = (state.notes || []).map(slimNoteForStorage);
+  const notes = (state.notes || []).map((n) => slimNoteForStorage(n));
   const body = { ...state, notes, offlineQueue: [] };
-  const ok = safeWriteJson(STORAGE_KEY, body);
+  let ok = safeWriteJson(STORAGE_KEY, body);
+  if (!ok) {
+    const lean = (state.notes || []).map((n) => slimNoteForStorage(n, 1));
+    const leanBody = { ...state, notes: lean, offlineQueue: [] };
+    ok = safeWriteJson(STORAGE_KEY, leanBody);
+  }
   safeWriteJson(QUEUE_KEY, queue);
   return ok;
 }

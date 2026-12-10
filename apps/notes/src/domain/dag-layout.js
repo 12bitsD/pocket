@@ -1,9 +1,42 @@
 export function estimateWidth(label, minW = 148) {
   let units = 0;
   for (const ch of String(label || '')) {
-    units += ch.charCodeAt(0) > 127 ? 1.8 : 1;
+    units += (ch.codePointAt(0) || 0) >= 0x2e80 ? 1.85 : 1;
   }
-  return Math.max(minW, Math.min(260, Math.round(units * 7.8 + 40)));
+  return Math.max(minW, Math.min(280, Math.round(units * 7.6 + 36)));
+}
+
+function stripBackEdges(ids, edges) {
+  const adj = new Map(ids.map((id) => [id, []]));
+  const idSet = new Set(ids);
+  for (const e of edges) {
+    const u = String(e.from);
+    const v = String(e.to);
+    if (idSet.has(u) && idSet.has(v) && u !== v) {
+      adj.get(u).push(v);
+    }
+  }
+  const color = new Map();
+  const forward = [];
+  function dfs(u) {
+    color.set(u, 1);
+    for (const v of adj.get(u) || []) {
+      const c = color.get(v) || 0;
+      if (c === 0) {
+        dfs(v);
+      } else if (c === 1) {
+        continue;
+      }
+      forward.push({ from: u, to: v });
+    }
+    color.set(u, 2);
+  }
+  for (const id of ids) {
+    if (!color.has(id)) {
+      dfs(id);
+    }
+  }
+  return forward;
 }
 
 function buildAdjacency(ids, edges) {
@@ -37,7 +70,7 @@ function nextLayerNodes(cur, adj, rank, maxRank) {
 
 export function computeDagRanks(nodes, edges) {
   const ids = nodes.map((n) => String(n.id));
-  const { indeg, adj } = buildAdjacency(ids, edges);
+  const { indeg, adj } = buildAdjacency(ids, stripBackEdges(ids, edges));
   const rank = new Map();
   const queue = ids.filter((id) => indeg.get(id) === 0);
   if (queue.length === 0 && ids.length > 0) {

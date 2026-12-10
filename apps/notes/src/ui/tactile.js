@@ -87,6 +87,9 @@ function bindSheetPullToClose(root, store, trigger) {
       return;
     }
     panel = ev.target.closest('.drawer-panel');
+    if (panel) {
+      panel.style.animation = 'none';
+    }
     startY = ev.clientY;
   });
   root.addEventListener('pointermove', (ev) => {

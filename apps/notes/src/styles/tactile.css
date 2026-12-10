@@ -146,7 +146,7 @@
 
 @media (max-width: 780px) {
   .drawer-panel {
-    animation: papers-sheet-in 220ms var(--ease) both;
+    animation: papers-sheet-in 220ms var(--ease) backwards;
   }
 }
 
@@ -156,6 +156,11 @@
 
 .blk-wrap.is-editing {
   animation: none;
+}
+
+.blk-wrap:has(.is-fullscreen) {
+  animation: none;
+  z-index: 45;
 }
 
 .task-row span {

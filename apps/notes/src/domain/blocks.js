@@ -1,7 +1,9 @@
+import { renderInlineHtml } from './inline-html.js';
+import { inlinePlainText } from './inline-tokens.js';
 import { escapeHtml, renderLatexHtml } from './latex.js';
 import { exportNoteMarkdown } from './markdown-export.js';
 
-export { escapeHtml, exportNoteMarkdown, renderLatexHtml };
+export { escapeHtml, exportNoteMarkdown, inlinePlainText, renderLatexHtml };
 
 export const THEME_LIST = Object.freeze([
   { id: 'linen', label: '暖亚麻纸', dark: false, swatch: '#f6f3ec' },
@@ -40,71 +42,30 @@ export function safeWidth(raw, fallback = 'body') {
   return VALID_WIDTHS.has(raw) ? raw : fallback;
 }
 
+const KIND_WIDTHS = Object.freeze({
+  code: 'outset',
+  table: 'outset',
+  diagram: 'outset',
+  media: 'outset',
+  html_canvas: 'wide',
+  whiteboard: 'wide'
+});
+
+export function blockWidth(blk) {
+  const kind = blk?.kind || 'paragraph';
+  const fallback = blk?.props?.kind === 'audio'
+    ? 'body'
+    : KIND_WIDTHS[kind] || 'body';
+  return safeWidth(blk?.width, fallback);
+}
+
 export function buildCalendarDeepLink(entityKind, entityId) {
   const kind = encodeURIComponent(String(entityKind || 'event'));
   return `pocket-calendar://${kind}/${encodeURIComponent(entityId || '')}`;
 }
 
-function isInlineMathValid(expr) {
-  const inner = String(expr || '').trim();
-  if (!inner || /^\d+(?:[.,]\d+)?$/.test(inner)) {
-    return false;
-  }
-  return !/^\s|\s$/.test(expr);
-}
-
-function unescapeMath(expr) {
-  return expr
-    .replaceAll('&amp;', '&')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'");
-}
-
 export function renderInlineMarkdown(raw) {
-  const slots = [];
-  const stash = (html) => {
-    const token = `\u0000S${slots.length}\u0000`;
-    slots.push(html);
-    return token;
-  };
-  let out = escapeHtml(String(raw ?? '').replaceAll('\u0000', ''));
-  out = out.replace(/``([^`]+(?:`[^`]+)*)``/g, (_, code) =>
-    stash(`<code class="inline-code">${code.trim()}</code>`)
-  );
-  out = out.replace(/`([^`]+)`/g, (_, code) =>
-    stash(`<code class="inline-code">${code}</code>`)
-  );
-  out = out.replace(/\$([^$\n]+)\$/g, (full, expr) => {
-    if (!isInlineMathValid(expr)) {
-      return full;
-    }
-    const html = renderLatexHtml(unescapeMath(expr));
-    return stash(`<span class="inline-math">${html}</span>`);
-  });
-  out = out.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,
-    (_, label, url) =>
-      stash(
-        `<a class="inline-link" href="${url}" ` +
-          `target="_blank" rel="noopener noreferrer">${label}</a>`
-      )
-  );
-  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  out = out.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-  out = out.replace(/\*([^*]+)\*/g, '<em>$1</em>');
-  out = out.replace(/==([^=]+)==/g, '<mark class="ink-mark">$1</mark>');
-  out = out.replace(
-    /(^|[^A-Za-z0-9_])(@[a-z0-9][a-z0-9_-]{1,30})(?![A-Za-z0-9_-])/gi,
-    '$1<span class="mention-chip">$2</span>'
-  );
-  out = out.replace(
-    /(^|[\s\u3000\u4e00-\u9fa5，。！？、])(#[\w\u4e00-\u9fa5/-]{1,24})/g,
-    '$1<span class="tag-inline">$2</span>'
-  );
-  out = out.replaceAll('\n', '<br>');
-  return out.replace(/\u0000S(\d+)\u0000/g, (_, idx) => slots[Number(idx)]);
+  return renderInlineHtml(raw);
 }
 
 function makeStampBlock(text) {
@@ -155,15 +116,15 @@ export function parseQuickInput(text, noteKind = 'record') {
   if (special) {
     return special;
   }
-  if (trimmed.startsWith('$$') && trimmed.endsWith('$$')) {
+  if (/^\$\$[^$]+\$\$$/.test(trimmed)) {
     const inner = trimmed.slice(2, -2).trim();
     if (inner) {
       return mkQuickBlock('math', inner);
     }
   }
-  const fenceMatch = /^```([a-zA-Z0-9_-]*)\s*\n?([\s\S]*?)```$/.exec(trimmed);
+  const fenceMatch = /^```([a-zA-Z0-9_-]*)[ \t]*\n([\s\S]*?)```$/.exec(trimmed);
   if (fenceMatch) {
-    return mkQuickBlock('code', fenceMatch[2].trim(), {
+    return mkQuickBlock('code', fenceMatch[2].replace(/\s+$/, ''), {
       lang: fenceMatch[1] || ''
     });
   }
@@ -186,7 +147,9 @@ export function blockPreview(block) {
   return String(raw).replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
-function noteSearchCorpus(note) {
+const corpusCache = new WeakMap();
+
+function buildNoteCorpus(note) {
   const parts = [
     note.title,
     note.slug,
@@ -198,34 +161,101 @@ function noteSearchCorpus(note) {
   for (const blk of note.blocks || []) {
     parts.push(
       blk.text,
+      blk.content,
       blk.summary,
       blk.caption,
       blk.props?.title,
-      blk.props?.transcript
+      blk.props?.transcript,
+      blk.props?.lang
     );
   }
   return parts.filter(Boolean).join(' ').toLowerCase();
 }
 
+function noteSearchCorpus(note) {
+  const stamp = [
+    note.updated_at,
+    note.title,
+    note.blocks?.length || 0
+  ].join('|');
+  const cached = corpusCache.get(note);
+  if (cached && cached.stamp === stamp) {
+    return cached.text;
+  }
+  const text = buildNoteCorpus(note);
+  corpusCache.set(note, { stamp, text });
+  return text;
+}
+
+function compileSearchQuery(raw) {
+  const norm = String(raw ?? '').normalize('NFKC').trim().toLowerCase();
+  const latin = norm.match(/[a-z0-9_.-]+/g) || [];
+  const cjkParts = norm.match(/[\u3400-\u9fff\uf900-\ufaff]+/g) || [];
+  const bigrams = [];
+  for (const part of cjkParts) {
+    if (part.length <= 2) {
+      bigrams.push(part);
+    } else {
+      for (let i = 0; i < part.length - 1; i += 1) {
+        bigrams.push(part.slice(i, i + 2));
+      }
+    }
+  }
+  return { raw: norm, latin, cjkPhrase: cjkParts.join(''), cjkParts, bigrams };
+}
+
+function cjkMatchStats(hay, q) {
+  const phraseHit = Boolean(q.cjkPhrase && hay.includes(q.cjkPhrase));
+  const partsHit = q.cjkParts.every((p) => hay.includes(p));
+  const gramHits = q.bigrams.filter((g) => hay.includes(g)).length;
+  const gramOk =
+    q.bigrams.length > 0 && gramHits / q.bigrams.length >= 0.6;
+  return { phraseHit, partsHit, gramHits, gramOk };
+}
+
+function titleTagBonus(note, q) {
+  const title = String(note.title || '').normalize('NFKC').toLowerCase();
+  const tags = (note.tags || []).join(' ').toLowerCase();
+  let bonus = 0;
+  if (title.includes(q.raw)) {
+    bonus += 100;
+  }
+  if (q.cjkPhrase && title.includes(q.cjkPhrase)) {
+    bonus += 40;
+  }
+  bonus += q.latin.filter((t) => title.includes(t)).length * 30;
+  bonus += q.latin.filter((t) => tags.includes(t)).length * 20;
+  return bonus;
+}
+
+function scoreNoteSearch(note, hay, q) {
+  if (!q.raw) {
+    return 1;
+  }
+  if (!q.latin.every((tok) => hay.includes(tok))) {
+    return 0;
+  }
+  const hasCjk = Boolean(q.cjkPhrase || q.cjkParts.length > 0);
+  const cjk = cjkMatchStats(hay, q);
+  const cjkHit = cjk.phraseHit || cjk.partsHit || cjk.gramOk;
+  if (hasCjk && !cjkHit) {
+    return 0;
+  }
+  const base = 1 + cjk.gramHits * 2 + (note.pinned ? 5 : 0);
+  return base + (cjk.phraseHit ? 15 : 0) + titleTagBonus(note, q);
+}
+
 export function searchNotes(notes, query) {
-  const tokens = String(query ?? '')
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (tokens.length === 0) {
+  const q = compileSearchQuery(query);
+  if (!q.raw) {
     return notes;
   }
   return notes
-    .map((note) => {
-      const hay = noteSearchCorpus(note);
-      const matched = tokens.every((tok) => hay.includes(tok));
-      const titleHit = String(note.title || '')
-        .toLowerCase()
-        .includes(tokens[0]);
-      return { note, matched, score: titleHit ? 2 : 1 };
-    })
-    .filter((entry) => entry.matched)
+    .map((note) => ({
+      note,
+      score: scoreNoteSearch(note, noteSearchCorpus(note), q)
+    }))
+    .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score)
     .map((entry) => entry.note);
 }

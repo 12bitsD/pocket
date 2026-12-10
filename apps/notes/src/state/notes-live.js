@@ -73,12 +73,19 @@ export async function ensureNoteHistory(store, noteId) {
     note._historyLoaded = false;
     return;
   }
-  note.commits = (data.commits || []).map((c) => ({ ...c, _remote: true }));
-  const first = note.commits[0];
+  const remote = (data.commits || [])
+    .map((c) => ({ ...c, _remote: true }))
+    .reverse();
+  const remoteIds = new Set(remote.map((c) => c.commit_id));
+  const pending = (note.commits || []).filter(
+    (c) => !c._remote && !remoteIds.has(c.commit_id)
+  );
+  note.commits = [...remote, ...pending];
+  const latest = note.commits[note.commits.length - 1];
   if (store.ui.drawer === 'history') {
     store.emitUi();
-    if (first) {
-      fetchCommitDiff(noteId, first.commit_id, store);
+    if (latest) {
+      fetchCommitDiff(noteId, latest.commit_id, store);
     }
   }
 }
@@ -198,11 +205,7 @@ function isEchoPush(local, frame) {
     return false;
   }
   const knownRev = local._serverRevision || local.revision || 0;
-  return Boolean(
-    local._localOnly ||
-    frame.revision <= knownRev ||
-    frame.payload?.head_commit_id === local._serverHead
-  );
+  return Boolean(local._localOnly || frame.revision <= knownRev);
 }
 
 function removeLocalNote(store, noteId) {
