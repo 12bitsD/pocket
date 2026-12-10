@@ -2358,6 +2358,17 @@ body[data-motion="off"] .bottom-nav { backdrop-filter: none; }
   color: var(--ink-3);
   text-align: center;
 }
+.settings-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.settings-brand .brand-logo {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--ink-2);
+}
 .fold-note { padding: 8px 0 2px; }
 .row-gap {
   padding: 4px 2px 4px 64px;

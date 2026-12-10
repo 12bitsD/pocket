@@ -1,7 +1,7 @@
 import { describeConnection } from '../domain/calendar-model.js';
 import { escapeHtml } from '../domain/date-time.js';
 import { buildAppUpdateRowHtml } from '../native/update-bridge.js';
-import { PLUS_ICON } from './icons.js';
+import { PLUS_ICON, POCKET_MARK_ICON } from './icons.js';
 import {
   buildAgentsSectionHtml,
   buildPermissionsCardHtml,
@@ -242,7 +242,7 @@ export function renderSettingsView(state, uiPrefs) {
       快捷键：[d] 今日 · [m] 月历 · [t] 待办 · [c] 设置 · [n] 新建 · [b] 主题
     </p>
     <footer class="settings-footer">
-      Pocket Calendar v0.3.3 · 数据仅保存在本机与你的自有服务器<br>
+      <span class="settings-brand">${POCKET_MARK_ICON}<span>Pocket Calendar v0.3.4 · 数据仅保存在本机与你的自有服务器</span></span><br>
       界面字体 IBM Plex（SIL Open Font License 1.1）
     </footer>
   </div>`;

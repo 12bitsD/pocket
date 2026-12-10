@@ -86,7 +86,7 @@ export function renderTopbar(store, note) {
   <header class="notes-topbar no-print">
     <div class="top-left">
       <button type="button" class="icon-btn sidebar-toggle-btn${collapseCls}" data-toggle-sidebar-collapse aria-label="切换侧栏" title="收起或展开侧栏">${ICONS.docs}</button>
-      <span class="brand-mark"><span>$</span> pocket/papers</span>
+      <span class="brand-mark">${ICONS.logo}<span class="brand-word">pocket/papers</span></span>
       <nav class="space-tabs" aria-label="主空间">
         <button type="button" class="space-tab${docCls}" data-set-space="doc">${ICONS.grid} Papers</button>
         <button type="button" class="space-tab${recCls}" data-set-space="record">${ICONS.record} 日常</button>
